@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.1.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-sdk-v2.0.1...rust-mcp-sdk-v2.1.0) (2026-11-29)
+
+
+### 🐛 Bug Fixes
+
+* **auth:** Fail closed when a token has no scope claim ([be55243](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/be55243b6385442c32105373de334119ad074c69))
+* **conformance:** Pass Tier 1 with conformance 0.2.0-alpha.12 ([#300](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/300)) ([e029662](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/e029662da23f193d38e1b792ecdaad69ac02a0ad))
+
 ## [2.0.1](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-sdk-v2.0.0...rust-mcp-sdk-v2.0.1) (2026-11-28)
 
 
