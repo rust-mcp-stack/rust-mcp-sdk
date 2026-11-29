@@ -261,6 +261,7 @@ where
             max_retries,
             retry_delay,
             read_tx,
+            max_line_length: self.max_line_length,
         };
 
         // Spawn task to handle SSE stream with reconnection

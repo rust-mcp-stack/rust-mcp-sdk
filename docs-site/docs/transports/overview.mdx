@@ -19,7 +19,7 @@ pub struct TransportOptions {
     /// Request timeout; how long to wait for a response before considering
     /// the request timed out.
     pub timeout: Duration,
-    /// Maximum size (in bytes) of a single newline-delimited incoming message.
+    /// Maximum size of a newline-delimited message or buffered SSE frame.
     /// Default: 16 MiB.
     pub max_line_length: usize,
     /// Capacity of the incoming-message channel buffer. Default: 36.

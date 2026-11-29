@@ -1,105 +1,108 @@
 use bytes::{Bytes, BytesMut};
 use std::collections::HashMap;
 
-use super::SseEvent;
-const BUFFER_CAPACITY: usize = 1024;
+use super::{NextLine, SseEvent, SseLineFramer};
 
-/// A parser for Server-Sent Events (SSE) that processes incoming byte chunks into `SseEvent`s.
-/// This Parser is specifically designed for MCP messages and with no multi-line data support
+/// Parses SSE chunks into events.
 ///
-/// This struct maintains a buffer to accumulate incoming data and parses it into SSE events
-/// based on the SSE protocol. It handles fields like `event`, `data`, and `id` as defined
-/// in the SSE specification.
+/// Call [`SseParser::push`], then drain [`SseParser::next_event`] until it
+/// returns `None`.
 #[derive(Debug)]
 pub struct SseParser {
-    pub buffer: BytesMut,
+    framer: SseLineFramer,
+    event_buffer: BytesMut,
+    discarding_event: bool,
 }
 
 impl SseParser {
-    /// Creates a new `SseParser` with an empty buffer pre-allocated to a default capacity.
-    ///
-    /// The buffer is initialized with a capacity of `BUFFER_CAPACITY` to
-    /// optimize for typical SSE message sizes.
-    ///
-    /// # Returns
-    /// A new `SseParser` instance with an empty buffer.
-    pub fn new() -> Self {
+    /// Creates a parser with a hard cap on buffered SSE data.
+    pub fn new(max_buffer_bytes: usize) -> Self {
         Self {
-            buffer: BytesMut::with_capacity(BUFFER_CAPACITY),
+            framer: SseLineFramer::new(max_buffer_bytes),
+            event_buffer: BytesMut::new(),
+            discarding_event: false,
         }
     }
 
-    /// Processes a new chunk of bytes and parses it into a vector of `SseEvent`s.
-    ///
-    /// This method appends the incoming `bytes` to the internal buffer, splits it into
-    /// complete lines (delimited by `\n`), and parses each line according to the SSE
-    /// protocol. It supports `event`, `id`, and `data` fields, as well as comments
-    /// (lines starting with `:`). Empty lines are skipped, and incomplete lines remain
-    /// in the buffer for future processing.
-    ///
-    /// # Parameters
-    /// - `bytes`: The incoming chunk of bytes to parse.
-    ///
-    /// # Returns
-    /// A vector of `SseEvent`s parsed from the complete lines in the buffer. If no
-    /// complete events are found, an empty vector is returned.
-    pub fn process_new_chunk(&mut self, bytes: Bytes) -> Vec<SseEvent> {
-        self.buffer.extend_from_slice(&bytes);
+    /// Clears partial line/event state.
+    pub fn reset(&mut self) {
+        self.framer.reset();
+        self.event_buffer.clear();
+        self.discarding_event = false;
+    }
 
-        // Collect complete lines (ending in \n)-keep ALL lines, including empty ones for \n\n detection
-        let mut lines = Vec::new();
-        while let Some(pos) = self.buffer.iter().position(|&b| b == b'\n') {
-            let line = self.buffer.split_to(pos + 1).freeze();
-            lines.push(line);
-        }
+    /// Queues a chunk. Drain `next_event` before pushing again.
+    pub fn push(&mut self, bytes: Bytes) {
+        self.framer.push(bytes);
+    }
 
-        let mut events = Vec::new();
-        let mut current_message_lines: Vec<Bytes> = Vec::new();
+    /// Returns the next event, or `None` when more data is needed.
+    pub fn next_event(&mut self) -> Option<SseEvent> {
+        loop {
+            match self.framer.next_line() {
+                NextLine::Overflow => {
+                    tracing::warn!(
+                        "dropping SSE event exceeding {} bytes",
+                        self.framer.max_buffer_bytes()
+                    );
+                    self.event_buffer.clear();
+                    self.discarding_event = true;
+                }
+                NextLine::NeedMore => return None,
+                NextLine::Line(line) => {
+                    if self.discarding_event {
+                        if line.as_ref() == b"\n" {
+                            self.event_buffer.clear();
+                            self.discarding_event = false;
+                        }
+                        continue;
+                    }
 
-        for line in lines {
-            current_message_lines.push(line);
+                    if line.as_ref() == b"\n" {
+                        let event = self.parse_sse_message(&self.event_buffer);
+                        self.event_buffer.clear();
+                        if let Some(event) = event {
+                            return Some(event);
+                        }
+                        continue;
+                    }
 
-            // Check if we've hit a double newline (end of message)
-            if current_message_lines.len() >= 2
-                && current_message_lines
-                    .last()
-                    .is_some_and(|b| b.as_ref() == b"\n")
-            {
-                // Process the complete message (exclude the last empty lines for parsing)
-                let message_lines: Vec<_> = current_message_lines
-                    .drain(..current_message_lines.len() - 1)
-                    .filter(|l| l.as_ref() != b"\n") // Filter internal empties
-                    .collect();
+                    if self.event_buffer.len().saturating_add(line.len())
+                        > self.framer.max_buffer_bytes()
+                    {
+                        tracing::warn!(
+                            "dropping SSE event exceeding {} bytes",
+                            self.framer.max_buffer_bytes()
+                        );
+                        self.event_buffer.clear();
+                        self.discarding_event = true;
+                        continue;
+                    }
 
-                if let Some(event) = self.parse_sse_message(&message_lines) {
-                    events.push(event);
+                    self.event_buffer.extend_from_slice(&line);
                 }
             }
         }
-
-        // Put back any incomplete message, preserving partial bytes
-        // that were after the last \n (self.buffer after the while loop).
-        // this prevents data loss when data is received in multiple chunks (like from Cloudflare workers (Issue: #199))
-        if !current_message_lines.is_empty() {
-            let mut new_buf = BytesMut::new();
-            for line in current_message_lines.into_iter() {
-                new_buf.extend_from_slice(&line);
-            }
-            new_buf.extend_from_slice(&self.buffer);
-            self.buffer = new_buf;
-        }
-
-        events
     }
 
-    fn parse_sse_message(&self, lines: &[Bytes]) -> Option<SseEvent> {
+    #[cfg(test)]
+    pub fn buffered_len(&self) -> usize {
+        self.framer.buffered_len()
+    }
+
+    #[cfg(test)]
+    pub fn event_buffered_len(&self) -> usize {
+        self.event_buffer.len()
+    }
+
+    fn parse_sse_message(&self, event: &[u8]) -> Option<SseEvent> {
         let mut fields: HashMap<String, String> = HashMap::new();
         let mut data_parts: Vec<String> = Vec::new();
         // Track whether we saw a `data:` line, even with an empty value, so we
         // can distinguish "no data field at all" from "data: " (empty data).
         let mut saw_data_line = false;
 
-        for line_bytes in lines {
+        for line_bytes in event.split_inclusive(|&b| b == b'\n') {
             let line_str = String::from_utf8_lossy(line_bytes);
 
             // Skip comments and empty lines
@@ -177,11 +180,24 @@ mod tests {
     use super::*;
     use bytes::Bytes;
 
+    fn parser() -> SseParser {
+        SseParser::new(1024 * 1024)
+    }
+
+    fn process(parser: &mut SseParser, input: Bytes) -> Vec<SseEvent> {
+        parser.push(input);
+        let mut events = Vec::new();
+        while let Some(event) = parser.next_event() {
+            events.push(event);
+        }
+        events
+    }
+
     #[test]
     fn test_single_data_event() {
-        let mut parser = SseParser::new();
+        let mut parser = parser();
         let input = Bytes::from("data: hello\n\n");
-        let events = parser.process_new_chunk(input);
+        let events = process(&mut parser, input);
 
         assert_eq!(events.len(), 1);
         assert_eq!(
@@ -194,9 +210,9 @@ mod tests {
 
     #[test]
     fn test_event_with_id_and_data() {
-        let mut parser = SseParser::new();
+        let mut parser = parser();
         let input = Bytes::from("event: message\nid: 123\ndata: hello\n\n");
-        let events = parser.process_new_chunk(input);
+        let events = process(&mut parser, input);
 
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event.as_deref(), Some("message"));
@@ -209,9 +225,9 @@ mod tests {
 
     #[test]
     fn test_event_chunks_in_different_orders() {
-        let mut parser = SseParser::new();
+        let mut parser = parser();
         let input = Bytes::from("data: hello\nevent: message\nid: 123\n\n");
-        let events = parser.process_new_chunk(input);
+        let events = process(&mut parser, input);
 
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event.as_deref(), Some("message"));
@@ -224,9 +240,9 @@ mod tests {
 
     #[test]
     fn test_comment_line_ignored() {
-        let mut parser = SseParser::new();
+        let mut parser = parser();
         let input = Bytes::from(": this is a comment\n\n");
-        let events = parser.process_new_chunk(input);
+        let events = process(&mut parser, input);
         assert_eq!(events.len(), 0);
     }
 
@@ -236,9 +252,9 @@ mod tests {
         // accompanied by `id` and/or `retry` it functions as a priming event
         // for resumability and reconnection. Standalone `data:` with no other
         // fields is preserved as an empty-data event.
-        let mut parser = SseParser::new();
+        let mut parser = parser();
         let input = Bytes::from("data:\n\n");
-        let events = parser.process_new_chunk(input);
+        let events = process(&mut parser, input);
         assert_eq!(events.len(), 1);
         assert!(events[0].data.is_none());
         assert!(events[0].id.is_none());
@@ -248,9 +264,9 @@ mod tests {
     #[test]
     fn test_priming_event_with_id_and_retry() {
         // SEP-1699 priming event: `id` + `retry` + empty `data` line, no result.
-        let mut parser = SseParser::new();
+        let mut parser = parser();
         let input = Bytes::from("id: event-1\nretry: 500\ndata: \n\n");
-        let events = parser.process_new_chunk(input);
+        let events = process(&mut parser, input);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].id.as_deref(), Some("event-1"));
         assert_eq!(events[0].retry, Some(500));
@@ -259,15 +275,15 @@ mod tests {
 
     #[test]
     fn test_partial_chunks() {
-        let mut parser = SseParser::new();
+        let mut parser = parser();
 
         let part1 = Bytes::from("data: hello");
         let part2 = Bytes::from(" world\n\n");
 
-        let events1 = parser.process_new_chunk(part1);
+        let events1 = process(&mut parser, part1);
         assert_eq!(events1.len(), 0); // incomplete
 
-        let events2 = parser.process_new_chunk(part2);
+        let events2 = process(&mut parser, part2);
         assert_eq!(events2.len(), 1);
         assert_eq!(
             events2[0].data.as_deref(),
@@ -277,15 +293,15 @@ mod tests {
 
     #[test]
     fn test_data_line_across_chunks_with_preceding_event_line() {
-        let mut parser = SseParser::new();
+        let mut parser = parser();
 
         let part1 = Bytes::from("event: message\ndata: ");
         let part2 = Bytes::from("hello\n\n");
 
-        let events1 = parser.process_new_chunk(part1);
+        let events1 = process(&mut parser, part1);
         assert_eq!(events1.len(), 0);
 
-        let events2 = parser.process_new_chunk(part2);
+        let events2 = process(&mut parser, part2);
         assert_eq!(events2.len(), 1);
         assert_eq!(events2[0].event.as_deref(), Some("message"));
         assert_eq!(
@@ -296,19 +312,19 @@ mod tests {
 
     #[test]
     fn test_data_line_across_multiple_chunks_with_preceding_event() {
-        let mut parser = SseParser::new();
+        let mut parser = parser();
 
         let part1 = Bytes::from("event: message\ndata: alpha bra");
         let part2 = Bytes::from("vo charlie del");
         let part3 = Bytes::from("ta echo foxtrot\n\n");
 
-        let events1 = parser.process_new_chunk(part1);
+        let events1 = process(&mut parser, part1);
         assert_eq!(events1.len(), 0);
 
-        let events2 = parser.process_new_chunk(part2);
+        let events2 = process(&mut parser, part2);
         assert_eq!(events2.len(), 0);
 
-        let events3 = parser.process_new_chunk(part3);
+        let events3 = process(&mut parser, part3);
         assert_eq!(events3.len(), 1);
         assert_eq!(events3[0].event.as_deref(), Some("message"));
         assert_eq!(
@@ -319,19 +335,19 @@ mod tests {
 
     #[test]
     fn test_multiple_events_split_across_chunks() {
-        let mut parser = SseParser::new();
+        let mut parser = parser();
 
         let part1 = Bytes::from("data: one\n\ndata: t");
         let part2 = Bytes::from("wo\n\n");
 
-        let events1 = parser.process_new_chunk(part1);
+        let events1 = process(&mut parser, part1);
         assert_eq!(events1.len(), 1);
         assert_eq!(
             events1[0].data.as_deref(),
             Some(Bytes::from("one\n").as_ref())
         );
 
-        let events2 = parser.process_new_chunk(part2);
+        let events2 = process(&mut parser, part2);
         assert_eq!(events2.len(), 1);
         assert_eq!(
             events2[0].data.as_deref(),
@@ -341,10 +357,10 @@ mod tests {
 
     #[test]
     fn test_malformed_lines() {
-        let mut parser = SseParser::new();
+        let mut parser = parser();
         let input = Bytes::from("something invalid\ndata: ok\n\n");
 
-        let events = parser.process_new_chunk(input);
+        let events = process(&mut parser, input);
 
         assert_eq!(events.len(), 1);
         assert_eq!(
@@ -355,9 +371,9 @@ mod tests {
 
     #[test]
     fn test_multiple_events_in_one_chunk() {
-        let mut parser = SseParser::new();
+        let mut parser = parser();
         let input = Bytes::from("data: first\n\ndata: second\n\n");
-        let events = parser.process_new_chunk(input);
+        let events = process(&mut parser, input);
 
         assert_eq!(events.len(), 2);
         assert_eq!(
@@ -372,10 +388,10 @@ mod tests {
 
     #[test]
     fn test_basic_sse_event() {
-        let mut parser = SseParser::new();
+        let mut parser = parser();
         let input = Bytes::from("event: message\ndata: Hello\nid: 1\nretry: 5000\n\n");
 
-        let events = parser.process_new_chunk(input);
+        let events = process(&mut parser, input);
 
         assert_eq!(events.len(), 1);
 
@@ -384,5 +400,125 @@ mod tests {
         assert_eq!(event.data.as_deref(), Some(Bytes::from("Hello\n").as_ref()));
         assert_eq!(event.id.as_deref(), Some("1"));
         assert_eq!(event.retry, Some(5000));
+    }
+
+    #[test]
+    fn test_oversized_line_is_dropped_and_stream_recovers() {
+        let mut parser = SseParser::new(16);
+        let input = Bytes::from("data: this line is far too long\n\n");
+
+        let events = process(&mut parser, input);
+        assert!(events.is_empty());
+        assert_eq!(parser.buffered_len(), 0);
+        assert_eq!(parser.event_buffered_len(), 0);
+
+        let events = process(&mut parser, Bytes::from("data: ok\n\n"));
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("ok\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_oversized_event_without_blank_line_recovers() {
+        let mut parser = SseParser::new(16);
+        let input = Bytes::from("data: a\ndata: b\ndata: c\n");
+
+        let events = process(&mut parser, input);
+        assert!(events.is_empty());
+        assert!(parser.event_buffered_len() <= 16);
+
+        let events = process(&mut parser, Bytes::from("\ndata: ok\n\n"));
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("ok\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_oversized_event_then_valid_event_in_same_chunk() {
+        let mut parser = SseParser::new(16);
+        let input = Bytes::from("data: a\ndata: b\ndata: c\n\ndata: ok\n\n");
+
+        let events = process(&mut parser, input);
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("ok\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_event_exactly_at_cap_is_accepted() {
+        let mut parser = SseParser::new(16);
+        let input = Bytes::from("data: a\ndata: b\n\n");
+
+        let events = process(&mut parser, input);
+        assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn test_event_one_byte_over_cap_is_dropped() {
+        let mut parser = SseParser::new(16);
+        let input = Bytes::from("data: a\ndata: bc\n\n");
+
+        let events = process(&mut parser, input);
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn test_oversized_line_without_newline_then_recovery() {
+        let mut parser = SseParser::new(16);
+        parser.push(Bytes::from("x".repeat(100)));
+        assert!(parser.next_event().is_none());
+        assert_eq!(parser.buffered_len(), 0);
+
+        let events = process(&mut parser, Bytes::from("\n\ndata: ok\n\n"));
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("ok\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_repeated_oversized_pushes_stay_bounded() {
+        let mut parser = SseParser::new(8);
+        for _ in 0..100 {
+            parser.push(Bytes::from("oversized"));
+            assert!(parser.next_event().is_none());
+            assert!(parser.buffered_len() <= 8);
+            assert!(parser.event_buffered_len() <= 8);
+        }
+    }
+
+    #[test]
+    fn test_reset_clears_partial_event() {
+        let mut parser = SseParser::new(64);
+        parser.push(Bytes::from("data: partial"));
+        assert!(parser.next_event().is_none());
+        assert!(parser.buffered_len() > 0);
+
+        parser.reset();
+        assert_eq!(parser.buffered_len(), 0);
+        assert_eq!(parser.event_buffered_len(), 0);
+
+        let events = process(&mut parser, Bytes::from("data: ok\n\n"));
+        assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn test_many_tiny_events_are_yielded_one_at_a_time() {
+        let mut parser = SseParser::new(1024 * 1024);
+        parser.push(Bytes::from("data: x\n\n".repeat(10_000)));
+
+        let mut count = 0;
+        while let Some(event) = parser.next_event() {
+            assert_eq!(event.data.as_deref(), Some(Bytes::from("x\n").as_ref()));
+            count += 1;
+        }
+        assert_eq!(count, 10_000);
     }
 }

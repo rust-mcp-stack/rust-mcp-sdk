@@ -9,6 +9,9 @@ mod readable_channel;
 #[cfg(any(feature = "sse", feature = "streamable-http"))]
 mod sse_event;
 
+#[cfg(any(feature = "sse", feature = "streamable-http"))]
+mod sse_framer;
+
 #[cfg(feature = "streamable-http")]
 mod sse_parser;
 
@@ -38,6 +41,9 @@ pub(crate) use readable_channel::*;
 
 #[cfg(any(feature = "sse", feature = "streamable-http"))]
 pub use sse_event::*;
+
+#[cfg(any(feature = "sse", feature = "streamable-http"))]
+pub(crate) use sse_framer::*;
 
 #[cfg(feature = "streamable-http")]
 pub(crate) use sse_parser::*;

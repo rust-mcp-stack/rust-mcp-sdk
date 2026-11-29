@@ -232,6 +232,7 @@ where
             retry_delay,
             read_tx,
             session_id: Arc::new(tokio::sync::RwLock::new(None)),
+            max_line_length: self.max_line_length,
         };
 
         // Initiate a task to process POST requests from messages received via the writable stream.

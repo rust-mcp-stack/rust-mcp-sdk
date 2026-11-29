@@ -27,6 +27,8 @@ pub(crate) struct StreamableHttpStream {
     pub read_tx: mpsc::Sender<Bytes>,
     /// Session id will be received from the server in the http
     pub session_id: Arc<RwLock<Option<String>>>,
+    /// Maximum size of a buffered SSE line/event.
+    pub max_line_length: usize,
 }
 
 impl StreamableHttpStream {
@@ -36,7 +38,7 @@ impl StreamableHttpStream {
         cancellation_token: &CancellationToken,
         custom_headers: &Option<HeaderMap>,
     ) -> TransportResult<()> {
-        let mut stream_parser = SseParser::new();
+        let mut stream_parser = SseParser::new(self.max_line_length);
         let mut _last_event_id: Option<EventId> = None;
 
         let session_id = self.session_id.read().await.clone();
@@ -155,6 +157,7 @@ impl StreamableHttpStream {
                                         _last_event_id.clone(),
                                     )
                                     .await?;
+                                stream_parser.reset();
                                 stream = reconnect_response.bytes_stream();
                                 continue;
                             }
@@ -172,34 +175,32 @@ impl StreamableHttpStream {
 
             match next_chunk {
                 Ok(bytes) => {
-                    let events = stream_parser.process_new_chunk(bytes);
+                    stream_parser.push(bytes);
+                    let mut chunk_received_response = false;
 
-                    if !events.is_empty() {
-                        for event in events {
-                            if let Some(retry_ms) = event.retry {
-                                sse_retry_delay = Some(Duration::from_millis(retry_ms));
-                            }
-                            if event.id.is_some() {
-                                _last_event_id = event.id.clone();
-                                has_priming_event = true;
-                            }
-                            if let Some(bytes) = event.data {
-                                received_response = true;
+                    while let Some(event) = stream_parser.next_event() {
+                        if let Some(retry_ms) = event.retry {
+                            sse_retry_delay = Some(Duration::from_millis(retry_ms));
+                        }
+                        if event.id.is_some() {
+                            _last_event_id = event.id.clone();
+                            has_priming_event = true;
+                        }
+                        if let Some(bytes) = event.data {
+                            received_response = true;
+                            chunk_received_response = true;
 
-                                if self.read_tx.send(bytes).await.is_err() {
-                                    tracing::error!(
-                                        "Readable stream closed, shutting down MCP task"
-                                    );
-                                    return Err(TransportError::SendFailure(
-                                        "Failed to send message: stream closed".to_string(),
-                                    ));
-                                }
+                            if self.read_tx.send(bytes).await.is_err() {
+                                tracing::error!("Readable stream closed, shutting down MCP task");
+                                return Err(TransportError::SendFailure(
+                                    "Failed to send message: stream closed".to_string(),
+                                ));
                             }
                         }
-                        // Return once we've delivered a real response
-                        if received_response {
-                            return Ok(());
-                        }
+                    }
+
+                    if chunk_received_response {
+                        return Ok(());
                     }
                 }
                 Err(error) => {
@@ -306,7 +307,7 @@ impl StreamableHttpStream {
         response: Response,
     ) -> TransportResult<()> {
         let mut retry_count = 0;
-        let mut stream_parser = SseParser::new();
+        let mut stream_parser = SseParser::new(self.max_line_length);
         let mut _last_event_id: Option<EventId> = None;
         // SSE `retry:` field overrides configured retry_delay (SEP-1699)
         let mut sse_retry_delay: Option<Duration> = None;
@@ -340,6 +341,8 @@ impl StreamableHttpStream {
                     .await?
                 }
             };
+
+            stream_parser.reset();
 
             // Create a stream from the response bytes
             let mut stream = response.bytes_stream();
@@ -383,26 +386,24 @@ impl StreamableHttpStream {
 
                 match next_chunk {
                     Ok(bytes) => {
-                        let events = stream_parser.process_new_chunk(bytes);
+                        stream_parser.push(bytes);
 
-                        if !events.is_empty() {
-                            for event in events {
-                                if let Some(retry_ms) = event.retry {
-                                    sse_retry_delay = Some(Duration::from_millis(retry_ms));
+                        while let Some(event) = stream_parser.next_event() {
+                            if let Some(retry_ms) = event.retry {
+                                sse_retry_delay = Some(Duration::from_millis(retry_ms));
+                            }
+                            if let Some(bytes) = event.data {
+                                if event.id.is_some() {
+                                    _last_event_id = event.id.clone();
                                 }
-                                if let Some(bytes) = event.data {
-                                    if event.id.is_some() {
-                                        _last_event_id = event.id.clone();
-                                    }
 
-                                    if self.read_tx.send(bytes).await.is_err() {
-                                        tracing::error!(
-                                            "Readable stream closed, shutting down MCP task"
-                                        );
-                                        return Err(TransportError::SendFailure(
-                                            "Failed to send message: stream closed".to_string(),
-                                        ));
-                                    }
+                                if self.read_tx.send(bytes).await.is_err() {
+                                    tracing::error!(
+                                        "Readable stream closed, shutting down MCP task"
+                                    );
+                                    return Err(TransportError::SendFailure(
+                                        "Failed to send message: stream closed".to_string(),
+                                    ));
                                 }
                             }
                         }
@@ -428,5 +429,60 @@ impl StreamableHttpStream {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::utils::CancellationTokenSource;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn test_streamable_http_drops_oversized_event_and_recovers() {
+        let mock_server = MockServer::builder().start().await;
+        let body = format!("{}\n\ndata: ok\n\n", "x".repeat(100));
+
+        Mock::given(method("POST"))
+            .and(path("/mcp"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(body, "text/event-stream")
+                    .append_header("Connection", "close"),
+            )
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+
+        let (read_tx, mut read_rx) = mpsc::channel::<Bytes>(8);
+        let mut stream = StreamableHttpStream {
+            client: Client::new(),
+            mcp_url: format!("{}/mcp", mock_server.uri()),
+            max_retries: 0,
+            retry_delay: Duration::from_millis(10),
+            read_tx,
+            session_id: Arc::new(RwLock::new(None)),
+            max_line_length: 32,
+        };
+
+        let (cancellation_source, cancellation_token) = CancellationTokenSource::new();
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            stream.run("{}".to_string(), &cancellation_token, &None),
+        )
+        .await
+        .expect("run timed out");
+
+        let _ = cancellation_source.cancel();
+
+        result.expect("streamable HTTP run failed");
+
+        let received = tokio::time::timeout(Duration::from_secs(1), read_rx.recv())
+            .await
+            .expect("timed out waiting for data")
+            .expect("data channel closed");
+
+        assert_eq!(received.as_ref(), b"ok\n");
     }
 }
