@@ -35,7 +35,8 @@ pub struct ScalekitAuthOptions<'a> {
     pub resource_id: String,
     /// Public-facing MCP server base URL.
     pub mcp_server_url: String,
-    /// Optional list of required OAuth scopes for this resource.
+    /// Scopes every access token must include.
+    /// `None` or an empty list disables enforcement.
     pub required_scopes: Option<Vec<&'a str>>,
     /// Human-readable resource name for documentation/metadata.
     pub resource_name: Option<String>,
@@ -60,6 +61,7 @@ pub struct ScalekitAuthProvider {
     endpoint_map: HashMap<String, OauthEndpoint>,
     protected_resource_metadata_url: String,
     token_verifier: Box<dyn OauthTokenVerifier>,
+    required_scopes: Vec<String>,
 }
 
 impl ScalekitAuthProvider {
@@ -140,7 +142,7 @@ impl ScalekitAuthProvider {
         builder = builder.authorization_servers(vec![&authorization_servers]);
 
         if !required_scopes.is_empty() {
-            builder = builder.required_scopes(required_scopes)
+            builder = builder.required_scopes(required_scopes.clone())
         }
         if let Some(resource_name) = options.resource_name.as_ref() {
             builder = builder.resource_name(resource_name)
@@ -173,13 +175,32 @@ impl ScalekitAuthProvider {
             })?),
         };
 
-        Ok(Self {
+        Ok(Self::from_parts(
+            auth_server_meta,
+            protected_resource_meta,
             endpoint_map,
             protected_resource_metadata_url,
             token_verifier,
+            required_scopes,
+        ))
+    }
+
+    fn from_parts(
+        auth_server_meta: AuthorizationServerMetadata,
+        protected_resource_meta: OauthProtectedResourceMetadata,
+        endpoint_map: HashMap<String, OauthEndpoint>,
+        protected_resource_metadata_url: String,
+        token_verifier: Box<dyn OauthTokenVerifier>,
+        required_scopes: Vec<String>,
+    ) -> Self {
+        Self {
             auth_server_meta,
             protected_resource_meta,
-        })
+            endpoint_map,
+            protected_resource_metadata_url,
+            token_verifier,
+            required_scopes,
+        }
     }
 
     /// Helper to build JSON response for authorization server metadata with CORS.
@@ -283,5 +304,70 @@ impl AuthProvider for ScalekitAuthProvider {
     /// Returns the full URL to the protected resource metadata document.
     fn protected_resource_metadata_url(&self) -> Option<&str> {
         Some(self.protected_resource_metadata_url.as_str())
+    }
+
+    fn required_scopes(&self) -> Option<&Vec<String>> {
+        if self.required_scopes.is_empty() {
+            None
+        } else {
+            Some(&self.required_scopes)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    struct StubVerifier;
+
+    #[async_trait]
+    impl OauthTokenVerifier for StubVerifier {
+        async fn verify_token(
+            &self,
+            _access_token: String,
+        ) -> Result<AuthInfo, AuthenticationError> {
+            Err(AuthenticationError::InvalidToken {
+                description: "stub",
+            })
+        }
+    }
+
+    fn provider(required_scopes: Vec<String>) -> ScalekitAuthProvider {
+        let auth_server_meta: AuthorizationServerMetadata = serde_json::from_value(json!({
+            "issuer": "https://example.scalekit.com",
+            "authorization_endpoint": "https://example.scalekit.com/oauth/authorize",
+            "token_endpoint": "https://example.scalekit.com/oauth/token"
+        }))
+        .unwrap();
+        let protected_resource_meta: OauthProtectedResourceMetadata =
+            serde_json::from_value(json!({
+                "resource": "http://127.0.0.1:3000/mcp"
+            }))
+            .unwrap();
+
+        ScalekitAuthProvider::from_parts(
+            auth_server_meta,
+            protected_resource_meta,
+            HashMap::new(),
+            "http://127.0.0.1:3000/.well-known/oauth-protected-resource/mcp".to_string(),
+            Box::new(StubVerifier),
+            required_scopes,
+        )
+    }
+
+    #[test]
+    fn enforces_configured_required_scopes() {
+        let provider = provider(vec!["read".to_string(), "write".to_string()]);
+        assert_eq!(
+            provider.required_scopes(),
+            Some(&vec!["read".to_string(), "write".to_string()])
+        );
+    }
+
+    #[test]
+    fn empty_required_scopes_are_treated_as_unset() {
+        assert!(provider(vec![]).required_scopes().is_none());
     }
 }

@@ -16,6 +16,9 @@ pub trait AuthProvider: Send + Sync {
     /// If this function returns `Some(scopes)`, the authenticated user’s token
     /// must include **all** of the listed scopes.
     /// If any are missing, the request will be rejected with a `403 Forbidden` response.
+    ///
+    /// A token with no `scope` claim has no scopes and is rejected when this
+    /// list is non-empty. `Some(vec![])` is equivalent to `None`.
     fn required_scopes(&self) -> Option<&Vec<String>> {
         None
     }

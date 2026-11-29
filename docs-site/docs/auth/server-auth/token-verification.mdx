@@ -29,7 +29,9 @@ impl OauthTokenVerifier for MyTokenVerifier {
             token_unique_id: claims.jwt_id.unwrap_or(access_token),
             client_id: claims.client_id,
             user_id: claims.subject,
-            scopes: claims.scope.map(|s| s.split(' ').map(String::from).collect()),
+            scopes: claims
+                .scope
+                .map(|s| s.split_whitespace().map(String::from).collect()),
             expires_at: None,          // Option<SystemTime>
             audience: None,            // Option<Audience>
             extra: None,               // Option<serde_json::Map<String, Value>>
@@ -39,6 +41,8 @@ impl OauthTokenVerifier for MyTokenVerifier {
 ```
 
 Note that `AuthInfo` has no `Default` implementation - you must always provide every field, including the required `token_unique_id` (`String`) and the optional `scopes` (`Option<Vec<String>>`).
+
+`scopes: None` (or an empty list) grants no scopes. When the provider has `required_scopes`, such tokens are rejected with `403 Forbidden`. Prefer `AuthInfo::granted_scopes()` and `AuthInfo::has_all_scopes()` over reading the field directly.
 
 ## Easier path: GenericOauthTokenVerifier
 

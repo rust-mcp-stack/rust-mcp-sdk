@@ -11,6 +11,11 @@ use http::{
 };
 use std::{sync::Arc, time::SystemTime};
 
+/// Escapes a value for an RFC 9110 quoted-string.
+fn escape_quoted(value: &str) -> String {
+    value.replace('\\', r"\\").replace('"', "\\\"")
+}
+
 pub struct AuthMiddleware {
     auth_provider: Arc<dyn AuthProvider>,
 }
@@ -65,27 +70,38 @@ impl AuthMiddleware {
         }
 
         if let Some(required_scopes) = self.auth_provider.required_scopes() {
-            if let Some(user_scopes) = auth_info.scopes.as_ref() {
-                if !required_scopes
-                    .iter()
-                    .all(|scope| user_scopes.contains(scope))
-                {
-                    return Err(AuthenticationError::InsufficientScope);
-                }
+            if !required_scopes.is_empty() && !auth_info.has_all_scopes(required_scopes) {
+                return Err(AuthenticationError::InsufficientScope);
             }
         }
 
         Ok(auth_info)
     }
 
-    fn create_www_auth_value(&self, error_code: &str, error: AuthenticationError) -> String {
-        if let Some(resource_metadata) = self.auth_provider.protected_resource_metadata_url() {
-            format!(
-                r#"Bearer error="{error_code}", error_description="{error}", resource_metadata="{resource_metadata}""#,
-            )
-        } else {
-            format!(r#"Bearer error="{error_code}", error_description="{error}""#,)
+    fn create_www_auth_value(
+        &self,
+        error_code: &str,
+        error: AuthenticationError,
+        required_scope: Option<&str>,
+    ) -> String {
+        let mut value = format!(
+            r#"Bearer error="{}", error_description="{}""#,
+            escape_quoted(error_code),
+            escape_quoted(&error.to_string()),
+        );
+
+        if let Some(scope) = required_scope.filter(|scope| !scope.is_empty()) {
+            value.push_str(&format!(r#", scope="{}""#, escape_quoted(scope)));
         }
+
+        if let Some(resource_metadata) = self.auth_provider.protected_resource_metadata_url() {
+            value.push_str(&format!(
+                r#", resource_metadata="{}""#,
+                escape_quoted(resource_metadata)
+            ));
+        }
+
+        value
     }
 
     fn error_response(&self, error: AuthenticationError) -> Response<GenericBody> {
@@ -95,16 +111,20 @@ impl AuthMiddleware {
             .unwrap_or_default()
             .as_str()
             .unwrap_or("unknown");
+        let required_scope = self
+            .auth_provider
+            .required_scopes()
+            .map(|scopes| scopes.join(" "));
 
         let (status_code, www_auth_value) = match error {
             AuthenticationError::InactiveToken
             | AuthenticationError::InvalidToken { description: _ } => (
                 StatusCode::UNAUTHORIZED,
-                Some(self.create_www_auth_value(error_code, error)),
+                Some(self.create_www_auth_value(error_code, error, None)),
             ),
             AuthenticationError::InsufficientScope => (
                 StatusCode::FORBIDDEN,
-                Some(self.create_www_auth_value(error_code, error)),
+                Some(self.create_www_auth_value(error_code, error, required_scope.as_deref())),
             ),
             AuthenticationError::TokenVerificationFailed {
                 description: _,
@@ -113,7 +133,7 @@ impl AuthMiddleware {
                 if status_code.is_some_and(|s| s == StatusCode::FORBIDDEN) {
                     (
                         StatusCode::FORBIDDEN,
-                        Some(self.create_www_auth_value(error_code, error)),
+                        Some(self.create_www_auth_value(error_code, error, None)),
                     )
                 } else {
                     (
@@ -240,6 +260,33 @@ mod tests {
                     audience: None,
                     extra: None,
                 },
+                "no-scope-token" => AuthInfo {
+                    token_unique_id: "no-scope-token".to_string(),
+                    client_id: Some("client-id".to_string()),
+                    scopes: None,
+                    user_id: None,
+                    expires_at: Some(SystemTime::now() + Duration::from_secs(90)),
+                    audience: None,
+                    extra: None,
+                },
+                "empty-scope-token" => AuthInfo {
+                    token_unique_id: "empty-scope-token".to_string(),
+                    client_id: Some("client-id".to_string()),
+                    scopes: Some(vec![]),
+                    user_id: None,
+                    expires_at: Some(SystemTime::now() + Duration::from_secs(90)),
+                    audience: None,
+                    extra: None,
+                },
+                "expired-no-scope-token" => AuthInfo {
+                    token_unique_id: "expired-no-scope-token".to_string(),
+                    client_id: Some("client-id".to_string()),
+                    scopes: None,
+                    user_id: None,
+                    expires_at: Some(SystemTime::now() - Duration::from_secs(90)),
+                    audience: None,
+                    extra: None,
+                },
                 _ => return Err(AuthenticationError::NotFound("Bad token".to_string())),
             };
 
@@ -248,6 +295,12 @@ mod tests {
     }
 
     pub fn create_oauth_provider() -> SdkResult<RemoteAuthProvider> {
+        create_oauth_provider_with_scopes(Some(vec!["read".to_string(), "write".to_string()]))
+    }
+
+    pub fn create_oauth_provider_with_scopes(
+        required_scopes: Option<Vec<String>>,
+    ) -> SdkResult<RemoteAuthProvider> {
         let auth_metadata = AuthMetadataBuilder::new("http://127.0.0.1:3000/mcp")
             .issuer("http://localhost:8090")
             .authorization_servers(vec!["http://localhost:8090"])
@@ -269,7 +322,7 @@ mod tests {
             auth_metadata.0,
             auth_metadata.1,
             Box::new(token_verifier),
-            Some(vec!["read".to_string(), "write".to_string()]),
+            required_scopes,
         ))
     }
     struct TestHandler;
@@ -456,7 +509,8 @@ mod tests {
             .unwrap()
             .to_str()
             .unwrap();
-        assert!(header_value.contains(r#"Bearer error="insufficient_scope""#))
+        assert!(header_value.contains(r#"Bearer error="insufficient_scope""#));
+        assert!(header_value.contains(r#"scope="read write""#));
     }
 
     // should return 401 when no Authorization header is present
@@ -538,5 +592,125 @@ mod tests {
         assert!(header_value.contains(
             r#"resource_metadata="http://127.0.0.1:3000/.well-known/oauth-protected-resource/mcp"#
         ));
+    }
+
+    async fn send_request(
+        provider: RemoteAuthProvider,
+        token: &str,
+    ) -> (StatusCode, HeaderMap, String) {
+        let middleware = AuthMiddleware::new(Arc::new(provider));
+        let req = Request::builder()
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .body("")
+            .unwrap();
+        let res = middleware
+            .handle(
+                req,
+                app_state(),
+                Box::new(move |_req, _state| {
+                    let resp = Response::builder()
+                        .status(StatusCode::OK)
+                        .body(GenericBody::from_string("reached".to_string()))
+                        .unwrap();
+                    Box::pin(async { Ok(resp) })
+                }),
+            )
+            .await
+            .unwrap();
+        let (parts, body) = res.into_parts();
+        (
+            parts.status,
+            parts.headers,
+            body_to_string(body).await.unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn should_reject_token_without_scope_claim_when_scopes_required() {
+        let (status, headers, body) =
+            send_request(create_oauth_provider().unwrap(), "no-scope-token").await;
+
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(!body.contains("reached"));
+        assert!(body.contains("insufficient_scope"));
+
+        let header_value = headers.get(WWW_AUTHENTICATE).unwrap().to_str().unwrap();
+        assert!(header_value.contains(r#"Bearer error="insufficient_scope""#));
+        assert!(header_value.contains(r#"scope="read write""#));
+    }
+
+    #[tokio::test]
+    async fn should_allow_token_without_scope_claim_when_no_scopes_required() {
+        let provider = create_oauth_provider_with_scopes(None).unwrap();
+        let (status, _headers, body) = send_request(provider, "no-scope-token").await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, "reached");
+    }
+
+    #[tokio::test]
+    async fn should_reject_empty_scope_set_when_scopes_required() {
+        let (status, _headers, body) =
+            send_request(create_oauth_provider().unwrap(), "empty-scope-token").await;
+
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(!body.contains("reached"));
+    }
+
+    #[tokio::test]
+    async fn should_allow_empty_scope_set_when_no_scopes_required() {
+        let provider = create_oauth_provider_with_scopes(None).unwrap();
+        let (status, _headers, body) = send_request(provider, "empty-scope-token").await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, "reached");
+    }
+
+    // An empty required list disables enforcement.
+    #[tokio::test]
+    async fn should_allow_any_token_when_required_scopes_is_empty() {
+        let provider = create_oauth_provider_with_scopes(Some(vec![])).unwrap();
+        let (status, _headers, body) = send_request(provider, "no-scope-token").await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, "reached");
+    }
+
+    #[tokio::test]
+    async fn should_keep_expired_token_unauthorized_without_scope_claim() {
+        let (status, headers, body) =
+            send_request(create_oauth_provider().unwrap(), "expired-no-scope-token").await;
+
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(body.contains("invalid_token"));
+        let header_value = headers.get(WWW_AUTHENTICATE).unwrap().to_str().unwrap();
+        assert!(!header_value.contains("scope="));
+    }
+
+    #[tokio::test]
+    async fn should_not_add_scope_parameter_to_invalid_token_challenge() {
+        let (status, headers, _body) =
+            send_request(create_oauth_provider().unwrap(), "expired-token").await;
+
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let header_value = headers.get(WWW_AUTHENTICATE).unwrap().to_str().unwrap();
+        assert!(!header_value.contains("scope="));
+    }
+
+    #[tokio::test]
+    async fn escapes_scope_in_www_authenticate_challenge() {
+        let provider =
+            create_oauth_provider_with_scopes(Some(vec![r#"read"write\admin"#.to_string()]))
+                .unwrap();
+        let (status, headers, _body) = send_request(provider, "insufficient-scope").await;
+
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let header_value = headers.get(WWW_AUTHENTICATE).unwrap().to_str().unwrap();
+        assert!(header_value.contains(r#"scope="read\"write\\admin""#));
+    }
+
+    #[test]
+    fn escapes_quoted_strings_in_www_authenticate() {
+        assert_eq!(escape_quoted(r#"a"b\c"#), r#"a\"b\\c"#);
     }
 }
