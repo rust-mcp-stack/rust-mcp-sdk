@@ -54,4 +54,6 @@ let server = create_axum_server(
 
 Keycloak exposes a DCR endpoint, so SDK clients auto-register against it; the provider itself serves the OAuth discovery metadata and verifies tokens.
 
+When `required_scopes` is set, tokens missing any of those scopes are rejected with `403 Forbidden`. A token with no `scope` claim is treated as having no scopes, so confirm Keycloak includes the required scopes in the access token before enabling enforcement.
+
 See `rust_mcp_extra::auth_provider::keycloak` for the full `KeycloakAuthOptions` reference.

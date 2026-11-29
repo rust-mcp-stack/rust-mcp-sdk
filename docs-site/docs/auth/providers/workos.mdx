@@ -40,4 +40,6 @@ let server = create_axum_server(
 
 Tokens are verified with cached JWKS signature checks plus a UserInfo endpoint validation. The provider serves the OAuth discovery metadata endpoints and delegates verification to an internal `GenericOauthTokenVerifier` (replaceable via `token_verifier`).
 
+When `required_scopes` is set, tokens missing any of those scopes are rejected with `403 Forbidden`. A token with no `scope` claim is treated as having no scopes.
+
 See `rust_mcp_extra::auth_provider::work_os` for the full `WorkOSAuthOptions` reference.

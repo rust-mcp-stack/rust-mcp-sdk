@@ -25,6 +25,8 @@ pub struct AuthInfo {
     pub user_id: Option<String>,
 
     /// Scopes associated with this token.
+    ///
+    /// `None` (no `scope` claim) and an empty list both grant no scopes.
     #[serde(skip_serializing_if = "std::option::Option::is_none")]
     pub scopes: Option<Vec<String>>,
 
@@ -44,6 +46,30 @@ pub struct AuthInfo {
     pub extra: Option<Map<String, serde_json::Value>>,
 }
 
+impl AuthInfo {
+    /// Returns the granted scopes, or an empty slice when the token has no
+    /// `scope` claim.
+    pub fn granted_scopes(&self) -> &[String] {
+        self.scopes.as_deref().unwrap_or_default()
+    }
+
+    /// Returns `true` if every scope in `required` is granted. An empty list is
+    /// trivially satisfied.
+    pub fn has_all_scopes<S: AsRef<str>>(&self, required: &[S]) -> bool {
+        let granted = self.granted_scopes();
+        required.iter().all(|scope| {
+            granted
+                .iter()
+                .any(|granted_scope| granted_scope == scope.as_ref())
+        })
+    }
+}
+
+#[cfg(feature = "auth")]
+fn parse_scopes(raw: Option<String>) -> Option<Vec<String>> {
+    raw.map(|scopes| scopes.split_whitespace().map(str::to_owned).collect())
+}
+
 #[cfg(feature = "auth")]
 impl AuthInfo {
     pub fn from_token_data(
@@ -56,10 +82,7 @@ impl AuthInfo {
             .client_id
             .or(token_data.claims.application_id));
 
-        let scopes = token_data
-            .claims
-            .scope
-            .map(|c| c.split(" ").map(|s| s.to_string()).collect::<Vec<_>>());
+        let scopes = parse_scopes(token_data.claims.scope);
 
         let expires_at = token_data
             .claims
@@ -84,9 +107,7 @@ impl AuthInfo {
         data: IntrospectionResponse,
         extra: Option<Map<String, serde_json::Value>>,
     ) -> Result<Self, AuthenticationError> {
-        let scopes = data
-            .scope
-            .map(|c| c.split(" ").map(|s| s.to_string()).collect::<Vec<_>>());
+        let scopes = parse_scopes(data.scope);
 
         let expires_at = data
             .expiration
@@ -103,5 +124,106 @@ impl AuthInfo {
             audience: data.audience,
             extra,
         })
+    }
+}
+
+#[cfg(all(test, feature = "auth"))]
+mod tests {
+    use super::*;
+    use jsonwebtoken::TokenData;
+    use serde_json::json;
+
+    fn token_data(claims: serde_json::Value) -> TokenData<AuthClaims> {
+        TokenData {
+            header: jsonwebtoken::Header::default(),
+            claims: serde_json::from_value(claims).unwrap(),
+        }
+    }
+
+    fn token_info(claims: serde_json::Value) -> AuthInfo {
+        AuthInfo::from_token_data("token".to_string(), token_data(claims), None).unwrap()
+    }
+
+    #[test]
+    fn missing_scope_claim_grants_no_scopes() {
+        let info = token_info(json!({}));
+        assert_eq!(info.scopes, None);
+        assert!(info.granted_scopes().is_empty());
+        assert!(!info.has_all_scopes(&["read".to_string()]));
+    }
+
+    #[test]
+    fn scope_claim_is_split_on_arbitrary_whitespace() {
+        let info = token_info(json!({ "scope": "  read   write\tadmin " }));
+        assert_eq!(
+            info.scopes,
+            Some(vec![
+                "read".to_string(),
+                "write".to_string(),
+                "admin".to_string()
+            ])
+        );
+    }
+
+    #[test]
+    fn empty_scope_claim_grants_no_scopes() {
+        for scope in ["", "   "] {
+            let info = token_info(json!({ "scope": scope }));
+            assert_eq!(info.scopes, Some(vec![]));
+            assert!(info.granted_scopes().is_empty());
+        }
+    }
+
+    #[test]
+    fn introspection_without_scope_grants_no_scopes() {
+        let data: IntrospectionResponse =
+            serde_json::from_value(json!({ "active": true })).unwrap();
+        let info = AuthInfo::from_introspection_response("token".to_string(), data, None).unwrap();
+        assert_eq!(info.scopes, None);
+        assert!(info.granted_scopes().is_empty());
+        assert!(!info.has_all_scopes(&["read".to_string()]));
+    }
+
+    #[test]
+    fn introspection_scope_is_normalized() {
+        let data: IntrospectionResponse =
+            serde_json::from_value(json!({ "active": true, "scope": " read  write " })).unwrap();
+        let info = AuthInfo::from_introspection_response("token".to_string(), data, None).unwrap();
+        assert_eq!(
+            info.scopes,
+            Some(vec!["read".to_string(), "write".to_string()])
+        );
+    }
+
+    #[test]
+    fn has_all_scopes_requires_every_scope() {
+        let info = token_info(json!({ "scope": "read write" }));
+        assert!(info.has_all_scopes(&["read".to_string()]));
+        assert!(info.has_all_scopes(&["read".to_string(), "write".to_string()]));
+        assert!(!info.has_all_scopes(&["read".to_string(), "admin".to_string()]));
+    }
+
+    #[test]
+    fn has_all_scopes_is_order_independent() {
+        let info = token_info(json!({ "scope": "read write" }));
+        assert!(info.has_all_scopes(&["write".to_string(), "read".to_string()]));
+    }
+
+    #[test]
+    fn has_all_scopes_ignores_duplicate_requirements() {
+        let info = token_info(json!({ "scope": "read" }));
+        assert!(info.has_all_scopes(&["read".to_string(), "read".to_string()]));
+    }
+
+    #[test]
+    fn has_all_scopes_satisfies_empty_requirement() {
+        let info = token_info(json!({}));
+        assert!(info.has_all_scopes::<String>(&[]));
+    }
+
+    #[test]
+    fn array_scope_claim_is_rejected() {
+        let claims: Result<AuthClaims, _> = serde_json::from_value(json!({ "scope": ["read"] }));
+        assert!(claims.is_err());
     }
 }

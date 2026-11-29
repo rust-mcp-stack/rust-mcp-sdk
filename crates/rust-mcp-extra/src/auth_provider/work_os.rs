@@ -68,6 +68,8 @@ static SCOPES_SUPPORTED: &[&str] = &["email", "offline_access", "openid", "profi
 pub struct WorkOSAuthOptions<'a> {
     pub authkit_domain: String,
     pub mcp_server_url: String,
+    /// Scopes every access token must include.
+    /// `None` or an empty list disables enforcement.
     pub required_scopes: Option<Vec<&'a str>>,
     pub token_verifier: Option<Box<dyn OauthTokenVerifier>>,
     pub resource_name: Option<String>,
@@ -92,6 +94,7 @@ pub struct WorkOsAuthProvider {
     endpoint_map: HashMap<String, OauthEndpoint>,
     protected_resource_metadata_url: String,
     token_verifier: Box<dyn OauthTokenVerifier>,
+    required_scopes: Vec<String>,
 }
 
 impl WorkOsAuthProvider {
@@ -116,8 +119,18 @@ impl WorkOsAuthProvider {
         let (endpoint_map, protected_resource_metadata_url) =
             create_discovery_endpoints(&options.mcp_server_url)?;
 
-        let required_scopes = options.required_scopes.take();
-        let scopes_supported = required_scopes.clone().unwrap_or(SCOPES_SUPPORTED.to_vec());
+        let required_scopes: Vec<String> = options
+            .required_scopes
+            .take()
+            .unwrap_or_default()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let scopes_supported: Vec<String> = if required_scopes.is_empty() {
+            SCOPES_SUPPORTED.iter().map(|s| (*s).to_string()).collect()
+        } else {
+            required_scopes.clone()
+        };
 
         let mut builder = AuthMetadataBuilder::new(&options.mcp_server_url)
             .issuer(&options.authkit_domain)
@@ -129,8 +142,8 @@ impl WorkOsAuthProvider {
             .jwks_uri("/oauth2/jwks")
             .scopes_supported(scopes_supported);
 
-        if let Some(scopes) = required_scopes {
-            builder = builder.required_scopes(scopes)
+        if !required_scopes.is_empty() {
+            builder = builder.required_scopes(required_scopes.clone())
         }
         if let Some(resource_name) = options.resource_name.as_ref() {
             builder = builder.resource_name(resource_name)
@@ -183,6 +196,7 @@ impl WorkOsAuthProvider {
             token_verifier,
             auth_server_meta,
             protected_resource_meta,
+            required_scopes,
         })
     }
 
@@ -287,5 +301,73 @@ impl AuthProvider for WorkOsAuthProvider {
     /// Returns the full URL to the protected resource metadata document.
     fn protected_resource_metadata_url(&self) -> Option<&str> {
         Some(self.protected_resource_metadata_url.as_str())
+    }
+
+    fn required_scopes(&self) -> Option<&Vec<String>> {
+        if self.required_scopes.is_empty() {
+            None
+        } else {
+            Some(&self.required_scopes)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn provider(required_scopes: Option<Vec<&str>>) -> WorkOsAuthProvider {
+        WorkOsAuthProvider::new(WorkOSAuthOptions {
+            authkit_domain: "https://example.authkit.app".to_string(),
+            mcp_server_url: "http://127.0.0.1:3000/mcp".to_string(),
+            required_scopes,
+            token_verifier: None,
+            resource_name: None,
+            resource_documentation: None,
+            validate_audience: None,
+            disable_audience_validation: false,
+        })
+        .unwrap()
+    }
+
+    fn default_scopes_supported() -> Vec<String> {
+        SCOPES_SUPPORTED
+            .iter()
+            .map(|scope| (*scope).to_string())
+            .collect()
+    }
+
+    #[test]
+    fn enforces_configured_required_scopes() {
+        let provider = provider(Some(vec!["openid", "profile"]));
+        let expected = vec!["openid".to_string(), "profile".to_string()];
+
+        assert_eq!(provider.required_scopes(), Some(&expected));
+        assert_eq!(
+            provider.protected_resource_meta.scopes_supported,
+            Some(expected)
+        );
+    }
+
+    #[test]
+    fn no_required_scopes_when_unset() {
+        let provider = provider(None);
+
+        assert!(provider.required_scopes().is_none());
+        assert_eq!(
+            provider.auth_server_meta.scopes_supported,
+            Some(default_scopes_supported())
+        );
+    }
+
+    #[test]
+    fn empty_required_scopes_are_treated_as_unset() {
+        let provider = provider(Some(vec![]));
+
+        assert!(provider.required_scopes().is_none());
+        assert_eq!(
+            provider.auth_server_meta.scopes_supported,
+            Some(default_scopes_supported())
+        );
     }
 }
