@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.1](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-transport-v2.0.0...rust-mcp-transport-v2.0.1) (2026-11-29)
+
+
+### 🐛 Bug Fixes
+
+* **transport:** Bound SSE framing buffers ([#305](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/305)) ([47cba81](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/47cba81c88bc245fa648c45a1986f580a11c5e97))
+
 ## [2.0.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-transport-v1.0.1...rust-mcp-transport-v2.0.0) (2026-08-27)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-extra-v2.0.1...rust-mcp-extra-v2.1.0) (2026-11-29)
+
+
+### 🐛 Bug Fixes
+
+* **auth:** Fail closed when a token has no scope claim ([be55243](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/be55243b6385442c32105373de334119ad074c69))
+
 ## [2.0.1](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-extra-v2.0.0...rust-mcp-extra-v2.0.1) (2026-11-28)
 
 
