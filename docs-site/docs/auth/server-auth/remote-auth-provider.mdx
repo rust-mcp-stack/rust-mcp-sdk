@@ -71,7 +71,14 @@ If you already have an authorization-server metadata URL instead of a discovery 
   - `/.well-known/oauth-authorization-server`
   - the protected-resource metadata URL derived from your resource identifier
 - Delegates token verification to the configured [`OauthTokenVerifier`](/docs/auth/server-auth/token-verification)
-- Enforces the required scopes on verified tokens
+- Enforces the required scopes on verified tokens. A verified token whose
+  `scope` claim is missing or empty is treated as granting **no** scopes, so it
+  is rejected with `403 Forbidden` whenever required scopes are configured.
+  Passing `None` (or an empty list) disables scope enforcement.
+
+Identity providers that expose scopes under a different claim (for example
+Microsoft Entra's `scp`) need a custom `OauthTokenVerifier` that populates
+`AuthInfo.scopes`; otherwise leave `required_scopes` unset.
 
 ## What it does *not* do
 
