@@ -16,7 +16,9 @@ If you discover a security vulnerability in `rust-mcp-sdk`, please report it res
 
 ### How to Report
 
-Use [GitHub Security Advisories](https://github.com/rust-mcp-stack/rust-mcp-sdk/security/advisories/new)
+Use [GitHub Security Advisories](https://github.com/rust-mcp-stack/rust-mcp-sdk/security/advisories/new).
+
+If you cannot use GitHub Security Advisories, email **rustmcpstack@gmail.com**. 
 
 ### What to Include
 
