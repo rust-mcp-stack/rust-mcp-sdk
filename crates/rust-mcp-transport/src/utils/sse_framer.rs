@@ -149,14 +149,14 @@ mod tests {
     #[test]
     fn joins_a_line_split_across_chunks() {
         let mut framer = SseLineFramer::new(64);
-        let (first, overflows) = push_and_drain(&mut framer, b"data: hel");
+        let (first, overflows) = push_and_drain(&mut framer, b"data: 12");
         assert!(first.is_empty());
         assert_eq!(overflows, 0);
-        assert_eq!(framer.buffered_len(), 9);
+        assert_eq!(framer.buffered_len(), 8);
 
-        let (second, overflows) = push_and_drain(&mut framer, b"lo\n");
+        let (second, overflows) = push_and_drain(&mut framer, b"3\n");
         assert_eq!(second.len(), 1);
-        assert_eq!(second[0].as_ref(), b"data: hello\n");
+        assert_eq!(second[0].as_ref(), b"data: 123\n");
         assert_eq!(overflows, 0);
         assert_eq!(framer.buffered_len(), 0);
     }
