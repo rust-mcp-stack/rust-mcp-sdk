@@ -412,14 +412,11 @@ impl ServerRuntime {
                 // create a response to send back to the client
                 let response: MessageFromServer = match result {
                     Ok(success_value) => success_value.into(),
-                    Err(error_value) => {
-                        // Error occurred during initialization.
-                        // A likely cause could be an unsupported protocol version.
-                        if !self.is_initialized() {
-                            return Err(error_value.into());
-                        }
-                        MessageFromServer::Error(error_value)
-                    }
+                    // Always answer with a JSON-RPC error response. `is_initialized()` is only
+                    // true after a successful `initialize`, so the previous early-return made
+                    // the server silently drop every pre-initialize failure - including unknown
+                    // methods such as `server/discover` and failed `initialize` calls.
+                    Err(error_value) => MessageFromServer::Error(error_value),
                 };
 
                 let mpc_message: ServerMessage =
