@@ -1,5 +1,5 @@
 {
-  "crates/rust-mcp-sdk": "1.1.0",
+  "crates/rust-mcp-sdk": "1.1.1",
   "crates/rust-mcp-macros": "1.1.0",
   "crates/rust-mcp-transport": "1.0.1",
   "crates/rust-mcp-extra": "1.0.2",
