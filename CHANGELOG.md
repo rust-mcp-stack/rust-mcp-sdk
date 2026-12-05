@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.1](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-sdk-v1.1.0...rust-mcp-sdk-v1.1.1) (2026-12-05)
+
+### 🐛 Bug Fixes
+
+* answer requests received before `initialize` with JSON-RPC errors
+
 ## [1.1.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-sdk-v1.0.1...rust-mcp-sdk-v1.1.0) (2026-08-26)
 
 
