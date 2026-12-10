@@ -51,14 +51,14 @@ impl SseParser {
                 NextLine::NeedMore => return None,
                 NextLine::Line(line) => {
                     if self.discarding_event {
-                        if line.as_ref() == b"\n" {
+                        if is_blank_line(&line) {
                             self.event_buffer.clear();
                             self.discarding_event = false;
                         }
                         continue;
                     }
 
-                    if line.as_ref() == b"\n" {
+                    if is_blank_line(&line) {
                         let event = self.parse_sse_message(&self.event_buffer);
                         self.event_buffer.clear();
                         if let Some(event) = event {
@@ -104,30 +104,30 @@ impl SseParser {
 
         for line_bytes in event.split_inclusive(|&b| b == b'\n') {
             let line_str = String::from_utf8_lossy(line_bytes);
+            // Lines end in LF or CRLF.
+            let line = line_str.strip_suffix('\n').unwrap_or(&line_str);
+            let line = line.strip_suffix('\r').unwrap_or(line);
 
             // Skip comments and empty lines
-            if line_str.is_empty() || line_str.starts_with(':') {
+            if line.is_empty() || line.starts_with(':') {
                 continue;
             }
 
-            // Per the SSE spec, "data: " and "data:" are both valid; the value
-            // may be empty. We accept either form. The trailing newline is
-            // retained for backwards compatibility with existing consumers.
-            let (key, value) = if let Some(value) = line_str.strip_prefix("data: ") {
-                ("data", value.to_string())
-            } else if line_str.trim_end_matches('\n') == "data:"
-                || line_str.trim_end_matches('\n').is_empty() && line_str.starts_with("data:")
-            {
-                ("data", String::new())
-            } else if let Some(value) = line_str.strip_prefix("event: ") {
-                ("event", value.trim().to_string())
-            } else if let Some(value) = line_str.strip_prefix("id: ") {
-                ("id", value.trim().to_string())
-            } else if let Some(value) = line_str.strip_prefix("retry: ") {
-                ("retry", value.trim().to_string())
-            } else {
-                // Invalid line; skip
-                continue;
+            // Per the SSE spec, the value is whatever follows the first ':',
+            // minus one leading space if present ("data:x" and "data: x" are
+            // equivalent); a line with no ':' is a field with an empty value.
+            let (name, value) = line.split_once(':').unwrap_or((line, ""));
+            let value = value.strip_prefix(' ').unwrap_or(value);
+
+            // The trailing newline is retained on data values for backwards
+            // compatibility with existing consumers.
+            let (key, value) = match name {
+                "data" => ("data", format!("{value}\n")),
+                "event" => ("event", value.trim().to_string()),
+                "id" => ("id", value.trim().to_string()),
+                "retry" => ("retry", value.trim().to_string()),
+                // Unknown field; skip
+                _ => continue,
             };
 
             if key == "data" {
@@ -173,6 +173,11 @@ impl SseParser {
             retry,
         })
     }
+}
+
+/// A blank line ends an event; SSE allows LF or CRLF line endings.
+fn is_blank_line(line: &[u8]) -> bool {
+    line == b"\n" || line == b"\r\n"
 }
 
 #[cfg(test)]
@@ -507,6 +512,107 @@ mod tests {
 
         let events = process(&mut parser, Bytes::from("data: ok\n\n"));
         assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn test_fields_without_space_after_colon() {
+        let mut parser = parser();
+        let input = Bytes::from("event:message\nid:7\nretry:500\ndata:{\"a\":1}\n\n");
+        let events = process(&mut parser, input);
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event.as_deref(), Some("message"));
+        assert_eq!(events[0].id.as_deref(), Some("7"));
+        assert_eq!(events[0].retry, Some(500));
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("{\"a\":1}\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_only_one_leading_space_is_stripped_from_data() {
+        let mut parser = parser();
+        let events = process(&mut parser, Bytes::from("data:  x\n\n"));
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from(" x\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_crlf_line_endings() {
+        let mut parser = parser();
+        let input = Bytes::from("event: message\r\ndata: hi\r\n\r\n");
+        let events = process(&mut parser, input);
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event.as_deref(), Some("message"));
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("hi\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_crlf_without_space_after_colon() {
+        let mut parser = parser();
+        let input = Bytes::from("event:message\r\nid:1\r\ndata:hi\r\n\r\n");
+        let events = process(&mut parser, input);
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event.as_deref(), Some("message"));
+        assert_eq!(events[0].id.as_deref(), Some("1"));
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("hi\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_crlf_pair_split_across_chunks() {
+        let mut parser = parser();
+
+        let events = process(&mut parser, Bytes::from("data: hi\r\n\r"));
+        assert!(events.is_empty());
+
+        let events = process(&mut parser, Bytes::from("\ndata: next\r\n\r\n"));
+        assert_eq!(events.len(), 2);
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("hi\n").as_ref())
+        );
+        assert_eq!(
+            events[1].data.as_deref(),
+            Some(Bytes::from("next\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_multi_line_data_is_joined() {
+        let mut parser = parser();
+        let events = process(&mut parser, Bytes::from("data:a\r\ndata: b\r\n\r\n"));
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("a\n\nb\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_oversized_event_recovers_with_crlf() {
+        let mut parser = SseParser::new(16);
+        let input = Bytes::from("data: a\r\ndata: b\r\ndata: c\r\n\r\ndata: ok\r\n\r\n");
+
+        let events = process(&mut parser, input);
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("ok\n").as_ref())
+        );
     }
 
     #[test]
