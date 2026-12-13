@@ -1,4 +1,4 @@
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT};
 use reqwest::Client;
 use std::time::Duration;
@@ -7,7 +7,8 @@ use tokio::time;
 use tokio_stream::StreamExt;
 
 use super::{
-    split_sse_field_bytes, strip_line_ending_bytes, CancellationToken, NextLine, SseLineFramer,
+    split_sse_field_bytes, strip_line_ending_bytes, strip_utf8_bom, trim_unicode_slice,
+    CancellationToken, NextLine, SseDataBuffer, SseLineFramer,
 };
 
 const ENDPOINT_SSE_EVENT: &[u8] = b"endpoint";
@@ -31,21 +32,17 @@ struct LegacyEventState {
     /// only distinguishes the endpoint event, so a boolean avoids retaining an
     /// event-name buffer per message.
     endpoint: bool,
-    /// Fast path for a single LF-terminated `data` line: the value plus its
-    /// trailing `\n`, borrowed from the framer's chunk. MCP sends one `data:`
-    /// line per message, so this keeps the hot path allocation-free.
-    single: Option<Bytes>,
-    /// Joined data for events with more than one `data` line.
-    data: BytesMut,
-    /// Set after an event exceeds the size cap; the rest of the event is
-    /// dropped until the next blank line.
+    data: SseDataBuffer,
+    /// Set after an event overflows; the rest of it is ignored until the next
+    /// blank line.
     discarding: bool,
 }
 
 impl LegacyEventState {
+    /// Clears per-event state. Connection-scoped state (the BOM check) lives in
+    /// the caller so a blank line does not re-enable it.
     fn reset(&mut self) {
         self.endpoint = false;
-        self.single = None;
         self.data.clear();
         self.discarding = false;
     }
@@ -57,24 +54,27 @@ impl LegacyEventState {
         if content.is_empty() {
             return self.finish();
         }
-        // Callers forward comments (keepalives) separately; they never affect
-        // event state.
-        if content.starts_with(b":") {
+        if self.discarding {
+            return None;
+        }
+        // Comments (keepalives) never affect event state and are never
+        // forwarded as messages.
+        if content[0] == b':' {
             return None;
         }
 
         let (name, value) = split_sse_field_bytes(content);
+        // `value` is always a suffix of `content`, so its offset in the original
+        // line (including the terminator) is derivable without a second scan.
+        let value_start = content.len() - value.len();
         match name {
             b"event" => {
-                // Match the previous lenient `payload.trim()` comparison so
-                // `event:  endpoint` and trailing spaces still work.
-                self.endpoint = value.trim_ascii() == ENDPOINT_SSE_EVENT;
+                // Match the previous lenient `str::trim()` comparison so
+                // `event:  endpoint` and Unicode-surrounded names still work.
+                self.endpoint =
+                    trim_unicode_slice(line, value_start, value).as_ref() == ENDPOINT_SSE_EVENT;
             }
             b"data" => {
-                // `value` is always a suffix of `content`, so its offset in the
-                // original line (including the terminator) is derivable without
-                // a second scan.
-                let value_start = content.len() - value.len();
                 self.push_data(line, value_start, value, max_event_bytes);
             }
             _ => {}
@@ -90,73 +90,21 @@ impl LegacyEventState {
         value: &[u8],
         max_event_bytes: usize,
     ) {
-        if self.discarding || value.is_empty() {
-            // Match `SseParser`: empty `data:` values are not collected, so a
-            // blank line never turns into a bare newline.
-            return;
-        }
-
-        let projected = if let Some(single) = &self.single {
-            // `single` already contains its trailing `\n`; the new value adds
-            // itself plus one separator newline.
-            single.len() + value.len() + 1
-        } else {
-            self.data.len() + value.len() + 1
-        };
-        if projected > max_event_bytes {
+        if self.data.push(line, value_start, value, max_event_bytes) {
             self.discard(max_event_bytes);
-            return;
-        }
-
-        if let Some(single) = self.single.take() {
-            // Second data line: promote the fast-path slice into the joined
-            // buffer. `single` ends in `\n`; that newline is the separator.
-            self.data.reserve(single.len() + value.len() + 1);
-            self.data.extend_from_slice(&single[..single.len() - 1]);
-            self.data.extend_from_slice(b"\n");
-            self.data.extend_from_slice(value);
-            self.data.extend_from_slice(b"\n");
-            return;
-        }
-
-        if !self.data.is_empty() {
-            self.data.reserve(value.len() + 1);
-            self.data.extend_from_slice(value);
-            self.data.extend_from_slice(b"\n");
-            return;
-        }
-
-        // First data line. When it is LF-terminated, the source line already
-        // is exactly `value + '\n'`, so retain a zero-copy slice of it. CR and
-        // CRLF endings need normalization, so they take the copying path.
-        let value_end = value_start + value.len();
-        if line.last() == Some(&b'\n') && value_end + 1 == line.len() {
-            self.single = Some(line.slice(value_start..));
-        } else {
-            self.data.reserve(value.len() + 1);
-            self.data.extend_from_slice(value);
-            self.data.extend_from_slice(b"\n");
         }
     }
 
     fn finish(&mut self) -> Option<LegacyEvent> {
         let endpoint = self.endpoint;
-        let data = if self.discarding {
-            None
-        } else if let Some(single) = self.single.take() {
-            Some(single)
-        } else if self.data.is_empty() {
-            None
-        } else {
-            Some(std::mem::take(&mut self.data).freeze())
-        };
+        let data = self.data.take();
         self.reset();
         data.map(|data| LegacyEvent { endpoint, data })
     }
 
     fn discard(&mut self, max_event_bytes: usize) {
         tracing::warn!("dropping SSE event exceeding {max_event_bytes} bytes");
-        self.single = None;
+        self.endpoint = false;
         self.data.clear();
         self.discarding = true;
     }
@@ -238,6 +186,7 @@ impl SseStream {
             // Event state is per connection: a reconnect starts a fresh SSE
             // stream, so a partially received event must not leak across it.
             let mut event_state = LegacyEventState::default();
+            let mut at_stream_start = true;
 
             // Create a stream from the response bytes
             let mut stream = response.bytes_stream();
@@ -291,27 +240,16 @@ impl SseStream {
                         loop {
                             match framer.next_line() {
                                 NextLine::Line(line) => {
-                                    let content = strip_line_ending_bytes(&line);
-                                    if content.starts_with(b":") {
-                                        // Keep the historical keepalive behavior:
-                                        // comments are forwarded verbatim.
-                                        let comment = String::from_utf8_lossy(&content[1..]);
-                                        let content = comment.trim_start();
-                                        if !content.is_empty() {
-                                            let bytes = Bytes::from(format!("{content}\n"));
-                                            if !self
-                                                .forward_data(
-                                                    bytes,
-                                                    endpoint_event_received,
-                                                    &mut endpoint_event_tx,
-                                                )
-                                                .await
-                                            {
-                                                return;
-                                            }
-                                        }
-                                        continue;
-                                    }
+                                    // A single UTF-8 BOM is only ignored at
+                                    // stream offset zero. The framer reassembles
+                                    // split lines, so this also works when the
+                                    // BOM is split across chunks.
+                                    let line = if at_stream_start {
+                                        at_stream_start = false;
+                                        strip_utf8_bom(line)
+                                    } else {
+                                        line
+                                    };
 
                                     if let Some(event) =
                                         event_state.on_line(&line, self.max_line_length)
@@ -330,10 +268,10 @@ impl SseStream {
                                 }
                                 NextLine::Overflow => {
                                     tracing::warn!(
-                                        "dropping SSE line exceeding {} bytes",
+                                        "dropping SSE event exceeding {} bytes",
                                         self.max_line_length
                                     );
-                                    event_state.reset();
+                                    event_state.discard(self.max_line_length);
                                 }
                                 NextLine::NeedMore => break,
                             }
@@ -491,7 +429,7 @@ mod tests {
     #[tokio::test]
     async fn test_sse_stream_drops_oversized_line_and_recovers() {
         let mock_server = MockServer::builder().start().await;
-        let body = format!("{}\ndata: hello\n\n", "x".repeat(100));
+        let body = format!("{}\n\ndata: hello\n\n", "x".repeat(100));
 
         Mock::given(method("GET"))
             .and(path("/sse"))
@@ -701,7 +639,7 @@ mod tests {
                             events.push(event);
                         }
                     }
-                    NextLine::Overflow => state.reset(),
+                    NextLine::Overflow => state.discard(max),
                     NextLine::NeedMore => break,
                 }
             }
@@ -761,11 +699,50 @@ mod tests {
     }
 
     #[test]
+    fn comments_are_ignored() {
+        let body = b": keepalive\n\ndata: message\n\n";
+        let events = process_chunks(&[body], 1024);
+
+        assert_eq!(events.len(), 1);
+        assert!(!events[0].endpoint);
+        assert_eq!(events[0].data.as_ref(), b"message\n");
+    }
+
+    #[test]
+    fn comment_between_data_lines_is_ignored() {
+        let body = b"data: a\n: keepalive\ndata: b\n\n";
+        let events = process_chunks(&[body], 1024);
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data.as_ref(), b"a\nb\n");
+    }
+
+    #[test]
+    fn oversized_line_discards_the_event_until_the_blank_line() {
+        let body = b"event: endpoint\ndata: this-line-is-too-long\n\ndata: ok\n\n";
+        let events = process_chunks(&[body], 16);
+
+        assert_eq!(events.len(), 1);
+        assert!(!events[0].endpoint);
+        assert_eq!(events[0].data.as_ref(), b"ok\n");
+    }
+
+    #[test]
     fn endpoint_event_with_empty_data_is_not_dispatched() {
         let body = b"event: endpoint\ndata:\n\n";
         let events = process_chunks(&[body], 1024);
 
         assert!(events.is_empty());
+    }
+
+    #[test]
+    fn endpoint_event_name_is_unicode_trimmed() {
+        let body = "event: \u{00A0}endpoint\u{3000}\ndata: /messages\n\n".as_bytes();
+        let events = process_chunks(&[body], 1024);
+
+        assert_eq!(events.len(), 1);
+        assert!(events[0].endpoint);
+        assert_eq!(events[0].data.as_ref(), b"/messages\n");
     }
 
     #[test]
@@ -1053,6 +1030,44 @@ mod tests {
         // and the later data is forwarded as a normal message.
         assert_eq!(run.endpoint().await, None);
         assert_eq!(run.data().await.as_ref(), b"/not-an-endpoint\n");
+        run.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_sse_client_ignores_comment_keepalives() {
+        let url = chunked_sse_server(&[
+            &b": keepalive\r\n\r\n"[..],
+            &b"event: endpoint\r\n"[..],
+            &b"data: /messages\r\n\r\n"[..],
+            &b"data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\r\n\r\n"[..],
+        ])
+        .await;
+
+        let mut run = start_sse(url, true);
+
+        assert_eq!(run.endpoint().await.as_deref(), Some("/messages"));
+        // If the comment were forwarded, it would arrive before the message.
+        assert_eq!(
+            run.data().await.as_ref(),
+            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n"
+        );
+        run.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_sse_client_strips_a_bom_split_across_chunks() {
+        let url = chunked_sse_server(&[
+            &b"\xEF"[..],
+            &b"\xBB"[..],
+            &b"\xBFevent: endpoint\r\n"[..],
+            &b"data: /messages\r\n\r\n"[..],
+        ])
+        .await;
+
+        let mut run = start_sse(url, true);
+
+        assert_eq!(run.endpoint().await.as_deref(), Some("/messages"));
+        run.assert_no_data().await;
         run.shutdown().await;
     }
 }
