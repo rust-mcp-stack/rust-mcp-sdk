@@ -12,6 +12,9 @@ mod sse_event;
 #[cfg(any(feature = "sse", feature = "streamable-http"))]
 mod sse_framer;
 
+#[cfg(any(feature = "sse", feature = "streamable-http"))]
+mod sse_line;
+
 #[cfg(feature = "streamable-http")]
 mod sse_parser;
 
@@ -44,6 +47,9 @@ pub use sse_event::*;
 
 #[cfg(any(feature = "sse", feature = "streamable-http"))]
 pub(crate) use sse_framer::*;
+
+#[cfg(any(feature = "sse", feature = "streamable-http"))]
+pub(crate) use sse_line::*;
 
 #[cfg(feature = "streamable-http")]
 pub(crate) use sse_parser::*;

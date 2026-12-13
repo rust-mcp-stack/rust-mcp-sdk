@@ -1,16 +1,23 @@
 use bytes::{Bytes, BytesMut};
 
+use super::find_line_terminator;
+
 const BUFFER_CAPACITY: usize = 1024;
 
 /// A size-bounded line framer for SSE streams.
 ///
-/// Oversized lines are dropped through the next newline.
+/// Lines may end in `CRLF`, `CR`, or `LF`, per the WHATWG SSE grammar.
+/// Oversized lines are dropped through the next line terminator.
 #[derive(Debug)]
 pub(crate) struct SseLineFramer {
     buffer: BytesMut,
     pending: Bytes,
     max_buffer_bytes: usize,
     discarding: bool,
+    /// Set when a line is terminated by a CR that ends the current chunk. The
+    /// next chunk may start with the LF of a CRLF pair; that LF belongs to the
+    /// previous terminator and must not start a new line.
+    skip_lf: bool,
 }
 
 pub(crate) enum NextLine {
@@ -26,6 +33,7 @@ impl SseLineFramer {
             pending: Bytes::new(),
             max_buffer_bytes,
             discarding: false,
+            skip_lf: false,
         }
     }
 
@@ -33,6 +41,7 @@ impl SseLineFramer {
         self.buffer.clear();
         self.pending = Bytes::new();
         self.discarding = false;
+        self.skip_lf = false;
     }
 
     pub(crate) fn push(&mut self, chunk: Bytes) {
@@ -55,35 +64,52 @@ impl SseLineFramer {
 
     pub(crate) fn next_line(&mut self) -> NextLine {
         loop {
+            if self.skip_lf {
+                if self.pending.is_empty() {
+                    return NextLine::NeedMore;
+                }
+                if self.pending[0] == b'\n' {
+                    self.pending = self.pending.slice(1..);
+                }
+                self.skip_lf = false;
+            }
+
             if self.pending.is_empty() {
                 return NextLine::NeedMore;
             }
 
             if self.discarding {
-                if let Some(pos) = self.pending.iter().position(|&b| b == b'\n') {
-                    self.pending = self.pending.slice(pos + 1..);
+                if let Some((pos, term_len)) = find_line_terminator(&self.pending) {
+                    let trailing_cr = is_trailing_cr(&self.pending, pos, term_len);
+                    self.pending = self.pending.slice(pos + term_len..);
                     self.discarding = false;
+                    self.skip_lf = trailing_cr;
                     continue;
                 }
                 self.pending = Bytes::new();
                 return NextLine::NeedMore;
             }
 
-            if let Some(pos) = self.pending.iter().position(|&b| b == b'\n') {
-                let line_len = pos + 1;
+            if let Some((pos, term_len)) = find_line_terminator(&self.pending) {
+                let line_len = pos + term_len;
+                let trailing_cr = is_trailing_cr(&self.pending, pos, term_len);
 
                 if self.buffer.len().saturating_add(line_len) > self.max_buffer_bytes {
                     self.buffer.clear();
                     self.pending = self.pending.slice(line_len..);
+                    self.skip_lf = trailing_cr;
                     return NextLine::Overflow;
                 }
 
                 if self.buffer.is_empty() {
-                    return NextLine::Line(self.pending.split_to(line_len));
+                    let line = self.pending.split_to(line_len);
+                    self.skip_lf = trailing_cr;
+                    return NextLine::Line(line);
                 }
 
                 let prefix = self.pending.split_to(line_len);
                 self.buffer.extend_from_slice(&prefix);
+                self.skip_lf = trailing_cr;
                 return NextLine::Line(self.buffer.split().freeze());
             }
 
@@ -99,6 +125,12 @@ impl SseLineFramer {
             return NextLine::NeedMore;
         }
     }
+}
+
+/// True when the terminator at `pos` is a CR that ends the slice, meaning the
+/// next chunk may begin with the LF of a CRLF pair.
+fn is_trailing_cr(bytes: &[u8], pos: usize, term_len: usize) -> bool {
+    term_len == 1 && bytes.get(pos) == Some(&b'\r') && pos + 1 == bytes.len()
 }
 
 #[cfg(test)]
@@ -307,5 +339,179 @@ mod tests {
 
         assert_eq!(count, 10_000);
         assert_eq!(framer.buffered_len(), 0);
+    }
+
+    #[test]
+    fn yields_a_cr_terminated_line() {
+        let mut framer = SseLineFramer::new(64);
+        let (lines, overflows) = push_and_drain(&mut framer, b"data: hi\r");
+
+        assert_eq!(overflows, 0);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].as_ref(), b"data: hi\r");
+        assert_eq!(framer.buffered_len(), 0);
+    }
+
+    #[test]
+    fn yields_a_crlf_line() {
+        let mut framer = SseLineFramer::new(64);
+        let (lines, overflows) = push_and_drain(&mut framer, b"data: hi\r\n");
+
+        assert_eq!(overflows, 0);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].as_ref(), b"data: hi\r\n");
+        assert_eq!(framer.buffered_len(), 0);
+    }
+
+    #[test]
+    fn crlf_is_a_single_terminator() {
+        let mut framer = SseLineFramer::new(64);
+        let (lines, overflows) = push_and_drain(&mut framer, b"a\r\nb\r\n");
+
+        assert_eq!(overflows, 0);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].as_ref(), b"a\r\n");
+        assert_eq!(lines[1].as_ref(), b"b\r\n");
+    }
+
+    #[test]
+    fn cr_at_chunk_boundary_then_lf() {
+        let mut framer = SseLineFramer::new(64);
+
+        let (lines, overflows) = push_and_drain(&mut framer, b"data: hi\r");
+        assert_eq!(overflows, 0);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].as_ref(), b"data: hi\r");
+
+        // The LF completing the CRLF pair must not start a new line.
+        let (lines, overflows) = push_and_drain(&mut framer, b"\n");
+        assert_eq!(overflows, 0);
+        assert!(lines.is_empty());
+
+        let (lines, overflows) = push_and_drain(&mut framer, b"next\n");
+        assert_eq!(overflows, 0);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].as_ref(), b"next\n");
+    }
+
+    #[test]
+    fn cr_at_chunk_boundary_then_non_lf() {
+        let mut framer = SseLineFramer::new(64);
+
+        let (lines, _) = push_and_drain(&mut framer, b"data: hi\r");
+        assert_eq!(lines.len(), 1);
+
+        let (lines, overflows) = push_and_drain(&mut framer, b"data: x\n");
+        assert_eq!(overflows, 0);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].as_ref(), b"data: x\n");
+    }
+
+    #[test]
+    fn bare_cr_blank_line_is_yielded() {
+        let mut framer = SseLineFramer::new(64);
+        let (lines, overflows) = push_and_drain(&mut framer, b"data: hi\r\r");
+
+        assert_eq!(overflows, 0);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].as_ref(), b"data: hi\r");
+        assert_eq!(lines[1].as_ref(), b"\r");
+    }
+
+    #[test]
+    fn recovers_after_oversized_cr_line() {
+        let mut framer = SseLineFramer::new(8);
+        let (lines, overflows) = push_and_drain(&mut framer, b"toolong!\rok\r");
+
+        assert_eq!(overflows, 1);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].as_ref(), b"ok\r");
+        assert_eq!(framer.buffered_len(), 0);
+    }
+
+    #[test]
+    fn recovers_after_oversized_crlf_line() {
+        let mut framer = SseLineFramer::new(8);
+        let (lines, overflows) = push_and_drain(&mut framer, b"toolong!\r\nok\r\n");
+
+        assert_eq!(overflows, 1);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].as_ref(), b"ok\r\n");
+        assert_eq!(framer.buffered_len(), 0);
+    }
+
+    #[test]
+    fn reset_clears_skip_lf() {
+        let mut framer = SseLineFramer::new(64);
+
+        let (lines, _) = push_and_drain(&mut framer, b"a\r");
+        assert_eq!(lines.len(), 1);
+
+        framer.reset();
+
+        let (lines, overflows) = push_and_drain(&mut framer, b"\nb\n");
+        assert_eq!(overflows, 0);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].as_ref(), b"\n");
+        assert_eq!(lines[1].as_ref(), b"b\n");
+    }
+
+    #[test]
+    fn zero_cap_with_cr_does_not_panic() {
+        let mut framer = SseLineFramer::new(0);
+        let (lines, overflows) = push_and_drain(&mut framer, b"\r");
+
+        assert!(lines.is_empty());
+        assert_eq!(overflows, 1);
+        assert_eq!(framer.buffered_len(), 0);
+    }
+
+    #[test]
+    fn buffered_line_with_cr_at_chunk_boundary() {
+        let mut framer = SseLineFramer::new(1024);
+
+        // First chunk buffers a partial line.
+        let (lines, overflows) = push_and_drain(&mut framer, b"data: hi");
+        assert_eq!(overflows, 0);
+        assert!(lines.is_empty());
+        assert_eq!(framer.buffered_len(), 8);
+
+        // Second chunk completes the line with a CR at the very end, so the
+        // line is flushed and skip_lf is armed while the buffer was non-empty.
+        let (lines, overflows) = push_and_drain(&mut framer, b" there\r");
+        assert_eq!(overflows, 0);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].as_ref(), b"data: hi there\r");
+
+        // The LF of the split CRLF pair is swallowed.
+        let (lines, overflows) = push_and_drain(&mut framer, b"\n");
+        assert_eq!(overflows, 0);
+        assert!(lines.is_empty());
+
+        // The real blank line that follows is still delivered.
+        let (lines, overflows) = push_and_drain(&mut framer, b"\n");
+        assert_eq!(overflows, 0);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].as_ref(), b"\n");
+    }
+
+    #[test]
+    fn oversized_cr_at_chunk_boundary_swallows_lf() {
+        let mut framer = SseLineFramer::new(8);
+
+        // The CR of an oversized CRLF line is the last byte of this chunk.
+        let (lines, overflows) = push_and_drain(&mut framer, b"toolong!\r");
+        assert!(lines.is_empty());
+        assert_eq!(overflows, 1);
+
+        // The LF completing the CRLF pair must not surface as a blank line.
+        let (lines, overflows) = push_and_drain(&mut framer, b"\n");
+        assert_eq!(overflows, 0);
+        assert!(lines.is_empty());
+
+        let (lines, overflows) = push_and_drain(&mut framer, b"ok\n");
+        assert_eq!(overflows, 0);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].as_ref(), b"ok\n");
     }
 }

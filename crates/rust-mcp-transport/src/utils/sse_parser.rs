@@ -1,12 +1,12 @@
 use bytes::{Bytes, BytesMut};
 use std::collections::HashMap;
 
-use super::{NextLine, SseEvent, SseLineFramer};
+use super::{find_line_terminator, split_sse_field, NextLine, SseEvent, SseLineFramer};
 
 /// Parses SSE chunks into events.
 ///
-/// Call [`SseParser::push`], then drain [`SseParser::next_event`] until it
-/// returns `None`.
+/// Lines may end in LF, CRLF, or CR. Call [`SseParser::push`], then drain
+/// [`SseParser::next_event`] until it returns `None`.
 #[derive(Debug)]
 pub struct SseParser {
     framer: SseLineFramer,
@@ -102,11 +102,17 @@ impl SseParser {
         // can distinguish "no data field at all" from "data: " (empty data).
         let mut saw_data_line = false;
 
-        for line_bytes in event.split_inclusive(|&b| b == b'\n') {
-            let line_str = String::from_utf8_lossy(line_bytes);
-            // Lines end in LF or CRLF.
-            let line = line_str.strip_suffix('\n').unwrap_or(&line_str);
-            let line = line.strip_suffix('\r').unwrap_or(line);
+        let mut remaining = event;
+        while !remaining.is_empty() {
+            // Each line ends in CRLF, CR, or LF; a defensive trailing line
+            // without a terminator is still parsed.
+            let (line_bytes, rest): (&[u8], &[u8]) = match find_line_terminator(remaining) {
+                Some((pos, term_len)) => (&remaining[..pos], &remaining[pos + term_len..]),
+                None => (remaining, &[]),
+            };
+            remaining = rest;
+
+            let line = String::from_utf8_lossy(line_bytes);
 
             // Skip comments and empty lines
             if line.is_empty() || line.starts_with(':') {
@@ -116,13 +122,15 @@ impl SseParser {
             // Per the SSE spec, the value is whatever follows the first ':',
             // minus one leading space if present ("data:x" and "data: x" are
             // equivalent); a line with no ':' is a field with an empty value.
-            let (name, value) = line.split_once(':').unwrap_or((line, ""));
-            let value = value.strip_prefix(' ').unwrap_or(value);
+            // Bare/empty `event` and `id` therefore become `Some("")`, and a
+            // bare `data` line yields an event with no data.
+            let (name, value) = split_sse_field(&line);
 
-            // The trailing newline is retained on data values for backwards
-            // compatibility with existing consumers.
+            // Data values are collected raw; a single trailing newline is
+            // added after joining for backwards compatibility with existing
+            // consumers.
             let (key, value) = match name {
-                "data" => ("data", format!("{value}\n")),
+                "data" => ("data", value.to_string()),
                 "event" => ("event", value.trim().to_string()),
                 "id" => ("id", value.trim().to_string()),
                 "retry" => ("retry", value.trim().to_string()),
@@ -132,11 +140,10 @@ impl SseParser {
 
             if key == "data" {
                 saw_data_line = true;
-                // Skip empty data values. The legacy behavior preserves a
-                // trailing newline in the value (e.g. "hello\n" for the
-                // line "data: hello\n"), so a bare "\n" represents an
-                // empty data line and must not be pushed.
-                if !value.is_empty() && value != "\n" {
+                // Empty data values (`data:` / `data: `) are not collected:
+                // they must not become a bare newline. Non-empty values are
+                // stored raw and joined with a single newline below.
+                if !value.is_empty() {
                     data_parts.push(value);
                 }
             } else {
@@ -144,12 +151,13 @@ impl SseParser {
             }
         }
 
-        // Build data (concat multi-line data with \n) , should not occur in MCP tho
+        // Join multi-line data with a single newline and keep the legacy
+        // trailing-newline convention. MCP only sends single-line JSON, so
+        // this mostly affects non-MCP servers.
         let data = if data_parts.is_empty() {
             None
         } else {
-            let full_data = data_parts.join("\n");
-            Some(Bytes::copy_from_slice(full_data.as_bytes())) // Use copy_from_slice for efficiency
+            Some(Bytes::from(format!("{}\n", data_parts.join("\n"))))
         };
 
         // Get event (default to None)
@@ -175,9 +183,9 @@ impl SseParser {
     }
 }
 
-/// A blank line ends an event; SSE allows LF or CRLF line endings.
+/// A blank line ends an event; SSE allows LF, CRLF, or CR line endings.
 fn is_blank_line(line: &[u8]) -> bool {
-    line == b"\n" || line == b"\r\n"
+    matches!(line, b"\n" | b"\r\n" | b"\r")
 }
 
 #[cfg(test)]
@@ -575,30 +583,33 @@ mod tests {
     fn test_crlf_pair_split_across_chunks() {
         let mut parser = parser();
 
+        // The blank line's CR arrives at the end of the first chunk. CR is a
+        // valid terminator on its own, so the event is flushed one byte early;
+        // the LF that completes the CRLF pair is swallowed by the framer.
         let events = process(&mut parser, Bytes::from("data: hi\r\n\r"));
-        assert!(events.is_empty());
-
-        let events = process(&mut parser, Bytes::from("\ndata: next\r\n\r\n"));
-        assert_eq!(events.len(), 2);
+        assert_eq!(events.len(), 1);
         assert_eq!(
             events[0].data.as_deref(),
             Some(Bytes::from("hi\n").as_ref())
         );
+
+        let events = process(&mut parser, Bytes::from("\ndata: next\r\n\r\n"));
+        assert_eq!(events.len(), 1);
         assert_eq!(
-            events[1].data.as_deref(),
+            events[0].data.as_deref(),
             Some(Bytes::from("next\n").as_ref())
         );
     }
 
     #[test]
-    fn test_multi_line_data_is_joined() {
+    fn test_multi_line_data_is_joined_with_single_newlines() {
         let mut parser = parser();
         let events = process(&mut parser, Bytes::from("data:a\r\ndata: b\r\n\r\n"));
 
         assert_eq!(events.len(), 1);
         assert_eq!(
             events[0].data.as_deref(),
-            Some(Bytes::from("a\n\nb\n").as_ref())
+            Some(Bytes::from("a\nb\n").as_ref())
         );
     }
 
@@ -626,5 +637,251 @@ mod tests {
             count += 1;
         }
         assert_eq!(count, 10_000);
+    }
+
+    #[test]
+    fn test_cr_only_line_endings() {
+        let mut parser = parser();
+        let events = process(&mut parser, Bytes::from("event: message\rdata: hi\r\r"));
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event.as_deref(), Some("message"));
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("hi\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_cr_only_fields_without_space() {
+        let mut parser = parser();
+        let events = process(&mut parser, Bytes::from("event:message\rid:1\rdata:hi\r\r"));
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event.as_deref(), Some("message"));
+        assert_eq!(events[0].id.as_deref(), Some("1"));
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("hi\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_mixed_lf_crlf_cr_in_one_event() {
+        let mut parser = parser();
+        let events = process(&mut parser, Bytes::from("event: message\rdata: hi\r\n\r"));
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event.as_deref(), Some("message"));
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("hi\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_cr_at_chunk_boundary() {
+        let mut parser = parser();
+
+        // The CR ends the line; the LF starting the next chunk is the second
+        // half of a CRLF pair and must be swallowed rather than forming a
+        // spurious blank line.
+        let events = process(&mut parser, Bytes::from("data: hi\r"));
+        assert!(events.is_empty());
+
+        let events = process(&mut parser, Bytes::from("\n\r\n"));
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("hi\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_double_cr_is_a_line_plus_blank_line() {
+        let mut parser = parser();
+        let events = process(&mut parser, Bytes::from("data: x\r\r\n"));
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data.as_deref(), Some(Bytes::from("x\n").as_ref()));
+    }
+
+    #[test]
+    fn test_bare_data_field_is_empty_data_event() {
+        let mut parser = parser();
+        let events = process(&mut parser, Bytes::from("data\r\r"));
+
+        assert_eq!(events.len(), 1);
+        assert!(events[0].data.is_none());
+    }
+
+    #[test]
+    fn test_bare_event_field_is_empty_event() {
+        let mut parser = parser();
+        let events = process(&mut parser, Bytes::from("event\r\ndata: x\r\n\r\n"));
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event.as_deref(), Some(""));
+        assert_eq!(events[0].data.as_deref(), Some(Bytes::from("x\n").as_ref()));
+    }
+
+    #[test]
+    fn test_bare_id_field_is_empty_id() {
+        let mut parser = parser();
+        let events = process(&mut parser, Bytes::from("id\r\ndata: x\r\n\r\n"));
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id.as_deref(), Some(""));
+        assert_eq!(events[0].data.as_deref(), Some(Bytes::from("x\n").as_ref()));
+    }
+
+    #[test]
+    fn test_unknown_colonless_field_is_ignored() {
+        let mut parser = parser();
+        let events = process(&mut parser, Bytes::from("foo\ndata: x\n\n"));
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data.as_deref(), Some(Bytes::from("x\n").as_ref()));
+    }
+
+    #[test]
+    fn test_four_line_data_join_is_spec_compliant() {
+        let mut parser = parser();
+        let events = process(
+            &mut parser,
+            Bytes::from("data:a\ndata:b\ndata:c\ndata:d\n\n"),
+        );
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("a\nb\nc\nd\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_oversized_event_recovers_with_cr() {
+        let mut parser = SseParser::new(16);
+        let input = Bytes::from("data: a\rdata: b\rdata: c\r\rdata: ok\r\r");
+
+        let events = process(&mut parser, input);
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("ok\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_trailing_cr_never_appears_in_data() {
+        for input in [
+            "data: x\r\r",
+            "data: x\r\n\r\n",
+            "data: x\rdata: y\r\r",
+            "data: x\r\ndata: y\r\n\r\n",
+        ] {
+            let mut parser = parser();
+            let events = process(&mut parser, Bytes::from(input));
+
+            assert_eq!(events.len(), 1, "input: {input:?}");
+            let data = events[0].data.as_deref().expect("data");
+            assert!(
+                !data.contains(&b'\r'),
+                "input {input:?} leaked CR into {data:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_oversized_line_with_split_crlf_recovers() {
+        let mut parser = SseParser::new(32);
+
+        // The CR of the oversized CRLF line is the last byte of the chunk.
+        let overflow = process(&mut parser, Bytes::from(format!("{}\r", "x".repeat(40))));
+        assert!(overflow.is_empty());
+
+        // The LF must be swallowed, and the following data lines belong to the
+        // dropped event, so only the final `ok` event is emitted.
+        let events = process(
+            &mut parser,
+            Bytes::from("\ndata: partial\r\ndata: more\r\n\r\ndata: ok\r\n\r\n"),
+        );
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("ok\n").as_ref())
+        );
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct EventSnapshot {
+        event: Option<String>,
+        data: Option<Vec<u8>>,
+        id: Option<String>,
+        retry: Option<u64>,
+    }
+
+    fn snapshot(events: &[SseEvent]) -> Vec<EventSnapshot> {
+        events
+            .iter()
+            .map(|event| EventSnapshot {
+                event: event.event.clone(),
+                data: event.data.as_ref().map(|data| data.to_vec()),
+                id: event.id.clone(),
+                retry: event.retry,
+            })
+            .collect()
+    }
+
+    fn process_byte_by_byte(parser: &mut SseParser, body: &[u8]) -> Vec<SseEvent> {
+        let mut events = Vec::new();
+        for byte in body {
+            parser.push(Bytes::copy_from_slice(&[*byte]));
+            while let Some(event) = parser.next_event() {
+                events.push(event);
+            }
+        }
+        events
+    }
+
+    #[test]
+    fn test_event_parsing_is_independent_of_chunk_boundaries() {
+        let bodies = [
+            "event: message\r\nid: 7\r\ndata: hello\r\n\r\n",
+            "event:message\rdata:hello\r\r",
+            "data:a\ndata: b\r\n\r",
+            "id: 1\r\nretry: 500\r\n\r\nevent: message\r\ndata: {}\r\n\r\n",
+            "data: x\r\r\n",
+            "data: x\r\n\r\n",
+        ];
+
+        for body in bodies {
+            let bytes = body.as_bytes();
+            let expected = snapshot(&process(&mut parser(), Bytes::copy_from_slice(bytes)));
+
+            for split in 0..=bytes.len() {
+                let mut parser = parser();
+                let mut events = process(&mut parser, Bytes::copy_from_slice(&bytes[..split]));
+                events.extend(process(
+                    &mut parser,
+                    Bytes::copy_from_slice(&bytes[split..]),
+                ));
+
+                assert_eq!(
+                    snapshot(&events),
+                    expected,
+                    "body {body:?} split at byte {split}"
+                );
+            }
+
+            let mut parser = parser();
+            let events = process_byte_by_byte(&mut parser, bytes);
+            assert_eq!(
+                snapshot(&events),
+                expected,
+                "body {body:?} pushed byte-by-byte"
+            );
+        }
     }
 }
