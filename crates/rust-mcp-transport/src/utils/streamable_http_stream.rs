@@ -14,6 +14,26 @@ use tokio::time;
 use tokio_stream::StreamExt;
 
 //-----------------------------------------------------------------------------------//
+
+/// Applies an SSE `id` field to the last-event-id tracker.
+///
+/// Returns true only for a non-empty id, which is a resumability checkpoint. An
+/// empty `id:` resets the last event id per the SSE spec and is not a
+/// checkpoint. A missing id leaves the tracker unchanged.
+fn apply_event_id(last: &mut Option<EventId>, id: Option<String>) -> bool {
+    match id {
+        Some(id) if !id.is_empty() => {
+            *last = Some(id);
+            true
+        }
+        Some(_) => {
+            *last = None;
+            false
+        }
+        None => false,
+    }
+}
+
 pub(crate) struct StreamableHttpStream {
     /// HTTP client for making SSE requests
     pub client: Client,
@@ -182,8 +202,7 @@ impl StreamableHttpStream {
                         if let Some(retry_ms) = event.retry {
                             sse_retry_delay = Some(Duration::from_millis(retry_ms));
                         }
-                        if event.id.is_some() {
-                            _last_event_id = event.id.clone();
+                        if apply_event_id(&mut _last_event_id, event.id) {
                             has_priming_event = true;
                         }
                         if let Some(bytes) = event.data {
@@ -392,11 +411,8 @@ impl StreamableHttpStream {
                             if let Some(retry_ms) = event.retry {
                                 sse_retry_delay = Some(Duration::from_millis(retry_ms));
                             }
+                            apply_event_id(&mut _last_event_id, event.id);
                             if let Some(bytes) = event.data {
-                                if event.id.is_some() {
-                                    _last_event_id = event.id.clone();
-                                }
-
                                 if self.read_tx.send(bytes).await.is_err() {
                                     tracing::error!(
                                         "Readable stream closed, shutting down MCP task"
@@ -484,5 +500,124 @@ mod tests {
             .expect("data channel closed");
 
         assert_eq!(received.as_ref(), b"ok\n");
+    }
+
+    async fn run_streamable_once(body: &str) -> (TransportResult<()>, Option<Bytes>) {
+        let mock_server = MockServer::builder().start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/mcp"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(body.as_bytes(), "text/event-stream")
+                    .append_header("Connection", "close"),
+            )
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+
+        let (read_tx, mut read_rx) = mpsc::channel::<Bytes>(8);
+        let mut stream = StreamableHttpStream {
+            client: Client::new(),
+            mcp_url: format!("{}/mcp", mock_server.uri()),
+            max_retries: 0,
+            retry_delay: Duration::from_millis(10),
+            read_tx,
+            session_id: Arc::new(RwLock::new(None)),
+            max_line_length: 1024 * 1024,
+        };
+
+        let (cancellation_source, cancellation_token) = CancellationTokenSource::new();
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            stream.run("{}".to_string(), &cancellation_token, &None),
+        )
+        .await
+        .expect("run timed out");
+
+        let _ = cancellation_source.cancel();
+
+        let received = tokio::time::timeout(Duration::from_secs(1), read_rx.recv())
+            .await
+            .ok()
+            .flatten();
+
+        (result, received)
+    }
+
+    #[tokio::test]
+    async fn test_streamable_http_accepts_crlf_sse() {
+        let body = "event: message\r\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\r\n\r\n";
+        let (result, received) = run_streamable_once(body).await;
+
+        result.expect("streamable HTTP run failed");
+        assert_eq!(
+            received.as_deref(),
+            Some(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n".as_ref())
+        );
+    }
+
+    #[tokio::test]
+    async fn test_streamable_http_accepts_cr_only_sse() {
+        let body = "event: message\rdata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\r\r";
+        let (result, received) = run_streamable_once(body).await;
+
+        result.expect("streamable HTTP run failed");
+        assert_eq!(
+            received.as_deref(),
+            Some(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n".as_ref())
+        );
+    }
+
+    #[tokio::test]
+    async fn test_streamable_http_accepts_no_space_fields() {
+        let body = "event:message\r\ndata:{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\r\n\r\n";
+        let (result, received) = run_streamable_once(body).await;
+
+        result.expect("streamable HTTP run failed");
+        assert_eq!(
+            received.as_deref(),
+            Some(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n".as_ref())
+        );
+    }
+
+    #[tokio::test]
+    async fn test_streamable_http_priming_event_with_crlf() {
+        let body = concat!(
+            "id: 1\r\nretry: 500\r\n\r\n",
+            "event: message\r\n",
+            "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\r\n\r\n"
+        );
+        let (result, received) = run_streamable_once(body).await;
+
+        result.expect("streamable HTTP run failed");
+        assert_eq!(
+            received.as_deref(),
+            Some(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n".as_ref())
+        );
+    }
+
+    #[test]
+    fn test_apply_event_id_sets_non_empty_id() {
+        let mut last = None;
+
+        assert!(apply_event_id(&mut last, Some("event-1".to_string())));
+        assert_eq!(last.as_deref(), Some("event-1"));
+    }
+
+    #[test]
+    fn test_apply_event_id_resets_on_empty_id() {
+        let mut last = Some("event-1".to_string());
+
+        assert!(!apply_event_id(&mut last, Some(String::new())));
+        assert!(last.is_none());
+    }
+
+    #[test]
+    fn test_apply_event_id_leaves_missing_id_unchanged() {
+        let mut last = Some("event-1".to_string());
+
+        assert!(!apply_event_id(&mut last, None));
+        assert_eq!(last.as_deref(), Some("event-1"));
     }
 }
