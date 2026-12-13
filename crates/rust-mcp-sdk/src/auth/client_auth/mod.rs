@@ -22,4 +22,4 @@ pub use scope::{select_scope, union_scopes};
 pub use store::{TokenStore, TokenStoreError};
 pub use token::{GrantType, TokenResponse};
 pub use www_authenticate::parse_www_authenticate_param;
-pub(crate) use www_authenticate::{split_header_params, unquote_header_value};
+pub(crate) use www_authenticate::{parse_auth_challenges, select_challenges, unquote_header_value};
