@@ -67,40 +67,30 @@ pub fn url_base(url: &url::Url) -> String {
     }
 }
 
-/// Remove the `Bearer` prefix from a `WWW-Authenticate` or `Authorization` header.
-///
-/// This function performs a **case-insensitive** check for the `Bearer`
-/// authentication scheme. If present, the prefix is removed and the
-/// remaining parameter string is returned trimmed.
-#[cfg(feature = "auth")]
-fn strip_bearer_prefix(header: &str) -> &str {
-    let lower = header.to_lowercase();
-    if lower.starts_with("bearer ") {
-        header[7..].trim()
-    } else if lower == "bearer" {
-        ""
-    } else {
-        header.trim()
-    }
-}
-
 /// Parse a `WWW-Authenticate` header with Bearer-style key/value parameters
 /// into a JSON object (`serde_json::Map`).
+///
+/// `Bearer` challenges are preferred; when none is present every challenge is
+/// scanned, preserving behavior for scheme-less and single-challenge headers.
 #[cfg(feature = "auth")]
 fn parse_www_authenticate(header: &str) -> Option<Map<String, Value>> {
-    let params_str = strip_bearer_prefix(header);
+    let challenges = crate::auth::parse_auth_challenges(header);
 
     let mut result: Option<Map<String, Value>> = None;
 
-    for part in crate::auth::split_header_params(params_str) {
-        let part = part.trim();
+    for challenge in crate::auth::select_challenges(&challenges) {
+        for part in &challenge.params {
+            let part = part.trim();
 
-        if let Some((key, value)) = part.split_once('=') {
-            let cleaned = crate::auth::unquote_header_value(value);
+            if let Some((key, value)) = part.split_once('=') {
+                let cleaned = crate::auth::unquote_header_value(value);
 
-            // Create the map only when first key=value is found
-            let map = result.get_or_insert_with(Map::new);
-            map.insert(key.to_string(), Value::String(cleaned));
+                // Create the map only when the first key=value is found, and
+                // keep the first value for duplicate keys so this matches the
+                // first-match behavior of `parse_www_authenticate_param`.
+                let map = result.get_or_insert_with(Map::new);
+                map.entry(key.to_string()).or_insert(Value::String(cleaned));
+            }
         }
     }
 
@@ -123,12 +113,16 @@ pub async fn error_message_from_response(
     response: reqwest::Response,
     default_message: &str,
 ) -> String {
-    if let Some(www_authenticate) = response
+    let www_authenticate = response
         .headers()
-        .get(http::header::WWW_AUTHENTICATE)
-        .and_then(|v| v.to_str().ok())
-    {
-        if let Some(map) = parse_www_authenticate(www_authenticate) {
+        .get_all(http::header::WWW_AUTHENTICATE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    if !www_authenticate.is_empty() {
+        if let Some(map) = parse_www_authenticate(&www_authenticate) {
             if let Some(Value::String(s)) = map.get("error_description") {
                 return s.clone();
             }
@@ -1134,5 +1128,89 @@ mod www_authenticate_tests {
         assert_eq!(map["realm"], "mcp");
         assert_eq!(map["error"], "invalid_token");
         assert_eq!(map["scope"], "a b");
+    }
+
+    #[test]
+    fn selects_bearer_challenge_when_basic_comes_first() {
+        let h = r#"Basic realm="legacy", Bearer realm="mcp", error="invalid_token""#;
+        let map = parse_www_authenticate(h).unwrap();
+        assert_eq!(map["realm"], "mcp");
+        assert_eq!(map["error"], "invalid_token");
+        assert!(!map.contains_key("Basic realm"));
+    }
+
+    #[test]
+    fn bearer_params_do_not_come_from_the_basic_challenge() {
+        let h = r#"Bearer realm="mcp", Basic realm="legacy", error="invalid_token""#;
+        let map = parse_www_authenticate(h).unwrap();
+        assert_eq!(map["realm"], "mcp");
+        assert!(!map.contains_key("error"));
+    }
+
+    #[test]
+    fn parses_uppercase_bearer_scheme() {
+        let h = r#"BEARER error="invalid_token""#;
+        let map = parse_www_authenticate(h).unwrap();
+        assert_eq!(map["error"], "invalid_token");
+    }
+
+    #[test]
+    fn parses_scheme_less_header() {
+        let h = r#"scope="a b", error="x""#;
+        let map = parse_www_authenticate(h).unwrap();
+        assert_eq!(map["scope"], "a b");
+        assert_eq!(map["error"], "x");
+    }
+
+    #[test]
+    fn first_duplicate_value_wins_in_the_map() {
+        let h = r#"Bearer error="first", Bearer error="second""#;
+        let map = parse_www_authenticate(h).unwrap();
+        assert_eq!(map["error"], "first");
+
+        let h = r#"Bearer scope="first", scope="second""#;
+        let map = parse_www_authenticate(h).unwrap();
+        assert_eq!(map["scope"], "first");
+    }
+
+    #[test]
+    fn basic_only_header_keeps_working() {
+        let h = r#"Basic realm="mcp", charset="UTF-8""#;
+        let map = parse_www_authenticate(h).unwrap();
+        assert_eq!(map["realm"], "mcp");
+        assert_eq!(map["charset"], "UTF-8");
+    }
+
+    #[test]
+    fn quoted_equals_and_comma_are_preserved() {
+        let h = r#"Bearer resource_metadata="https://x/?a=b,c=d", scope="mcp:read""#;
+        let map = parse_www_authenticate(h).unwrap();
+        assert_eq!(map["resource_metadata"], "https://x/?a=b,c=d");
+        assert_eq!(map["scope"], "mcp:read");
+    }
+
+    #[tokio::test]
+    async fn reads_bearer_from_all_header_lines() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(401)
+                    .append_header("WWW-Authenticate", r#"Basic realm="legacy""#)
+                    .append_header(
+                        "WWW-Authenticate",
+                        r#"Bearer error="invalid_token", error_description="expired""#,
+                    ),
+            )
+            .mount(&server)
+            .await;
+
+        let response = reqwest::get(server.uri()).await.expect("request");
+        assert_eq!(
+            error_message_from_response(response, "default").await,
+            "expired"
+        );
     }
 }

@@ -357,10 +357,11 @@ impl McpAuthClient {
 
         let www_auth = resp
             .headers()
-            .get("www-authenticate")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("")
-            .to_string();
+            .get_all("www-authenticate")
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .collect::<Vec<_>>()
+            .join(", ");
 
         // Cache the challenged scope (SEP-835 priority 1).
         if let Some(scope) = parse_www_auth_param(&www_auth, "scope") {

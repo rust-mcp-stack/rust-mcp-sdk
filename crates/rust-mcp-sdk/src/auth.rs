@@ -24,7 +24,7 @@ pub use client_auth::{
     RegistrationResponse, TokenResponse, TokenStore, TokenStoreError,
 };
 #[cfg(feature = "auth")]
-pub(crate) use client_auth::{split_header_params, unquote_header_value};
+pub(crate) use client_auth::{parse_auth_challenges, select_challenges, unquote_header_value};
 #[cfg(feature = "auth")]
 pub use error::*;
 #[cfg(feature = "auth")]
