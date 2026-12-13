@@ -76,32 +76,40 @@ impl AuthChallenge<'_> {
         self.scheme.eq_ignore_ascii_case("bearer")
     }
 
-    /// Returns the unquoted value of `name` in this challenge, if present.
-    pub(crate) fn param(&self, name: &str) -> Option<String> {
-        for part in &self.params {
-            let part = part.trim();
-            if let Some(rest) = part
-                .strip_prefix(name)
-                .and_then(|rest| rest.strip_prefix('='))
-            {
-                let value = unquote_header_value(rest);
-                if !value.is_empty() {
-                    return Some(value);
-                }
-            }
-        }
-        None
+    /// Parsed auth-params, in header order.
+    pub(crate) fn auth_params(&self) -> impl Iterator<Item = (&str, &str)> + '_ {
+        self.params.iter().filter_map(|part| parse_auth_param(part))
     }
+
+    /// Value of `name` (case-insensitive), if present and non-empty.
+    pub(crate) fn param(&self, name: &str) -> Option<String> {
+        self.auth_params()
+            .filter(|(param, _)| param.eq_ignore_ascii_case(name))
+            .find_map(|(_, raw)| {
+                let raw = raw.trim();
+                if raw.is_empty() {
+                    return None;
+                }
+                let value = unquote_header_value(raw);
+                (!value.is_empty()).then_some(value)
+            })
+    }
+}
+
+/// Splits one auth-param into `(name, value)`, allowing BWS around `=`.
+fn parse_auth_param(part: &str) -> Option<(&str, &str)> {
+    let (name, rest) = split_first_token(part.trim());
+    if name.is_empty() {
+        return None;
+    }
+    let value = rest.trim_start().strip_prefix('=')?;
+    Some((name, value.trim_start()))
 }
 
 /// Splits a `WWW-Authenticate` header into challenges.
 ///
-/// Commas inside quoted strings are preserved. A comma-separated segment whose
-/// first token is followed by `=` is an auth-param of the current challenge; a
-/// segment whose first token is followed by whitespace (or the end of the
-/// header) starts a new challenge. That is the standard heuristic for the
-/// ambiguous `#challenge` / `#auth-param` grammar, since a scheme cannot
-/// contain `=`.
+/// A segment whose first token is followed by `=` is an auth-param; otherwise
+/// it starts a new challenge. Commas inside quotes are not separators.
 pub(crate) fn parse_auth_challenges(header: &str) -> Vec<AuthChallenge<'_>> {
     let mut challenges: Vec<AuthChallenge<'_>> = Vec::new();
 
@@ -114,8 +122,7 @@ pub(crate) fn parse_auth_challenges(header: &str) -> Vec<AuthChallenge<'_>> {
         let (token, rest) = split_first_token(part);
         let rest = rest.trim_start();
         if rest.starts_with('=') {
-            // Auth-param. Attach it to the current challenge, or start a
-            // scheme-less challenge for headers that omit the scheme.
+            // Auth-param; add it to the current challenge (or a scheme-less one).
             match challenges.last_mut() {
                 Some(current) => current.params.push(part),
                 None => challenges.push(AuthChallenge {
@@ -138,12 +145,7 @@ pub(crate) fn parse_auth_challenges(header: &str) -> Vec<AuthChallenge<'_>> {
     challenges
 }
 
-/// Returns the challenges to use for MCP auth.
-///
-/// When a `Bearer` challenge is present, only `Bearer` challenges are
-/// yielded. Otherwise every challenge is yielded, preserving the previous
-/// behavior for scheme-less headers and headers with a single non-Bearer
-/// challenge.
+/// Bearer challenges when present, otherwise every challenge.
 pub(crate) fn select_challenges<'a, 'h>(
     challenges: &'a [AuthChallenge<'h>],
 ) -> impl Iterator<Item = &'a AuthChallenge<'h>> + 'a {
@@ -505,5 +507,121 @@ mod tests {
         assert_eq!(parse_www_authenticate_param(h, "scope"), Some("y".into()));
         // The Bearer challenge exists, so Basic's realm must not be returned.
         assert_eq!(parse_www_authenticate_param(h, "realm"), None);
+    }
+
+    #[test]
+    fn param_names_are_case_insensitive() {
+        let h = r#"Bearer Scope="mcp:read", ERROR="invalid_token""#;
+        assert_eq!(
+            parse_www_authenticate_param(h, "scope"),
+            Some("mcp:read".into())
+        );
+        assert_eq!(
+            parse_www_authenticate_param(h, "error"),
+            Some("invalid_token".into())
+        );
+    }
+
+    #[test]
+    fn bws_around_equals_is_allowed() {
+        let h = "Bearer scope = \"mcp:read\", error\t=\t\"invalid_token\"";
+        assert_eq!(
+            parse_www_authenticate_param(h, "scope"),
+            Some("mcp:read".into())
+        );
+        assert_eq!(
+            parse_www_authenticate_param(h, "error"),
+            Some("invalid_token".into())
+        );
+    }
+
+    #[test]
+    fn values_keep_their_case() {
+        let h = r#"Bearer scope = "MCP:Read""#;
+        assert_eq!(
+            parse_www_authenticate_param(h, "scope"),
+            Some("MCP:Read".into())
+        );
+    }
+
+    #[test]
+    fn bws_does_not_break_challenge_detection() {
+        let h = r#"Basic realm="legacy", Bearer scope = "mcp:read""#;
+        assert_eq!(
+            parse_www_authenticate_param(h, "scope"),
+            Some("mcp:read".into())
+        );
+        assert_eq!(parse_www_authenticate_param(h, "realm"), None);
+    }
+
+    #[test]
+    fn prefix_names_do_not_match() {
+        let h = r#"Bearer Error_Description = "expired""#;
+        assert_eq!(parse_www_authenticate_param(h, "error"), None);
+        assert_eq!(
+            parse_www_authenticate_param(h, "error_description"),
+            Some("expired".into())
+        );
+    }
+
+    #[test]
+    fn duplicate_names_with_different_case_keep_first() {
+        let h = r#"Bearer Scope="first", scope="second""#;
+        assert_eq!(
+            parse_www_authenticate_param(h, "scope"),
+            Some("first".into())
+        );
+    }
+
+    #[test]
+    fn empty_duplicate_then_value_is_found() {
+        let h = r#"Bearer scope=, scope="second""#;
+        assert_eq!(
+            parse_www_authenticate_param(h, "scope"),
+            Some("second".into())
+        );
+    }
+
+    #[test]
+    fn parse_auth_param_rejects_empty_name() {
+        assert_eq!(parse_auth_param("=x"), None);
+        assert_eq!(parse_auth_param("scope"), None);
+        assert_eq!(parse_auth_param("scope ="), Some(("scope", "")));
+    }
+
+    #[test]
+    fn resource_metadata_is_case_insensitive() {
+        let h = r#"Bearer Resource_Metadata = "https://mcp.example/prm""#;
+        assert_eq!(
+            parse_www_authenticate_param(h, "resource_metadata"),
+            Some("https://mcp.example/prm".into())
+        );
+    }
+
+    #[test]
+    fn bws_preserves_quoted_whitespace() {
+        let h = r#"Bearer scope = " mcp:read ""#;
+        assert_eq!(
+            parse_www_authenticate_param(h, "scope"),
+            Some(" mcp:read ".into())
+        );
+    }
+
+    #[test]
+    fn unknown_params_do_not_affect_lookup() {
+        let h = r#"Bearer foo = bar, scope = "mcp:read""#;
+        assert_eq!(
+            parse_www_authenticate_param(h, "scope"),
+            Some("mcp:read".into())
+        );
+    }
+
+    #[test]
+    fn unterminated_quote_is_lenient() {
+        let h = r#"Bearer scope="unterminated"#;
+        assert_eq!(
+            parse_www_authenticate_param(h, "scope"),
+            Some("unterminated".into())
+        );
     }
 }

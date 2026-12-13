@@ -79,18 +79,13 @@ fn parse_www_authenticate(header: &str) -> Option<Map<String, Value>> {
     let mut result: Option<Map<String, Value>> = None;
 
     for challenge in crate::auth::select_challenges(&challenges) {
-        for part in &challenge.params {
-            let part = part.trim();
+        for (key, raw_value) in challenge.auth_params() {
+            let value = crate::auth::unquote_header_value(raw_value);
 
-            if let Some((key, value)) = part.split_once('=') {
-                let cleaned = crate::auth::unquote_header_value(value);
-
-                // Create the map only when the first key=value is found, and
-                // keep the first value for duplicate keys so this matches the
-                // first-match behavior of `parse_www_authenticate_param`.
-                let map = result.get_or_insert_with(Map::new);
-                map.entry(key.to_string()).or_insert(Value::String(cleaned));
-            }
+            // First value wins for duplicate names.
+            let map = result.get_or_insert_with(Map::new);
+            map.entry(key.to_ascii_lowercase())
+                .or_insert(Value::String(value));
         }
     }
 
@@ -1189,6 +1184,21 @@ mod www_authenticate_tests {
         assert_eq!(map["scope"], "mcp:read");
     }
 
+    #[test]
+    fn mixed_case_and_bws_keys_are_normalized() {
+        let h = "Bearer Error = \"invalid_token\", Error_Description\t=\t\"expired\"";
+        let map = parse_www_authenticate(h).unwrap();
+        assert_eq!(map["error"], "invalid_token");
+        assert_eq!(map["error_description"], "expired");
+    }
+
+    #[test]
+    fn duplicate_keys_with_different_case_keep_first() {
+        let h = r#"Bearer Scope="first", scope="second""#;
+        let map = parse_www_authenticate(h).unwrap();
+        assert_eq!(map["scope"], "first");
+    }
+
     #[tokio::test]
     async fn reads_bearer_from_all_header_lines() {
         use wiremock::matchers::method;
@@ -1201,7 +1211,7 @@ mod www_authenticate_tests {
                     .append_header("WWW-Authenticate", r#"Basic realm="legacy""#)
                     .append_header(
                         "WWW-Authenticate",
-                        r#"Bearer error="invalid_token", error_description="expired""#,
+                        r#"Bearer ERROR = "invalid_token", Error_Description = "expired""#,
                     ),
             )
             .mount(&server)
