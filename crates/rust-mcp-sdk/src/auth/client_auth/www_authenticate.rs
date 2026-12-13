@@ -13,6 +13,55 @@
 //!
 //! These utilities extract individual parameters from such a header.
 
+/// Split the parameter list of a `WWW-Authenticate` header at the commas that
+/// are not inside a quoted string. A backslash inside a quoted string escapes
+/// the next character (RFC 9110 `quoted-pair`), so `\"` does not end the string.
+pub(crate) fn split_header_params(params: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for (i, c) in params.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match c {
+            '\\' if in_quotes => escaped = true,
+            '"' => in_quotes = !in_quotes,
+            ',' if !in_quotes => {
+                parts.push(&params[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&params[start..]);
+    parts
+}
+
+/// Remove the surrounding quotes from a parameter value and resolve
+/// `\x` escapes inside it. Unquoted values are returned as they are.
+pub(crate) fn unquote_header_value(value: &str) -> String {
+    let value = value.trim();
+    let Some(inner) = value.strip_prefix('"') else {
+        return value.to_string();
+    };
+    let inner = inner.strip_suffix('"').unwrap_or(inner);
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(next) = chars.next() {
+                out.push(next);
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Parse a single parameter value from a `WWW-Authenticate` header.
 ///
 /// The auth scheme prefix (e.g. `Bearer`, `Basic`) is automatically
@@ -43,12 +92,12 @@ pub fn parse_www_authenticate_param(www_auth: &str, param_name: &str) -> Option<
         .or_else(|| body.strip_prefix("basic"))
         .unwrap_or(body);
     let prefix = format!("{}=", param_name);
-    for part in body.split(',') {
+    for part in split_header_params(body) {
         let trimmed = part.trim();
         if let Some(rest) = trimmed.strip_prefix(&prefix) {
-            let value = rest.trim().trim_matches('"');
+            let value = unquote_header_value(rest);
             if !value.is_empty() {
-                return Some(value.to_string());
+                return Some(value);
             }
         }
     }
@@ -119,6 +168,39 @@ mod tests {
             parse_www_authenticate_param(h, "scope"),
             Some("mcp:read".into())
         );
+    }
+
+    #[test]
+    fn keeps_commas_inside_quoted_values() {
+        let h = r#"Bearer error="invalid_token", error_description="The token expired, sign in again", scope="a b""#;
+        assert_eq!(
+            parse_www_authenticate_param(h, "error_description"),
+            Some("The token expired, sign in again".into())
+        );
+        assert_eq!(
+            parse_www_authenticate_param(h, "error"),
+            Some("invalid_token".into())
+        );
+        assert_eq!(parse_www_authenticate_param(h, "scope"), Some("a b".into()));
+    }
+
+    #[test]
+    fn comma_text_does_not_create_fake_params() {
+        let h = r#"Bearer error_description="bad, scope=admin", scope="mcp:read""#;
+        assert_eq!(
+            parse_www_authenticate_param(h, "scope"),
+            Some("mcp:read".into())
+        );
+    }
+
+    #[test]
+    fn handles_escaped_quotes() {
+        let h = r#"Bearer error_description="say \"hi, there\" now", error="x""#;
+        assert_eq!(
+            parse_www_authenticate_param(h, "error_description"),
+            Some(r#"say "hi, there" now"#.into())
+        );
+        assert_eq!(parse_www_authenticate_param(h, "error"), Some("x".into()));
     }
 
     #[test]

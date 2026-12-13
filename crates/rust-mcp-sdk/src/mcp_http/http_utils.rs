@@ -92,15 +92,15 @@ fn parse_www_authenticate(header: &str) -> Option<Map<String, Value>> {
 
     let mut result: Option<Map<String, Value>> = None;
 
-    for part in params_str.split(',') {
+    for part in crate::auth::split_header_params(params_str) {
         let part = part.trim();
 
         if let Some((key, value)) = part.split_once('=') {
-            let cleaned = value.trim().trim_matches('"');
+            let cleaned = crate::auth::unquote_header_value(value);
 
             // Create the map only when first key=value is found
             let map = result.get_or_insert_with(Map::new);
-            map.insert(key.to_string(), Value::String(cleaned.to_string()));
+            map.insert(key.to_string(), Value::String(cleaned));
         }
     }
 
@@ -1102,5 +1102,37 @@ mod tests {
     #[test]
     fn is_listen_request_handles_invalid_json() {
         assert!(!is_listen_request("not json"));
+    }
+}
+
+#[cfg(all(test, feature = "auth"))]
+mod www_authenticate_tests {
+    use super::*;
+
+    #[test]
+    fn keeps_commas_inside_quoted_values() {
+        let h =
+            r#"Bearer error="invalid_token", error_description="The token expired, sign in again""#;
+        let map = parse_www_authenticate(h).unwrap();
+        assert_eq!(map["error"], "invalid_token");
+        assert_eq!(map["error_description"], "The token expired, sign in again");
+        assert_eq!(map.len(), 2);
+    }
+
+    #[test]
+    fn handles_escaped_quotes() {
+        let h = r#"Bearer error_description="say \"hi, there\" now", error="x""#;
+        let map = parse_www_authenticate(h).unwrap();
+        assert_eq!(map["error_description"], r#"say "hi, there" now"#);
+        assert_eq!(map["error"], "x");
+    }
+
+    #[test]
+    fn parses_multiple_and_unquoted_params() {
+        let h = r#"Bearer realm="mcp", error=invalid_token, scope="a b""#;
+        let map = parse_www_authenticate(h).unwrap();
+        assert_eq!(map["realm"], "mcp");
+        assert_eq!(map["error"], "invalid_token");
+        assert_eq!(map["scope"], "a b");
     }
 }
