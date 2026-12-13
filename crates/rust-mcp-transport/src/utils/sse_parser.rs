@@ -1,7 +1,9 @@
-use bytes::{Bytes, BytesMut};
-use std::collections::HashMap;
+use bytes::Bytes;
 
-use super::{find_line_terminator, split_sse_field, NextLine, SseEvent, SseLineFramer};
+use super::{
+    split_sse_field_bytes, strip_line_ending_bytes, strip_utf8_bom, trim_unicode_slice, NextLine,
+    SseDataBuffer, SseEvent, SseLineFramer,
+};
 
 /// Parses SSE chunks into events.
 ///
@@ -10,8 +12,28 @@ use super::{find_line_terminator, split_sse_field, NextLine, SseEvent, SseLineFr
 #[derive(Debug)]
 pub struct SseParser {
     framer: SseLineFramer,
-    event_buffer: BytesMut,
+    state: SseEventState,
+    /// Bytes accumulated for the current event, bounded by the framer cap.
+    event_bytes: usize,
     discarding_event: bool,
+    /// A stream-level BOM is only ignored at offset zero.
+    at_stream_start: bool,
+}
+
+/// Fields accumulated for the event currently being parsed.
+///
+/// Parsing line-by-line avoids buffering the raw event and then rescanning it,
+/// and lets [`SseDataBuffer`] keep a single LF-terminated `data` value as a
+/// zero-copy slice of the framed line.
+#[derive(Debug, Default)]
+struct SseEventState {
+    event: Option<Bytes>,
+    id: Option<Bytes>,
+    retry: Option<u64>,
+    data: SseDataBuffer,
+    /// Set by any `data` field, even an empty one, so a bare `data:` line is
+    /// still a dispatchable empty-data event (SEP-1699 priming).
+    saw_data: bool,
 }
 
 impl SseParser {
@@ -19,16 +41,19 @@ impl SseParser {
     pub fn new(max_buffer_bytes: usize) -> Self {
         Self {
             framer: SseLineFramer::new(max_buffer_bytes),
-            event_buffer: BytesMut::new(),
+            state: SseEventState::default(),
+            event_bytes: 0,
             discarding_event: false,
+            at_stream_start: true,
         }
     }
 
     /// Clears partial line/event state.
     pub fn reset(&mut self) {
         self.framer.reset();
-        self.event_buffer.clear();
+        self.clear_event();
         self.discarding_event = false;
+        self.at_stream_start = true;
     }
 
     /// Queues a chunk. Drain `next_event` before pushing again.
@@ -37,50 +62,67 @@ impl SseParser {
     }
 
     /// Returns the next event, or `None` when more data is needed.
+    ///
+    /// Call this in a loop after each [`Self::push`] until it returns `None`.
     pub fn next_event(&mut self) -> Option<SseEvent> {
         loop {
-            match self.framer.next_line() {
+            let line = match self.framer.next_line() {
                 NextLine::Overflow => {
                     tracing::warn!(
                         "dropping SSE event exceeding {} bytes",
                         self.framer.max_buffer_bytes()
                     );
-                    self.event_buffer.clear();
+                    self.clear_event();
                     self.discarding_event = true;
+                    continue;
                 }
                 NextLine::NeedMore => return None,
-                NextLine::Line(line) => {
-                    if self.discarding_event {
-                        if is_blank_line(&line) {
-                            self.event_buffer.clear();
-                            self.discarding_event = false;
-                        }
-                        continue;
-                    }
+                NextLine::Line(line) => line,
+            };
 
-                    if is_blank_line(&line) {
-                        let event = self.parse_sse_message(&self.event_buffer);
-                        self.event_buffer.clear();
-                        if let Some(event) = event {
-                            return Some(event);
-                        }
-                        continue;
-                    }
+            // Ignore a single UTF-8 BOM at offset zero, even when its bytes
+            // were split across chunks (the framer reassembles the line).
+            let line = if self.at_stream_start {
+                self.at_stream_start = false;
+                strip_utf8_bom(line)
+            } else {
+                line
+            };
 
-                    if self.event_buffer.len().saturating_add(line.len())
-                        > self.framer.max_buffer_bytes()
-                    {
-                        tracing::warn!(
-                            "dropping SSE event exceeding {} bytes",
-                            self.framer.max_buffer_bytes()
-                        );
-                        self.event_buffer.clear();
-                        self.discarding_event = true;
-                        continue;
-                    }
+            let content = strip_line_ending_bytes(&line);
 
-                    self.event_buffer.extend_from_slice(&line);
+            if self.discarding_event {
+                // Ignore the rest of a dropped event through its blank line.
+                if content.is_empty() {
+                    self.clear_event();
+                    self.discarding_event = false;
                 }
+                continue;
+            }
+
+            if content.is_empty() {
+                let event = self.state.take_event();
+                self.event_bytes = 0;
+                if event.is_some() {
+                    return event;
+                }
+                continue;
+            }
+
+            let max = self.framer.max_buffer_bytes();
+            if self.event_bytes.saturating_add(line.len()) > max {
+                tracing::warn!("dropping SSE event exceeding {max} bytes");
+                self.clear_event();
+                self.discarding_event = true;
+                continue;
+            }
+            self.event_bytes += line.len();
+
+            if self.state.on_line(&line, content, max) {
+                // The joined `data` payload exceeded the cap; drop the event
+                // until its blank line, preserving the #305 memory bound.
+                self.clear_event();
+                self.discarding_event = true;
             }
         }
     }
@@ -92,85 +134,69 @@ impl SseParser {
 
     #[cfg(test)]
     pub fn event_buffered_len(&self) -> usize {
-        self.event_buffer.len()
+        self.event_bytes
     }
 
-    fn parse_sse_message(&self, event: &[u8]) -> Option<SseEvent> {
-        let mut fields: HashMap<String, String> = HashMap::new();
-        let mut data_parts: Vec<String> = Vec::new();
-        // Track whether we saw a `data:` line, even with an empty value, so we
-        // can distinguish "no data field at all" from "data: " (empty data).
-        let mut saw_data_line = false;
+    /// Drops the event being accumulated without touching the framer.
+    fn clear_event(&mut self) {
+        self.state.clear();
+        self.event_bytes = 0;
+    }
+}
 
-        let mut remaining = event;
-        while !remaining.is_empty() {
-            // Each line ends in CRLF, CR, or LF; a defensive trailing line
-            // without a terminator is still parsed.
-            let (line_bytes, rest): (&[u8], &[u8]) = match find_line_terminator(remaining) {
-                Some((pos, term_len)) => (&remaining[..pos], &remaining[pos + term_len..]),
-                None => (remaining, &[]),
-            };
-            remaining = rest;
-
-            let line = String::from_utf8_lossy(line_bytes);
-
-            // Skip comments and empty lines
-            if line.is_empty() || line.starts_with(':') {
-                continue;
-            }
-
-            // Per the SSE spec, the value is whatever follows the first ':',
-            // minus one leading space if present ("data:x" and "data: x" are
-            // equivalent); a line with no ':' is a field with an empty value.
-            // Bare/empty `event` and `id` therefore become `Some("")`, and a
-            // bare `data` line yields an event with no data.
-            let (name, value) = split_sse_field(&line);
-
-            // Data values are collected raw; a single trailing newline is
-            // added after joining for backwards compatibility with existing
-            // consumers.
-            let (key, value) = match name {
-                "data" => ("data", value.to_string()),
-                "event" => ("event", value.trim().to_string()),
-                "id" => ("id", value.trim().to_string()),
-                "retry" => ("retry", value.trim().to_string()),
-                // Unknown field; skip
-                _ => continue,
-            };
-
-            if key == "data" {
-                saw_data_line = true;
-                // Empty data values (`data:` / `data: `) are not collected:
-                // they must not become a bare newline. Non-empty values are
-                // stored raw and joined with a single newline below.
-                if !value.is_empty() {
-                    data_parts.push(value);
-                }
-            } else {
-                fields.insert(key.to_string(), value);
-            }
+impl SseEventState {
+    /// Parses one non-blank line. Returns `true` when the joined payload
+    /// exceeded `max_event_bytes`.
+    fn on_line(&mut self, line: &Bytes, content: &[u8], max_event_bytes: usize) -> bool {
+        // Comments never affect event state.
+        if content[0] == b':' {
+            return false;
         }
 
-        // Join multi-line data with a single newline and keep the legacy
-        // trailing-newline convention. MCP only sends single-line JSON, so
-        // this mostly affects non-MCP servers.
-        let data = if data_parts.is_empty() {
-            None
-        } else {
-            Some(Bytes::from(format!("{}\n", data_parts.join("\n"))))
-        };
+        let (name, value) = split_sse_field_bytes(content);
+        // `value` is always a suffix of `content`.
+        let value_start = content.len() - value.len();
 
-        // Get event (default to None)
-        let event = fields.get("event").cloned();
-        let id = fields.get("id").cloned();
-        let retry = fields
-            .get("retry")
-            .and_then(|r| r.trim().parse::<u64>().ok());
+        match name {
+            b"data" => {
+                // Empty values are not collected, but the field still makes the
+                // event dispatchable (SEP-1699 priming / empty-data event).
+                self.saw_data = true;
+                self.data.push(line, value_start, value, max_event_bytes)
+            }
+            b"event" => {
+                self.event = Some(trim_unicode_slice(line, value_start, value));
+                false
+            }
+            b"id" => {
+                // The spec ignores an `id` containing NUL; such a value could
+                // not be sent back as a header anyway.
+                if !value.contains(&0) {
+                    self.id = Some(trim_unicode_slice(line, value_start, value));
+                }
+                false
+            }
+            b"retry" => {
+                self.retry = std::str::from_utf8(value)
+                    .ok()
+                    .and_then(|value| value.trim().parse::<u64>().ok());
+                false
+            }
+            _ => false,
+        }
+    }
 
-        // Emit a priming event (no data) if it carries an `id` or `retry`
-        // (SEP-1699 resumability checkpoint / reconnection timing). Skip pure
-        // junk messages with no fields at all.
-        if data.is_none() && id.is_none() && retry.is_none() && event.is_none() && !saw_data_line {
+    fn take_event(&mut self) -> Option<SseEvent> {
+        let data = self.data.take();
+        let event = self.event.take().map(bytes_to_string);
+        let id = self.id.take().map(bytes_to_string);
+        let retry = self.retry.take();
+        let saw_data = std::mem::take(&mut self.saw_data);
+        self.data.clear();
+
+        // Emit a priming event (no data) when it carries an `id` or `retry`
+        // (SEP-1699), an event name, or an explicit (possibly empty) data line.
+        if data.is_none() && id.is_none() && retry.is_none() && event.is_none() && !saw_data {
             return None;
         }
 
@@ -181,11 +207,18 @@ impl SseParser {
             retry,
         })
     }
+
+    fn clear(&mut self) {
+        self.event = None;
+        self.id = None;
+        self.retry = None;
+        self.saw_data = false;
+        self.data.clear();
+    }
 }
 
-/// A blank line ends an event; SSE allows LF, CRLF, or CR line endings.
-fn is_blank_line(line: &[u8]) -> bool {
-    matches!(line, b"\n" | b"\r\n" | b"\r")
+fn bytes_to_string(bytes: Bytes) -> String {
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 #[cfg(test)]
@@ -257,6 +290,128 @@ mod tests {
         let input = Bytes::from(": this is a comment\n\n");
         let events = process(&mut parser, input);
         assert_eq!(events.len(), 0);
+    }
+
+    #[test]
+    fn test_leading_bom_is_stripped() {
+        let mut parser = parser();
+        let input = Bytes::from("\u{feff}event: message\ndata: hi\n\n");
+        let events = process(&mut parser, input);
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event.as_deref(), Some("message"));
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("hi\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_leading_bom_before_comment_is_stripped() {
+        let mut parser = parser();
+        let input = Bytes::from("\u{feff}: keepalive\n\ndata: hi\n\n");
+        let events = process(&mut parser, input);
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("hi\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_bom_split_across_chunks_is_stripped() {
+        let mut parser = parser();
+
+        let events = process(&mut parser, Bytes::from_static(b"\xEF"));
+        assert!(events.is_empty());
+        let events = process(&mut parser, Bytes::from_static(b"\xBB"));
+        assert!(events.is_empty());
+        let events = process(&mut parser, Bytes::from_static(b"\xBFdata: hi\n\n"));
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("hi\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_bom_after_stream_start_is_content() {
+        // A BOM only has special meaning at offset zero. Once the stream has
+        // started, it is part of the field name and the line is unknown.
+        let mut parser = parser();
+        let events = process(
+            &mut parser,
+            Bytes::from_static(b"\n\xEF\xBB\xBFdata: hi\n\n"),
+        );
+
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn test_id_with_nul_is_ignored_and_keeps_previous_id() {
+        let mut parser = parser();
+        let input = Bytes::from_static(b"id: keep\nid: bad\0id\ndata: hi\n\n");
+        let events = process(&mut parser, input);
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id.as_deref(), Some("keep"));
+    }
+
+    #[test]
+    fn test_unicode_whitespace_is_trimmed_from_event_and_id() {
+        let mut parser = parser();
+        let input = Bytes::from("event: \u{00A0}message\u{3000}\nid: 42\u{00A0}\ndata: hi\n\n");
+        let events = process(&mut parser, input);
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event.as_deref(), Some("message"));
+        assert_eq!(events[0].id.as_deref(), Some("42"));
+    }
+
+    #[test]
+    fn test_unicode_event_name_is_preserved() {
+        let mut parser = parser();
+        let input = Bytes::from("event: رسالة 🚀\ndata: hi\n\n");
+        let events = process(&mut parser, input);
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event.as_deref(), Some("رسالة 🚀"));
+        // The data path is never trimmed or rewritten.
+        assert_eq!(
+            events[0].data.as_deref(),
+            Some(Bytes::from("hi\n").as_ref())
+        );
+    }
+
+    #[test]
+    fn test_single_lf_data_line_is_zero_copy() {
+        let mut parser = parser();
+        let input = Bytes::from_static(b"data: hello\n\n");
+        let value_ptr = input[6..].as_ptr();
+
+        parser.push(input);
+        let event = parser.next_event().expect("event");
+
+        assert_eq!(event.data.as_deref(), Some(Bytes::from("hello\n").as_ref()));
+        assert_eq!(
+            event.data.as_ref().expect("data").as_ptr(),
+            value_ptr,
+            "data was copied"
+        );
+        assert!(parser.next_event().is_none());
+    }
+
+    #[test]
+    fn test_data_preserves_non_utf8_bytes() {
+        // Data is forwarded as raw bytes; the parser never validates or
+        // lossily rewrites it on the hot path.
+        let mut parser = parser();
+        let events = process(&mut parser, Bytes::from_static(b"data: \xff\x00\n\n"));
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data.as_deref(), Some(b"\xff\x00\n".as_ref()));
     }
 
     #[test]
@@ -854,6 +1009,9 @@ mod tests {
             "id: 1\r\nretry: 500\r\n\r\nevent: message\r\ndata: {}\r\n\r\n",
             "data: x\r\r\n",
             "data: x\r\n\r\n",
+            "\u{feff}event: message\r\ndata: hello\r\n\r\n",
+            "\u{feff}data: x\r\r",
+            "\n\u{feff}data: not-ignored\r\n\r\n",
         ];
 
         for body in bodies {
