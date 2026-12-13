@@ -30,10 +30,13 @@ pub(crate) fn find_line_terminator(bytes: &[u8]) -> Option<(usize, usize)> {
 }
 
 /// Strips one trailing line ending (`\r\n`, `\r`, or `\n`), if present.
+///
+/// This is the allocation-free byte form used by the legacy SSE stream. The
+/// returned slice still borrows `line`.
 #[cfg(feature = "sse")]
-pub(crate) fn strip_line_ending(line: &str) -> &str {
-    let line = line.strip_suffix('\n').unwrap_or(line);
-    line.strip_suffix('\r').unwrap_or(line)
+pub(crate) fn strip_line_ending_bytes(line: &[u8]) -> &[u8] {
+    let line = line.strip_suffix(b"\n").unwrap_or(line);
+    line.strip_suffix(b"\r").unwrap_or(line)
 }
 
 /// Splits a terminator-free SSE field line at the first `:`.
@@ -41,9 +44,26 @@ pub(crate) fn strip_line_ending(line: &str) -> &str {
 /// Per the SSE spec, at most one leading space is removed from the value.
 /// A line without a colon is a field with an empty value. Callers are
 /// responsible for skipping comments (lines starting with `:`) first.
+#[cfg(feature = "streamable-http")]
 pub(crate) fn split_sse_field(line: &str) -> (&str, &str) {
     let (name, value) = line.split_once(':').unwrap_or((line, ""));
     let value = value.strip_prefix(' ').unwrap_or(value);
+    (name, value)
+}
+
+/// Byte form of [`split_sse_field`] for hot paths that must not validate or
+/// allocate UTF-8.
+///
+/// Returns `(name, value)` with at most one leading space removed from the
+/// value. A line without a colon has an empty value. Callers are responsible
+/// for skipping comments (lines starting with `:`) first.
+#[cfg(feature = "sse")]
+pub(crate) fn split_sse_field_bytes(line: &[u8]) -> (&[u8], &[u8]) {
+    let (name, value) = match line.iter().position(|&byte| byte == b':') {
+        Some(index) => (&line[..index], &line[index + 1..]),
+        None => (line, &line[line.len()..]),
+    };
+    let value = value.strip_prefix(b" ").unwrap_or(value);
     (name, value)
 }
 
@@ -84,55 +104,133 @@ mod tests {
     #[test]
     #[cfg(feature = "sse")]
     fn strips_each_line_ending() {
-        assert_eq!(strip_line_ending("abc\n"), "abc");
-        assert_eq!(strip_line_ending("abc\r\n"), "abc");
-        assert_eq!(strip_line_ending("abc\r"), "abc");
-        assert_eq!(strip_line_ending("abc"), "abc");
-        assert_eq!(strip_line_ending(""), "");
+        assert_eq!(strip_line_ending_bytes(b"abc\n"), b"abc");
+        assert_eq!(strip_line_ending_bytes(b"abc\r\n"), b"abc");
+        assert_eq!(strip_line_ending_bytes(b"abc\r"), b"abc");
+        assert_eq!(strip_line_ending_bytes(b"abc"), b"abc");
+        assert_eq!(strip_line_ending_bytes(b""), b"");
     }
 
     #[test]
     #[cfg(feature = "sse")]
     fn strips_only_one_line_ending() {
-        assert_eq!(strip_line_ending("abc\r\r\n"), "abc\r");
+        assert_eq!(strip_line_ending_bytes(b"abc\r\r\n"), b"abc\r");
     }
 
     #[test]
+    #[cfg(feature = "streamable-http")]
     fn splits_field_with_space() {
         assert_eq!(split_sse_field("data: x"), ("data", "x"));
     }
 
     #[test]
+    #[cfg(feature = "streamable-http")]
     fn splits_field_without_space() {
         assert_eq!(split_sse_field("data:x"), ("data", "x"));
     }
 
     #[test]
+    #[cfg(feature = "streamable-http")]
     fn strips_only_one_leading_space() {
         assert_eq!(split_sse_field("data:  x"), ("data", " x"));
     }
 
     #[test]
+    #[cfg(feature = "streamable-http")]
     fn does_not_strip_tabs() {
         assert_eq!(split_sse_field("data:\tx"), ("data", "\tx"));
     }
 
     #[test]
+    #[cfg(feature = "streamable-http")]
     fn empty_values_are_allowed() {
         assert_eq!(split_sse_field("data:"), ("data", ""));
         assert_eq!(split_sse_field("data"), ("data", ""));
     }
 
     #[test]
+    #[cfg(feature = "streamable-http")]
     fn splits_at_first_colon_only() {
         assert_eq!(split_sse_field("a:b:c"), ("a", "b:c"));
         assert_eq!(split_sse_field("data:{\"a\":1}"), ("data", "{\"a\":1}"));
     }
 
     #[test]
+    #[cfg(feature = "streamable-http")]
     fn comment_is_not_special_here() {
         // Callers check for comments before calling this helper; the raw split
         // still happens at the first colon.
         assert_eq!(split_sse_field(":comment"), ("", "comment"));
+    }
+
+    #[test]
+    #[cfg(feature = "sse")]
+    fn bytes_split_field_with_space() {
+        assert_eq!(
+            split_sse_field_bytes(b"data: x"),
+            (b"data".as_slice(), b"x".as_slice())
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "sse")]
+    fn bytes_split_field_without_space() {
+        assert_eq!(
+            split_sse_field_bytes(b"data:x"),
+            (b"data".as_slice(), b"x".as_slice())
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "sse")]
+    fn bytes_strip_only_one_leading_space() {
+        assert_eq!(
+            split_sse_field_bytes(b"data:  x"),
+            (b"data".as_slice(), b" x".as_slice())
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "sse")]
+    fn bytes_do_not_strip_tabs() {
+        assert_eq!(
+            split_sse_field_bytes(b"data:\tx"),
+            (b"data".as_slice(), b"\tx".as_slice())
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "sse")]
+    fn bytes_empty_values_are_allowed() {
+        assert_eq!(
+            split_sse_field_bytes(b"data:"),
+            (b"data".as_slice(), b"".as_slice())
+        );
+        assert_eq!(
+            split_sse_field_bytes(b"data"),
+            (b"data".as_slice(), b"".as_slice())
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "sse")]
+    fn bytes_split_at_first_colon_only() {
+        assert_eq!(
+            split_sse_field_bytes(b"a:b:c"),
+            (b"a".as_slice(), b"b:c".as_slice())
+        );
+        assert_eq!(
+            split_sse_field_bytes(b"data:{\"a\":1}"),
+            (b"data".as_slice(), b"{\"a\":1}".as_slice())
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "sse")]
+    fn bytes_comment_is_not_special_here() {
+        assert_eq!(
+            split_sse_field_bytes(b":comment"),
+            (b"".as_slice(), b"comment".as_slice())
+        );
     }
 }

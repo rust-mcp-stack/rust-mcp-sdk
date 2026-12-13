@@ -1,4 +1,4 @@
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT};
 use reqwest::Client;
 use std::time::Duration;
@@ -6,9 +6,161 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time;
 use tokio_stream::StreamExt;
 
-use super::{split_sse_field, strip_line_ending, CancellationToken, NextLine, SseLineFramer};
+use super::{
+    split_sse_field_bytes, strip_line_ending_bytes, CancellationToken, NextLine, SseLineFramer,
+};
 
-const ENDPOINT_SSE_EVENT: &str = "endpoint";
+const ENDPOINT_SSE_EVENT: &[u8] = b"endpoint";
+
+/// A dispatched event from the legacy SSE stream.
+struct LegacyEvent {
+    /// True when the event type is `endpoint`.
+    endpoint: bool,
+    /// The joined `data` payload, normalized to one trailing `\n`.
+    data: Bytes,
+}
+
+/// Per-event state for the legacy SSE stream.
+///
+/// The state lives for the lifetime of one connection, not one network chunk:
+/// SSE events are delimited by blank lines, and a line (or an entire event) can
+/// be split across arbitrary HTTP chunk boundaries.
+#[derive(Debug, Default)]
+struct LegacyEventState {
+    /// `true` when the current event type is `endpoint`. The legacy transport
+    /// only distinguishes the endpoint event, so a boolean avoids retaining an
+    /// event-name buffer per message.
+    endpoint: bool,
+    /// Fast path for a single LF-terminated `data` line: the value plus its
+    /// trailing `\n`, borrowed from the framer's chunk. MCP sends one `data:`
+    /// line per message, so this keeps the hot path allocation-free.
+    single: Option<Bytes>,
+    /// Joined data for events with more than one `data` line.
+    data: BytesMut,
+    /// Set after an event exceeds the size cap; the rest of the event is
+    /// dropped until the next blank line.
+    discarding: bool,
+}
+
+impl LegacyEventState {
+    fn reset(&mut self) {
+        self.endpoint = false;
+        self.single = None;
+        self.data.clear();
+        self.discarding = false;
+    }
+
+    /// Feeds one framed line. Returns `Some(event)` when a blank line
+    /// dispatches the current event.
+    fn on_line(&mut self, line: &Bytes, max_event_bytes: usize) -> Option<LegacyEvent> {
+        let content = strip_line_ending_bytes(line);
+        if content.is_empty() {
+            return self.finish();
+        }
+        // Callers forward comments (keepalives) separately; they never affect
+        // event state.
+        if content.starts_with(b":") {
+            return None;
+        }
+
+        let (name, value) = split_sse_field_bytes(content);
+        match name {
+            b"event" => {
+                // Match the previous lenient `payload.trim()` comparison so
+                // `event:  endpoint` and trailing spaces still work.
+                self.endpoint = value.trim_ascii() == ENDPOINT_SSE_EVENT;
+            }
+            b"data" => {
+                // `value` is always a suffix of `content`, so its offset in the
+                // original line (including the terminator) is derivable without
+                // a second scan.
+                let value_start = content.len() - value.len();
+                self.push_data(line, value_start, value, max_event_bytes);
+            }
+            _ => {}
+        }
+
+        None
+    }
+
+    fn push_data(
+        &mut self,
+        line: &Bytes,
+        value_start: usize,
+        value: &[u8],
+        max_event_bytes: usize,
+    ) {
+        if self.discarding || value.is_empty() {
+            // Match `SseParser`: empty `data:` values are not collected, so a
+            // blank line never turns into a bare newline.
+            return;
+        }
+
+        let projected = if let Some(single) = &self.single {
+            // `single` already contains its trailing `\n`; the new value adds
+            // itself plus one separator newline.
+            single.len() + value.len() + 1
+        } else {
+            self.data.len() + value.len() + 1
+        };
+        if projected > max_event_bytes {
+            self.discard(max_event_bytes);
+            return;
+        }
+
+        if let Some(single) = self.single.take() {
+            // Second data line: promote the fast-path slice into the joined
+            // buffer. `single` ends in `\n`; that newline is the separator.
+            self.data.reserve(single.len() + value.len() + 1);
+            self.data.extend_from_slice(&single[..single.len() - 1]);
+            self.data.extend_from_slice(b"\n");
+            self.data.extend_from_slice(value);
+            self.data.extend_from_slice(b"\n");
+            return;
+        }
+
+        if !self.data.is_empty() {
+            self.data.reserve(value.len() + 1);
+            self.data.extend_from_slice(value);
+            self.data.extend_from_slice(b"\n");
+            return;
+        }
+
+        // First data line. When it is LF-terminated, the source line already
+        // is exactly `value + '\n'`, so retain a zero-copy slice of it. CR and
+        // CRLF endings need normalization, so they take the copying path.
+        let value_end = value_start + value.len();
+        if line.last() == Some(&b'\n') && value_end + 1 == line.len() {
+            self.single = Some(line.slice(value_start..));
+        } else {
+            self.data.reserve(value.len() + 1);
+            self.data.extend_from_slice(value);
+            self.data.extend_from_slice(b"\n");
+        }
+    }
+
+    fn finish(&mut self) -> Option<LegacyEvent> {
+        let endpoint = self.endpoint;
+        let data = if self.discarding {
+            None
+        } else if let Some(single) = self.single.take() {
+            Some(single)
+        } else if self.data.is_empty() {
+            None
+        } else {
+            Some(std::mem::take(&mut self.data).freeze())
+        };
+        self.reset();
+        data.map(|data| LegacyEvent { endpoint, data })
+    }
+
+    fn discard(&mut self, max_event_bytes: usize) {
+        tracing::warn!("dropping SSE event exceeding {max_event_bytes} bytes");
+        self.single = None;
+        self.data.clear();
+        self.discarding = true;
+    }
+}
 
 /// Server-Sent Events (SSE) stream handler
 ///
@@ -24,7 +176,7 @@ pub(crate) struct SseStream {
     pub retry_delay: Duration,
     /// Sender for transmitting received data to the readable channel
     pub read_tx: mpsc::Sender<Bytes>,
-    /// Maximum size of a buffered SSE line.
+    /// Maximum size of a buffered SSE line and of one joined event.
     pub max_line_length: usize,
 }
 
@@ -83,6 +235,9 @@ impl SseStream {
             };
 
             framer.reset();
+            // Event state is per connection: a reconnect starts a fresh SSE
+            // stream, so a partially received event must not leak across it.
+            let mut event_state = LegacyEventState::default();
 
             // Create a stream from the response bytes
             let mut stream = response.bytes_stream();
@@ -95,6 +250,21 @@ impl SseStream {
                         match chunk {
                             Some(chunk) => chunk,
                             None => {
+                                // EOF without a final blank line: flush the
+                                // pending event so a final message or endpoint
+                                // is not lost.
+                                if let Some(event) = event_state.finish() {
+                                    if !self
+                                        .dispatch_event(
+                                            event,
+                                            &mut endpoint_event_received,
+                                            &mut endpoint_event_tx,
+                                        )
+                                        .await
+                                    {
+                                        return;
+                                    }
+                                }
                                 if retry_count >= self.max_retries {
                                     tracing::error!("Max retries ({}) reached, giving up",self.max_retries);
                                     if let Some(tx) = endpoint_event_tx.take() {
@@ -117,77 +287,43 @@ impl SseStream {
                 match next_chunk {
                     Ok(bytes) => {
                         framer.push(bytes);
-                        let mut current_event: Option<String> = None;
 
                         loop {
                             match framer.next_line() {
                                 NextLine::Line(line) => {
-                                    let line_owned = String::from_utf8_lossy(&line);
-                                    let line_str = strip_line_ending(&line_owned);
-
-                                    // Blank lines separate events; nothing to forward.
-                                    if line_str.is_empty() {
-                                        continue;
-                                    }
-
-                                    // Comments (keepalives) may contain colons, so
-                                    // they are checked before splitting fields.
-                                    if let Some(comment) = line_str.strip_prefix(':') {
+                                    let content = strip_line_ending_bytes(&line);
+                                    if content.starts_with(b":") {
+                                        // Keep the historical keepalive behavior:
+                                        // comments are forwarded verbatim.
+                                        let comment = String::from_utf8_lossy(&content[1..]);
                                         let content = comment.trim_start();
-                                        if content.is_empty() {
-                                            continue;
-                                        }
-                                        let bytes = Bytes::from(format!("{content}\n"));
-                                        if self.read_tx.send(bytes).await.is_err() {
-                                            tracing::error!(
-                                                "Readable stream closed, shutting down SSE task"
-                                            );
-                                            if !endpoint_event_received {
-                                                if let Some(tx) = endpoint_event_tx.take() {
-                                                    let _ = tx.send(None);
-                                                }
+                                        if !content.is_empty() {
+                                            let bytes = Bytes::from(format!("{content}\n"));
+                                            if !self
+                                                .forward_data(
+                                                    bytes,
+                                                    endpoint_event_received,
+                                                    &mut endpoint_event_tx,
+                                                )
+                                                .await
+                                            {
+                                                return;
                                             }
-                                            return;
                                         }
                                         continue;
                                     }
 
-                                    // Spec field split: `event:x`, `event: x`, and
-                                    // `event` (empty value) are all accepted.
-                                    let (name, payload) = split_sse_field(line_str);
-                                    match name {
-                                        "event" => {
-                                            current_event = Some(payload.trim().to_string());
-                                            continue;
-                                        }
-                                        "data" => {}
-                                        _ => continue,
-                                    }
-
-                                    if !endpoint_event_received {
-                                        if let Some(ENDPOINT_SSE_EVENT) = current_event.as_deref() {
-                                            if let Some(tx) = endpoint_event_tx.take() {
-                                                endpoint_event_received = true;
-                                                let _ = tx.send(Some(payload.trim().to_owned()));
-                                                continue;
-                                            }
-                                        }
-                                    }
-
-                                    // Only forward non-empty data. The forwarded
-                                    // value is normalized to a single trailing
-                                    // newline so LF/CRLF/CR inputs behave the same.
-                                    if !payload.is_empty() {
-                                        let bytes = Bytes::from(format!("{payload}\n"));
-                                        if self.read_tx.send(bytes).await.is_err() {
-                                            tracing::error!(
-                                                "Readable stream closed, shutting down SSE task"
-                                            );
-                                            if !endpoint_event_received {
-                                                if let Some(tx) = endpoint_event_tx.take() {
-                                                    let _ = tx.send(None);
-                                                }
-                                            }
+                                    if let Some(event) =
+                                        event_state.on_line(&line, self.max_line_length)
+                                    {
+                                        if !self
+                                            .dispatch_event(
+                                                event,
+                                                &mut endpoint_event_received,
+                                                &mut endpoint_event_tx,
+                                            )
+                                            .await
+                                        {
                                             return;
                                         }
                                     }
@@ -197,7 +333,7 @@ impl SseStream {
                                         "dropping SSE line exceeding {} bytes",
                                         self.max_line_length
                                     );
-                                    current_event = None;
+                                    event_state.reset();
                                 }
                                 NextLine::NeedMore => break,
                             }
@@ -223,6 +359,51 @@ impl SseStream {
             }
         }
     }
+
+    /// Sends a message payload to the readable channel, or reports that the
+    /// stream should shut down because the consumer is gone.
+    async fn forward_data(
+        &self,
+        data: Bytes,
+        endpoint_event_received: bool,
+        endpoint_event_tx: &mut Option<oneshot::Sender<Option<String>>>,
+    ) -> bool {
+        if self.read_tx.send(data).await.is_ok() {
+            return true;
+        }
+
+        tracing::error!("Readable stream closed, shutting down SSE task");
+        if !endpoint_event_received {
+            if let Some(tx) = endpoint_event_tx.take() {
+                let _ = tx.send(None);
+            }
+        }
+        false
+    }
+
+    /// Routes a dispatched event to the endpoint channel or the message
+    /// channel. Returns `false` when the stream must shut down.
+    async fn dispatch_event(
+        &self,
+        event: LegacyEvent,
+        endpoint_event_received: &mut bool,
+        endpoint_event_tx: &mut Option<oneshot::Sender<Option<String>>>,
+    ) -> bool {
+        if event.endpoint && !*endpoint_event_received {
+            if let Some(tx) = endpoint_event_tx.take() {
+                *endpoint_event_received = true;
+                let endpoint = String::from_utf8_lossy(&event.data).trim().to_owned();
+                let _ = tx.send(Some(endpoint));
+                // The endpoint payload is transport metadata, not a message.
+                return true;
+            }
+            // No endpoint receiver was provided; fall through and forward the
+            // data exactly like the pre-existing code did.
+        }
+
+        self.forward_data(event.data, *endpoint_event_received, endpoint_event_tx)
+            .await
+    }
 }
 
 #[cfg(test)]
@@ -230,6 +411,8 @@ mod tests {
     use super::*;
     use crate::utils::CancellationTokenSource;
     use reqwest::header::{HeaderMap, HeaderValue};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
     use tokio::time::Duration;
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -469,5 +652,407 @@ mod tests {
 
             assert_eq!(data.as_deref(), Some(b"hello\n".as_ref()), "body: {body:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn test_sse_client_joins_multiline_data() {
+        let data = receive_first_data("event: message\ndata: a\ndata: b\n\n").await;
+
+        assert_eq!(data.as_deref(), Some(b"a\nb\n".as_ref()));
+    }
+
+    #[tokio::test]
+    async fn test_sse_client_joins_multiline_data_with_crlf() {
+        let data = receive_first_data("event: message\r\ndata: a\r\ndata: b\r\n\r\n").await;
+
+        assert_eq!(data.as_deref(), Some(b"a\nb\n".as_ref()));
+    }
+
+    #[tokio::test]
+    async fn test_sse_client_does_not_forward_empty_data() {
+        let data = receive_first_data("data:\n\n").await;
+
+        assert!(data.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_sse_client_does_not_forward_empty_crlf_data() {
+        let data = receive_first_data("data:\r\n\r\n").await;
+
+        assert!(data.is_none());
+    }
+
+    // ---------------------------------------------------------------------
+    // Per-event state tests (no network): they pin the chunk-boundary
+    // behavior directly and verify the zero-copy fast path.
+    // ---------------------------------------------------------------------
+
+    fn process_chunks(chunks: &[&[u8]], max: usize) -> Vec<LegacyEvent> {
+        let mut framer = SseLineFramer::new(max);
+        let mut state = LegacyEventState::default();
+        let mut events = Vec::new();
+
+        for chunk in chunks {
+            framer.push(Bytes::copy_from_slice(chunk));
+            loop {
+                match framer.next_line() {
+                    NextLine::Line(line) => {
+                        if let Some(event) = state.on_line(&line, max) {
+                            events.push(event);
+                        }
+                    }
+                    NextLine::Overflow => state.reset(),
+                    NextLine::NeedMore => break,
+                }
+            }
+        }
+
+        events
+    }
+
+    #[test]
+    fn endpoint_event_survives_every_chunk_split() {
+        let body = b"event: endpoint\r\ndata: /messages?session=abc\r\n\r\n";
+
+        for split in 0..=body.len() {
+            let events = process_chunks(&[&body[..split], &body[split..]], 1024);
+
+            assert_eq!(events.len(), 1, "split at {split}");
+            assert!(events[0].endpoint, "split at {split}");
+            assert_eq!(
+                events[0].data.as_ref(),
+                b"/messages?session=abc\n",
+                "split at {split}"
+            );
+        }
+    }
+
+    #[test]
+    fn multiline_data_survives_every_chunk_split() {
+        let body = b"event: message\r\ndata: a\r\ndata: b\r\n\r\n";
+
+        for split in 0..=body.len() {
+            let events = process_chunks(&[&body[..split], &body[split..]], 1024);
+
+            assert_eq!(events.len(), 1, "split at {split}");
+            assert!(!events[0].endpoint, "split at {split}");
+            assert_eq!(events[0].data.as_ref(), b"a\nb\n", "split at {split}");
+        }
+    }
+
+    #[test]
+    fn blank_line_resets_event_name() {
+        let body = b"event: endpoint\ndata: /messages\n\ndata: /not-an-endpoint\n\n";
+        let events = process_chunks(&[body], 1024);
+
+        assert_eq!(events.len(), 2);
+        assert!(events[0].endpoint);
+        assert_eq!(events[0].data.as_ref(), b"/messages\n");
+        assert!(!events[1].endpoint);
+        assert_eq!(events[1].data.as_ref(), b"/not-an-endpoint\n");
+    }
+
+    #[test]
+    fn blank_line_without_data_dispatches_nothing() {
+        let body = b"event: endpoint\n\n";
+        let events = process_chunks(&[body], 1024);
+
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn endpoint_event_with_empty_data_is_not_dispatched() {
+        let body = b"event: endpoint\ndata:\n\n";
+        let events = process_chunks(&[body], 1024);
+
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn event_field_may_follow_data_fields() {
+        // SSE fields are order-independent; the event type applies to the
+        // whole event, not just the data lines that follow it.
+        let body = b"data: /messages\nevent: endpoint\n\n";
+        let events = process_chunks(&[body], 1024);
+
+        assert_eq!(events.len(), 1);
+        assert!(events[0].endpoint);
+        assert_eq!(events[0].data.as_ref(), b"/messages\n");
+    }
+
+    #[test]
+    fn empty_data_lines_do_not_add_newlines() {
+        let body = b"data:\ndata: a\ndata:\ndata: b\n\n";
+        let events = process_chunks(&[body], 1024);
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data.as_ref(), b"a\nb\n");
+    }
+
+    #[test]
+    fn single_lf_terminated_data_line_is_zero_copy() {
+        let line = Bytes::from_static(b"data: hello\n");
+        let value_ptr = line[6..].as_ptr();
+        let mut state = LegacyEventState::default();
+
+        assert!(state.on_line(&line, 1024).is_none());
+        let event = state
+            .on_line(&Bytes::from_static(b"\n"), 1024)
+            .expect("event");
+
+        assert_eq!(event.data.as_ref(), b"hello\n");
+        assert_eq!(event.data.as_ptr(), value_ptr, "data was copied");
+    }
+
+    #[test]
+    fn crlf_data_line_is_normalized_to_lf() {
+        let mut state = LegacyEventState::default();
+        assert!(state
+            .on_line(&Bytes::from_static(b"data: hello\r\n"), 1024)
+            .is_none());
+        let event = state
+            .on_line(&Bytes::from_static(b"\r\n"), 1024)
+            .expect("event");
+
+        assert_eq!(event.data.as_ref(), b"hello\n");
+        assert!(!event.data.contains(&b'\r'));
+    }
+
+    #[test]
+    fn oversized_joined_event_is_dropped_until_blank_line() {
+        let max = 8;
+        let mut state = LegacyEventState::default();
+
+        assert!(state
+            .on_line(&Bytes::from_static(b"data: 1234\n"), max)
+            .is_none());
+        // 5 (first value + LF) + 4 (value) + 1 (separator LF) = 10 > 8.
+        assert!(state
+            .on_line(&Bytes::from_static(b"data: 5678\n"), max)
+            .is_none());
+        assert!(state.on_line(&Bytes::from_static(b"\n"), max).is_none());
+
+        // The next event recovers.
+        assert!(state
+            .on_line(&Bytes::from_static(b"data: ok\n"), max)
+            .is_none());
+        let event = state
+            .on_line(&Bytes::from_static(b"\n"), max)
+            .expect("event");
+        assert_eq!(event.data.as_ref(), b"ok\n");
+    }
+
+    // ---------------------------------------------------------------------
+    // True chunk-boundary integration tests over a raw TCP server.
+    // ---------------------------------------------------------------------
+
+    /// Serves a chunked `text/event-stream` response, writing each item as its
+    /// own HTTP chunk with a small delay so `reqwest` surfaces them separately.
+    async fn chunked_sse_server(chunks: &[&[u8]]) -> String {
+        let chunks: Vec<Vec<u8>> = chunks.iter().map(|chunk| chunk.to_vec()).collect();
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind test server");
+        let addr = listener.local_addr().expect("test server address");
+
+        tokio::spawn(async move {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+
+            let mut request = Vec::new();
+            let mut buf = [0u8; 1024];
+            loop {
+                let Ok(n) = socket.read(&mut buf).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                request.extend_from_slice(&buf[..n]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+
+            let head = concat!(
+                "HTTP/1.1 200 OK\r\n",
+                "Content-Type: text/event-stream\r\n",
+                "Transfer-Encoding: chunked\r\n",
+                "Connection: close\r\n",
+                "\r\n"
+            );
+            if socket.write_all(head.as_bytes()).await.is_err() {
+                return;
+            }
+
+            for chunk in chunks {
+                let header = format!("{:X}\r\n", chunk.len());
+                if socket.write_all(header.as_bytes()).await.is_err()
+                    || socket.write_all(&chunk).await.is_err()
+                    || socket.write_all(b"\r\n").await.is_err()
+                    || socket.flush().await.is_err()
+                {
+                    return;
+                }
+                // Give reqwest a chance to hand this chunk to the framer before
+                // the next one arrives.
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+
+            let _ = socket.write_all(b"0\r\n\r\n").await;
+            let _ = socket.flush().await;
+        });
+
+        format!("http://{addr}/sse")
+    }
+
+    struct RunningSse {
+        endpoint_rx: Option<oneshot::Receiver<Option<String>>>,
+        read_rx: mpsc::Receiver<Bytes>,
+        cancellation_source: CancellationTokenSource,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    fn start_sse(url: String, with_endpoint: bool) -> RunningSse {
+        let (read_tx, read_rx) = mpsc::channel::<Bytes>(8);
+        let sse = SseStream {
+            sse_client: reqwest::Client::new(),
+            sse_url: url,
+            max_retries: 0,
+            retry_delay: Duration::from_millis(10),
+            read_tx,
+            max_line_length: 1024 * 1024,
+        };
+        let (cancellation_source, cancellation_token) = CancellationTokenSource::new();
+
+        if with_endpoint {
+            let (endpoint_tx, endpoint_rx) = oneshot::channel::<Option<String>>();
+            let task = tokio::spawn(async move {
+                sse.run(Some(endpoint_tx), cancellation_token, &None).await;
+            });
+            RunningSse {
+                endpoint_rx: Some(endpoint_rx),
+                read_rx,
+                cancellation_source,
+                task,
+            }
+        } else {
+            let task = tokio::spawn(async move {
+                sse.run(None, cancellation_token, &None).await;
+            });
+            RunningSse {
+                endpoint_rx: None,
+                read_rx,
+                cancellation_source,
+                task,
+            }
+        }
+    }
+
+    impl RunningSse {
+        async fn endpoint(&mut self) -> Option<String> {
+            let rx = self.endpoint_rx.take().expect("endpoint receiver");
+            tokio::time::timeout(Duration::from_secs(2), rx)
+                .await
+                .expect("timed out waiting for endpoint")
+                .expect("endpoint sender dropped")
+        }
+
+        async fn data(&mut self) -> Bytes {
+            tokio::time::timeout(Duration::from_secs(2), self.read_rx.recv())
+                .await
+                .expect("timed out waiting for data")
+                .expect("data channel closed")
+        }
+
+        async fn assert_no_data(&mut self) {
+            match tokio::time::timeout(Duration::from_millis(150), self.read_rx.recv()).await {
+                // Not even a closed channel yet: definitely no data.
+                Err(_) => {}
+                // The stream ended and the sender was dropped: no data either.
+                Ok(None) => {}
+                Ok(Some(data)) => panic!(
+                    "unexpected data was forwarded: {:?}",
+                    String::from_utf8_lossy(&data)
+                ),
+            }
+        }
+
+        async fn shutdown(self) {
+            let _ = self.cancellation_source.cancel();
+            let _ = tokio::time::timeout(Duration::from_secs(1), self.task).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn test_sse_client_keeps_endpoint_event_across_chunks() {
+        let url = chunked_sse_server(&[
+            &b"event: endpoint\r\n"[..],
+            &b"data: /messages?session=abc\r\n\r\n"[..],
+        ])
+        .await;
+
+        let mut run = start_sse(url, true);
+
+        assert_eq!(
+            run.endpoint().await.as_deref(),
+            Some("/messages?session=abc")
+        );
+        run.assert_no_data().await;
+        run.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_sse_client_joins_multiline_data_across_chunks() {
+        let url = chunked_sse_server(&[
+            &b"event: message\r\n"[..],
+            &b"data: {\"a\":1,\r\n"[..],
+            &b"data: \"b\":2}\r\n"[..],
+            &b"\r\n"[..],
+        ])
+        .await;
+
+        let mut run = start_sse(url, false);
+
+        assert_eq!(run.data().await.as_ref(), b"{\"a\":1,\n\"b\":2}\n");
+        run.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_sse_client_forwards_messages_after_endpoint() {
+        let url = chunked_sse_server(&[
+            &b"event: endpoint\r\n"[..],
+            &b"data: /messages\r\n\r\n"[..],
+            &b"data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\r\n\r\n"[..],
+        ])
+        .await;
+
+        let mut run = start_sse(url, true);
+
+        assert_eq!(run.endpoint().await.as_deref(), Some("/messages"));
+        assert_eq!(
+            run.data().await.as_ref(),
+            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n"
+        );
+        run.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn test_sse_client_blank_line_clears_pending_event_name() {
+        let url = chunked_sse_server(&[
+            &b"event: endpoint\r\n"[..],
+            &b"\r\n"[..],
+            &b"data: /not-an-endpoint\r\n\r\n"[..],
+        ])
+        .await;
+
+        let mut run = start_sse(url, true);
+
+        // The event name must not survive the blank line: no endpoint is sent,
+        // and the later data is forwarded as a normal message.
+        assert_eq!(run.endpoint().await, None);
+        assert_eq!(run.data().await.as_ref(), b"/not-an-endpoint\n");
+        run.shutdown().await;
     }
 }
