@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.0.2](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-transport-v2.0.1...rust-mcp-transport-v2.0.2) (2026-12-14)
+
+
+### 🐛 Bug Fixes
+
+* Legacy sse event state ([#315](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/315)) ([d858517](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/d8585174ea1e3fee2094287830ad1bbddce65cff))
+* **transport:** Accept spec-compliant SSE field and line-ending forms ([#311](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/311)) ([e0ee4f3](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/e0ee4f300e80ef8f13afe56fdb3526bf2fb5f6a2))
+* **transport:** Close remaining SSE spec gaps ([#314](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/314)) ([f099585](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/f0995853d1c80a11b8f794a9f2e11ad47de8cfb4))
+
 ## [2.0.1](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-transport-v2.0.0...rust-mcp-transport-v2.0.1) (2026-11-29)
 
 
