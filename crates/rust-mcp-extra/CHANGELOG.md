@@ -1,5 +1,7 @@
 # Changelog
 
+## [2.1.1](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-extra-v2.1.0...rust-mcp-extra-v2.1.1) (2026-12-14)
+
 ## [2.1.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-extra-v2.0.1...rust-mcp-extra-v2.1.0) (2026-11-29)
 
 
