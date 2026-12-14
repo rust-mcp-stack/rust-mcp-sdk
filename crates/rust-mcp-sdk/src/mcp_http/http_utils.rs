@@ -797,7 +797,15 @@ pub(crate) fn validate_custom_headers(
             ));
         };
 
-        let body_str = body_value.as_str().unwrap_or("");
+        // Integer and boolean arguments are mirrored in their JSON text form
+        // (`42`, `true`), so compare against that rather than only strings.
+        let body_string = match body_value {
+            Value::String(s) => s.clone(),
+            Value::Bool(b) => b.to_string(),
+            Value::Number(n) => n.to_string(),
+            _ => String::new(),
+        };
+        let body_str = body_string.as_str();
 
         // =?base64?…?= wrapper → strict decode; else literal.
         let expected = if let Some(b64) = hdr_val
@@ -1066,6 +1074,89 @@ pub(crate) async fn handle_sse_connection(
 #[cfg(all(test, feature = "server"))]
 mod tests {
     use super::*;
+
+    use crate::{
+        id_generator::{FastIdGenerator, UuidGenerator},
+        mcp_server::{ServerHandler, ToMcpServerHandler},
+        mcp_traits::ServerDetails,
+        schema::{Implementation, ServerCapabilities},
+        tool_param_headers::ToolParamHeader,
+    };
+    use std::time::Duration;
+
+    struct HeaderHandler;
+    impl ServerHandler for HeaderHandler {
+        fn tool_header_annotations(&self, _tool_name: &str) -> Vec<ToolParamHeader> {
+            vec![
+                ToolParamHeader {
+                    param_name: "count".into(),
+                    header_name: "Count".into(),
+                },
+                ToolParamHeader {
+                    param_name: "flag".into(),
+                    header_name: "Flag".into(),
+                },
+                ToolParamHeader {
+                    param_name: "name".into(),
+                    header_name: "Name".into(),
+                },
+            ]
+        }
+    }
+
+    fn header_state() -> Arc<McpAppState> {
+        Arc::new(McpAppState {
+            id_generator: Arc::new(UuidGenerator {}),
+            stream_id_gen: Arc::new(FastIdGenerator::new(Some("s_"))),
+            server_details: Arc::new(ServerDetails {
+                capabilities: ServerCapabilities::default(),
+                instructions: None,
+                meta: None,
+                server_info: Implementation {
+                    name: "s".to_string(),
+                    title: None,
+                    version: "0.1.0".to_string(),
+                    description: None,
+                    icons: vec![],
+                    website_url: None,
+                },
+            }),
+            handler: HeaderHandler.to_mcp_server_handler(),
+            ping_interval: Duration::from_secs(15),
+            transport_options: Arc::new(rust_mcp_transport::TransportOptions::default()),
+            enable_json_response: false,
+            message_observer: None,
+            extensions: Arc::new(tokio::sync::RwLock::new(None)),
+            active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+            max_listen_streams: crate::mcp_http::DEFAULT_MAX_LISTEN_STREAMS,
+        })
+    }
+
+    #[test]
+    fn custom_headers_accept_integer_and_boolean_arguments() {
+        let state = header_state();
+        let payload = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t","arguments":{"count":42,"flag":true,"name":"abc"}}}"#;
+        let mut headers = HeaderMap::new();
+        headers.insert("mcp-param-count", "42".parse().unwrap());
+        headers.insert("mcp-param-flag", "true".parse().unwrap());
+        headers.insert("mcp-param-name", "abc".parse().unwrap());
+        let rejected = validate_custom_headers(&headers, payload, &state);
+        assert!(
+            rejected.is_none(),
+            "valid headers rejected: {:?}",
+            rejected.map(|r| r.1.message)
+        );
+    }
+
+    #[test]
+    fn custom_headers_reject_mismatched_integer_argument() {
+        let state = header_state();
+        let payload = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t","arguments":{"count":42}}}"#;
+        let mut headers = HeaderMap::new();
+        headers.insert("mcp-param-count", "43".parse().unwrap());
+        let rejected = validate_custom_headers(&headers, payload, &state);
+        assert!(rejected.is_some());
+    }
 
     #[test]
     fn is_listen_request_detects_listen() {
