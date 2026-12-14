@@ -897,28 +897,27 @@ pub(crate) fn validate_custom_headers(
 /// exponent forms. Integers above 2^53 never go through a lossy conversion.
 #[cfg(feature = "server")]
 fn number_matches_header(n: &serde_json::Number, header: &str) -> bool {
-    const TWO_POW_63: f64 = 9_223_372_036_854_775_808.0;
-    const TWO_POW_64: f64 = 18_446_744_073_709_551_616.0;
+    // Above 2^53 an f64 can no longer tell neighbouring integers apart, so a
+    // fractional/exponent header (e.g. `42.0`) only matches an integer body
+    // below that bound; larger integers must be sent in integer form.
+    const TWO_POW_53: f64 = 9_007_199_254_740_992.0;
+    let integral_header = || {
+        header
+            .parse::<f64>()
+            .ok()
+            .filter(|h| h.is_finite() && h.fract() == 0.0 && h.abs() < TWO_POW_53)
+    };
     if let Some(i) = n.as_i64() {
         if let Ok(h) = header.parse::<i64>() {
             return i == h;
         }
-        // Header is fractional/exponent form (e.g. `42.0`): it only matches
-        // if it is integral and exactly equal to `i`.
-        return header.parse::<f64>().is_ok_and(|h| {
-            h.is_finite()
-                && h.fract() == 0.0
-                && (-TWO_POW_63..TWO_POW_63).contains(&h)
-                && h as i64 == i
-        });
+        return integral_header().is_some_and(|h| h as i64 == i);
     }
     if let Some(u) = n.as_u64() {
         if let Ok(h) = header.parse::<u64>() {
             return u == h;
         }
-        return header.parse::<f64>().is_ok_and(|h| {
-            h.is_finite() && h.fract() == 0.0 && (0.0..TWO_POW_64).contains(&h) && h as u64 == u
-        });
+        return integral_header().is_some_and(|h| h >= 0.0 && h as u64 == u);
     }
     // Fractional or exponent body value.
     match (n.as_f64(), header.parse::<f64>()) {
@@ -1236,6 +1235,8 @@ mod tests {
         assert!(!count_check("42", "abc"));
         assert!(!count_check("9007199254740992", "9007199254740993"));
         assert!(!count_check("9007199254740993", "9007199254740992.0"));
+        assert!(!count_check("9007199254740992", "9007199254740993.0"));
+        assert!(!count_check("9007199254740992", "9007199254740992.5"));
         assert!(count_check("9007199254740993", "9007199254740993"));
         assert!(count_check("1.5", "1.5"));
         assert!(count_check("1e2", "100"));
