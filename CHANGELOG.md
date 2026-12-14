@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.1.1](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-sdk-v2.1.0...rust-mcp-sdk-v2.1.1) (2026-12-14)
+
+
+### 🐛 Bug Fixes
+
+* **auth:** Keep commas inside quoted WWW-Authenticate values ([#313](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/313)) ([af19233](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/af192331c4f97077be7c47d933e90d5e3e2f7919))
+* **auth:** Match auth-param names case-insensitively and allow BWS ([#317](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/317)) ([0e18676](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/0e18676a99443c6cdb5b2453010459e72f13d170))
+* **auth:** Parse multi-challenge WWW-Authenticate headers ([#316](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/316)) ([4cf1e90](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/4cf1e90e6f002b669f8cb9c7125be7c6bfb0716a))
+
 ## [2.1.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-sdk-v2.0.1...rust-mcp-sdk-v2.1.0) (2026-11-29)
 
 
