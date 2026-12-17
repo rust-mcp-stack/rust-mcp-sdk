@@ -25,6 +25,7 @@ use rust_mcp_transport::{
     MCP_PROTOCOL_VERSION_HEADER,
 };
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::sync::Arc;
 use tokio::io::{duplex, AsyncBufReadExt, BufReader};
 use tokio_stream::StreamExt;
@@ -776,6 +777,11 @@ pub(crate) fn validate_custom_headers(
             continue;
         };
 
+        // Per SEP-2243, null or absent values MUST NOT produce a header.
+        if body_value.is_null() {
+            continue;
+        }
+
         let header_name = format!("mcp-param-{}", annotation.header_name.to_ascii_lowercase());
         let header_value = headers
             .get(&header_name)
@@ -797,7 +803,28 @@ pub(crate) fn validate_custom_headers(
             ));
         };
 
-        let body_str = body_value.as_str().unwrap_or("");
+        // Annotations only allow primitives; arrays and objects can never be
+        // mirrored in a header, so reject them outright.
+        let body_str: Cow<'_, str> = match body_value {
+            Value::String(s) => Cow::Borrowed(s.as_str()),
+            Value::Bool(b) => Cow::Borrowed(if *b { "true" } else { "false" }),
+            // Numbers are compared numerically below.
+            Value::Number(_) => Cow::Borrowed(""),
+            _ => {
+                return Some((
+                    StatusCode::BAD_REQUEST,
+                    SdkError {
+                        code: crate::schema::HEADER_MISMATCH,
+                        message: format!(
+                            "Body argument '{}' is not a primitive and cannot be mirrored in Mcp-Param-{}",
+                            annotation.param_name, annotation.header_name
+                        ),
+                        data: None,
+                    },
+                    request_id,
+                ));
+            }
+        };
 
         // =?base64?…?= wrapper → strict decode; else literal.
         let expected = if let Some(b64) = hdr_val
@@ -841,7 +868,12 @@ pub(crate) fn validate_custom_headers(
             hdr_val.to_string()
         };
 
-        if expected != body_str {
+        let matches = match body_value {
+            Value::Number(n) => number_matches_header(n, &expected),
+            _ => expected == body_str.as_ref(),
+        };
+
+        if !matches {
             return Some((
                 StatusCode::BAD_REQUEST,
                 SdkError {
@@ -858,6 +890,40 @@ pub(crate) fn validate_custom_headers(
     }
 
     None
+}
+
+/// Compares a JSON number with a header value numerically: exact integer
+/// comparison first (`i64`/`u64`), then an `f64` fallback for fractional or
+/// exponent forms. Integers above 2^53 never go through a lossy conversion.
+#[cfg(feature = "server")]
+fn number_matches_header(n: &serde_json::Number, header: &str) -> bool {
+    // Above 2^53 an f64 can no longer tell neighbouring integers apart, so a
+    // fractional/exponent header (e.g. `42.0`) only matches an integer body
+    // below that bound; larger integers must be sent in integer form.
+    const TWO_POW_53: f64 = 9_007_199_254_740_992.0;
+    let integral_header = || {
+        header
+            .parse::<f64>()
+            .ok()
+            .filter(|h| h.is_finite() && h.fract() == 0.0 && h.abs() < TWO_POW_53)
+    };
+    if let Some(i) = n.as_i64() {
+        if let Ok(h) = header.parse::<i64>() {
+            return i == h;
+        }
+        return integral_header().is_some_and(|h| h as i64 == i);
+    }
+    if let Some(u) = n.as_u64() {
+        if let Ok(h) = header.parse::<u64>() {
+            return u == h;
+        }
+        return integral_header().is_some_and(|h| h >= 0.0 && h as u64 == u);
+    }
+    // Fractional or exponent body value.
+    match (n.as_f64(), header.parse::<f64>()) {
+        (Some(b), Ok(h)) => h.is_finite() && b == h,
+        _ => false,
+    }
 }
 
 /// Maps a JSON-RPC error code to the HTTP status the stateless transport
@@ -1066,6 +1132,134 @@ pub(crate) async fn handle_sse_connection(
 #[cfg(all(test, feature = "server"))]
 mod tests {
     use super::*;
+
+    use crate::{
+        id_generator::{FastIdGenerator, UuidGenerator},
+        mcp_server::{ServerHandler, ToMcpServerHandler},
+        mcp_traits::ServerDetails,
+        schema::{Implementation, ServerCapabilities},
+        tool_param_headers::ToolParamHeader,
+    };
+    use std::time::Duration;
+
+    struct HeaderHandler;
+    impl ServerHandler for HeaderHandler {
+        fn tool_header_annotations(&self, _tool_name: &str) -> Vec<ToolParamHeader> {
+            vec![
+                ToolParamHeader {
+                    param_name: "count".into(),
+                    header_name: "Count".into(),
+                },
+                ToolParamHeader {
+                    param_name: "flag".into(),
+                    header_name: "Flag".into(),
+                },
+                ToolParamHeader {
+                    param_name: "name".into(),
+                    header_name: "Name".into(),
+                },
+            ]
+        }
+    }
+
+    fn header_state() -> Arc<McpAppState> {
+        Arc::new(McpAppState {
+            id_generator: Arc::new(UuidGenerator {}),
+            stream_id_gen: Arc::new(FastIdGenerator::new(Some("s_"))),
+            server_details: Arc::new(ServerDetails {
+                capabilities: ServerCapabilities::default(),
+                instructions: None,
+                meta: None,
+                server_info: Implementation {
+                    name: "s".to_string(),
+                    title: None,
+                    version: "0.1.0".to_string(),
+                    description: None,
+                    icons: vec![],
+                    website_url: None,
+                },
+            }),
+            handler: HeaderHandler.to_mcp_server_handler(),
+            ping_interval: Duration::from_secs(15),
+            transport_options: Arc::new(rust_mcp_transport::TransportOptions::default()),
+            enable_json_response: false,
+            message_observer: None,
+            extensions: Arc::new(tokio::sync::RwLock::new(None)),
+            active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+            max_listen_streams: crate::mcp_http::DEFAULT_MAX_LISTEN_STREAMS,
+        })
+    }
+
+    #[test]
+    fn custom_headers_accept_integer_and_boolean_arguments() {
+        let state = header_state();
+        let payload = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t","arguments":{"count":42,"flag":true,"name":"abc"}}}"#;
+        let mut headers = HeaderMap::new();
+        headers.insert("mcp-param-count", "42".parse().unwrap());
+        headers.insert("mcp-param-flag", "true".parse().unwrap());
+        headers.insert("mcp-param-name", "abc".parse().unwrap());
+        let rejected = validate_custom_headers(&headers, payload, &state);
+        assert!(
+            rejected.is_none(),
+            "valid headers rejected: {:?}",
+            rejected.map(|r| r.1.message)
+        );
+    }
+
+    #[test]
+    fn custom_headers_reject_mismatched_integer_argument() {
+        let state = header_state();
+        let payload = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t","arguments":{"count":42}}}"#;
+        let mut headers = HeaderMap::new();
+        headers.insert("mcp-param-count", "43".parse().unwrap());
+        let rejected = validate_custom_headers(&headers, payload, &state);
+        assert!(rejected.is_some());
+    }
+
+    fn count_check(body: &str, header: &str) -> bool {
+        let state = header_state();
+        let payload = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"t","arguments":{{"count":{body}}}}}}}"#
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert("mcp-param-count", header.parse().unwrap());
+        validate_custom_headers(&headers, &payload, &state).is_none()
+    }
+
+    #[test]
+    fn custom_headers_compare_numbers_numerically() {
+        assert!(count_check("42.0", "42"));
+        assert!(count_check("42", "42.0"));
+        assert!(count_check("42", "42"));
+        assert!(!count_check("42", "43"));
+        assert!(!count_check("42", "abc"));
+        assert!(!count_check("9007199254740992", "9007199254740993"));
+        assert!(!count_check("9007199254740993", "9007199254740992.0"));
+        assert!(!count_check("9007199254740992", "9007199254740993.0"));
+        assert!(!count_check("9007199254740992", "9007199254740992.5"));
+        assert!(count_check("9007199254740993", "9007199254740993"));
+        assert!(count_check("1.5", "1.5"));
+        assert!(count_check("1e2", "100"));
+    }
+
+    #[test]
+    fn custom_headers_skip_null_argument() {
+        let state = header_state();
+        let payload = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t","arguments":{"count":null}}}"#;
+        let rejected = validate_custom_headers(&HeaderMap::new(), payload, &state);
+        assert!(rejected.is_none());
+    }
+
+    #[test]
+    fn custom_headers_reject_non_primitive_argument() {
+        let state = header_state();
+        let payload = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t","arguments":{"count":[1,2]}}}"#;
+        let mut headers = HeaderMap::new();
+        headers.insert("mcp-param-count", "".parse().unwrap());
+        let rejected = validate_custom_headers(&headers, payload, &state).expect("rejected");
+        assert_eq!(rejected.0, StatusCode::BAD_REQUEST);
+        assert!(rejected.1.message.contains("not a primitive"));
+    }
 
     #[test]
     fn is_listen_request_detects_listen() {
