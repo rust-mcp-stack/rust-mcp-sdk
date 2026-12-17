@@ -782,27 +782,6 @@ pub(crate) fn validate_custom_headers(
             continue;
         }
 
-        let header_name = format!("mcp-param-{}", annotation.header_name.to_ascii_lowercase());
-        let header_value = headers
-            .get(&header_name)
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim);
-
-        let Some(hdr_val) = header_value else {
-            return Some((
-                StatusCode::BAD_REQUEST,
-                SdkError {
-                    code: crate::schema::HEADER_MISMATCH,
-                    message: format!(
-                        "Missing required Mcp-Param-{} header for tool '{tool_name}'; body argument '{}' is present",
-                        annotation.header_name, annotation.param_name
-                    ),
-                    data: None,
-                },
-                request_id,
-            ));
-        };
-
         // Annotations only allow primitives; arrays and objects can never be
         // mirrored in a header, so reject them outright.
         let body_str: Cow<'_, str> = match body_value {
@@ -824,6 +803,27 @@ pub(crate) fn validate_custom_headers(
                     request_id,
                 ));
             }
+        };
+
+        let header_name = format!("mcp-param-{}", annotation.header_name.to_ascii_lowercase());
+        let header_value = headers
+            .get(&header_name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim);
+
+        let Some(hdr_val) = header_value else {
+            return Some((
+                StatusCode::BAD_REQUEST,
+                SdkError {
+                    code: crate::schema::HEADER_MISMATCH,
+                    message: format!(
+                        "Missing required Mcp-Param-{} header for tool '{tool_name}'; body argument '{}' is present",
+                        annotation.header_name, annotation.param_name
+                    ),
+                    data: None,
+                },
+                request_id,
+            ));
         };
 
         // =?base64?…?= wrapper → strict decode; else literal.
@@ -1254,6 +1254,12 @@ mod tests {
     fn custom_headers_reject_non_primitive_argument() {
         let state = header_state();
         let payload = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t","arguments":{"count":[1,2]}}}"#;
+        // Rejected as non-primitive even when no header was sent.
+        let rejected =
+            validate_custom_headers(&HeaderMap::new(), payload, &state).expect("rejected");
+        assert_eq!(rejected.0, StatusCode::BAD_REQUEST);
+        assert!(rejected.1.message.contains("not a primitive"));
+
         let mut headers = HeaderMap::new();
         headers.insert("mcp-param-count", "".parse().unwrap());
         let rejected = validate_custom_headers(&headers, payload, &state).expect("rejected");
