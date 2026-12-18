@@ -84,6 +84,9 @@ const umamiHeadTags =
     : [];
 // ─────────────────────────────────────────────────────────────────────────────
 
+const announcementBetaContent = `📚 <strong>Docs in beta</strong> — <a href="${SITE_CONFIG.githubUrl}/issues/new?template=documentation.md&labels=documentation">Report an issue</a>`;
+const announcementVersionContent = `🚀 <strong>v${latestLabel} is out — stateless MCP 2026-07-28!</strong> &nbsp; <a href="${SITE_CONFIG.baseUrl}docs/migration/v1-to-v2" data-umami-event="announcement-cta">Migration guide →</a>`;
+
 const config: Config = {
   title: SITE_CONFIG.title,
   tagline: SITE_CONFIG.tagline,
@@ -106,6 +109,14 @@ const config: Config = {
   i18n: {
     defaultLocale: 'en',
     locales: ['en'],
+  },
+
+  customFields: {
+    // Consumed by src/theme/AnnouncementBar/Content, which shows the version
+    // upgrade notice only on older docs versions.
+    announcementBetaContent,
+    announcementVersionContent,
+    olderDocVersions: versionsJson.slice(1),
   },
 
   // ─── ANNOUNCEMENT BAR ───────────────────────────────────────────────────────
@@ -160,9 +171,14 @@ const config: Config = {
 
   themeConfig: {
     // ─── ANNOUNCEMENT BAR ───────────────────────────────────────────────────
+    // The "vX is out" upgrade notice is prepended by
+    // src/theme/AnnouncementBar/Content only on older docs versions; the
+    // latest docs and all other pages show only the beta notice below.
     announcementBar: {
       id: `announcement-v${latestLabel}`,
-      content: `🚀 <strong>v${latestLabel} is out — stateless MCP 2026-07-28!</strong> &nbsp; <a href="${SITE_CONFIG.baseUrl}docs/migration/v1-to-v2" data-umami-event="announcement-cta">Migration guide →</a> &nbsp;·&nbsp; 📚 <strong>Docs in beta</strong> — <a href="${SITE_CONFIG.githubUrl}/issues/new?template=documentation.md&labels=documentation">Report an issue</a>`,
+      // Default content; src/theme/AnnouncementBar/Content composes the final
+      // version-aware HTML from customFields.
+      content: announcementBetaContent,
       backgroundColor: 'var(--ifm-color-primary)',
       textColor: '#ffffff',
       isCloseable: true,
