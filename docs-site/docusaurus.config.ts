@@ -29,7 +29,7 @@ const DEFAULT_VERSION = versionsJson.includes('2.x')
 
 // The first entry in versions.json is the "latest" — append "(latest)" to its
 // label. With 2.x as the default this is the version served at /docs, e.g.
-// dropdown shows "2.0.0 (latest)" and "1.1.0" (served at /docs/1.x).
+// dropdown shows "2.1.1 (latest)" and "1.1.0" (served at /docs/1.x).
 const latestVersion = versionsJson[0];
 const versionLabelsWithLatest = {
   ...versionLabels,

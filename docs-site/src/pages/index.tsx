@@ -8,12 +8,12 @@ const features = [
   {
     title: '100% Conformance',
     emoji: '🎯',
-    description: 'Passes all server and client MCP conformance tests - protocol version 2025-11-25.',
+    description: 'Passes the official server and client MCP conformance tests for protocol 2026-07-28.',
   },
   {
     title: 'All Transports',
     emoji: '🔌',
-    description: 'Stdio, Streamable HTTP, and backward-compatible SSE. One handler works across all transports.',
+    description: 'Stdio, stateless Streamable HTTP, and legacy SSE compatibility. One handler works across all transports.',
   },
   {
     title: 'Framework Agnostic',
@@ -23,7 +23,7 @@ const features = [
   {
     title: 'Production Ready',
     emoji: '🏭',
-    description: 'DNS rebinding protection, resumability, health checks, OAuth 2.1, and MCP Tasks.',
+    description: 'DNS rebinding protection, health checks, OAuth 2.1, TLS, and SEP-2549 response caching.',
   },
   {
     title: 'Powerful Macros',
@@ -103,38 +103,86 @@ export default function Home() {
           </h2>
           <CodeBlock language="rust">
 {`use async_trait::async_trait;
-use rust_mcp_sdk::*;
-use std::sync::Arc;
+use rust_mcp_sdk::{
+    error::SdkResult,
+    macros,
+    mcp_server::{server_runtime, McpServerOptions, ServerHandler},
+    schema::{
+        schema_utils::CallToolError, CallToolRequestParams, CallToolResult, Implementation,
+        ListToolsResult, ListToolsResultCacheScope, PaginatedRequestParams, RpcError,
+        ServerCapabilities, ServerCapabilitiesTools, ServerResult,
+    },
+    McpServer, RequestContext, ServerDetails, StdioTransport, ToMcpServerHandler, TransportOptions,
+};
 
 // Step 1 - Define a tool
 #[macros::mcp_tool(name = "say_hello", description = "Returns a friendly greeting")]
-#[derive(Debug, serde::Deserialize, serde::Serialize, macros::JsonSchema)]
-pub struct SayHelloTool { pub name: String }
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, macros::JsonSchema)]
+pub struct SayHelloTool {}
+
+#[derive(Default)]
+struct HelloHandler {}
 
 // Step 2 - Implement the handler
 #[async_trait]
-impl ServerHandler for MyServer {
+impl ServerHandler for HelloHandler {
     async fn handle_list_tools_request(
-        &self, _: Option<PaginatedRequestParams>, _: Arc<dyn McpServer>,
-    ) -> Result<ListToolsResult, RpcError> {
-        Ok(ListToolsResult { tools: vec![SayHelloTool::tool()], ..Default::default() })
+        &self,
+        _params: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: std::sync::Arc<dyn McpServer>,
+    ) -> std::result::Result<ListToolsResult, RpcError> {
+        Ok(ListToolsResult {
+            tools: vec![SayHelloTool::tool()],
+            cache_scope: ListToolsResultCacheScope::Private,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+            meta: None,
+            next_cursor: None,
+        })
     }
 
     async fn handle_call_tool_request(
-        &self, params: CallToolRequestParams, _: Arc<dyn McpServer>,
-    ) -> Result<CallToolResult, CallToolError> {
-        let input: SayHelloTool = params.arguments.parse()?;
-        Ok(CallToolResult::text_content(vec![format!("Hello, {}!", input.name)]))
+        &self,
+        params: CallToolRequestParams,
+        _context: &RequestContext,
+        _runtime: std::sync::Arc<dyn McpServer>,
+    ) -> std::result::Result<ServerResult, CallToolError> {
+        if params.name == "say_hello" {
+            Ok(ServerResult::from(CallToolResult::text_content(vec![
+                "Hello from Rust MCP SDK!".into(),
+            ])))
+        } else {
+            Err(CallToolError::unknown_tool(params.name))
+        }
     }
 }
 
 // Step 3 - Start the server
 #[tokio::main]
 async fn main() -> SdkResult<()> {
+    let server_details = ServerDetails {
+        server_info: Implementation {
+            name: "hello-rust-mcp".into(),
+            version: "0.1.0".into(),
+            title: None,
+            description: None,
+            icons: vec![],
+            website_url: None,
+        },
+        capabilities: ServerCapabilities {
+            tools: Some(ServerCapabilitiesTools { list_changed: None }),
+            ..Default::default()
+        },
+        meta: None,
+        instructions: None,
+    };
+
     let server = server_runtime::create_server(McpServerOptions {
-        transport: StdioTransport::new(TransportOptions::default()?)?,
-        handler: MyServer.to_mcp_server_handler(),
-        ..Default::default()
+        server_details,
+        transport: StdioTransport::new(TransportOptions::default())?,
+        handler: HelloHandler {}.to_mcp_server_handler(),
+        message_observer: None,
     });
     server.start().await
 }`}
