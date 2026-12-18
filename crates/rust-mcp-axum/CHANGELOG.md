@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.0.4](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-axum-v2.0.3...rust-mcp-axum-v2.0.4) (2026-12-18)
+
+
+### 🐛 Bug Fixes
+
+* Harden URL origin and host parsing ([#326](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/326)) ([2a9b1df](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/2a9b1dfbec70494c77f5d280a755a910f20d38b2))
+
+
+### 📚 Documentation
+
+* **v2.x:** Documentation website for MCP 2026-07-28 ([#325](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/325)) ([26fcda0](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/26fcda0697487496646504e2a7fc85e320934e23))
+
 ## [2.0.3](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-axum-v2.0.2...rust-mcp-axum-v2.0.3) (2026-12-14)
 
 ## [2.0.2](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-axum-v2.0.1...rust-mcp-axum-v2.0.2) (2026-11-29)

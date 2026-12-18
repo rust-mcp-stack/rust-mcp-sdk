@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.1.2](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-sdk-v2.1.1...rust-mcp-sdk-v2.1.2) (2026-12-18)
+
+
+### 🐛 Bug Fixes
+
+* Harden URL origin and host parsing ([#326](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/326)) ([2a9b1df](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/2a9b1dfbec70494c77f5d280a755a910f20d38b2))
+* **http:** Accept integer and boolean Mcp-Param-* header values ([#318](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/318)) ([b5dfe37](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/b5dfe37b4895fe92b45b2ab5e956914b7f841bc5))
+* **http:** Reject non-primitive Mcp-Param arguments before header check ([44b1e4b](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/44b1e4bf274d29c616e79f2a6e2c312f12e87dcc))
+
 ## [2.1.1](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-sdk-v2.1.0...rust-mcp-sdk-v2.1.1) (2026-12-14)
 
 

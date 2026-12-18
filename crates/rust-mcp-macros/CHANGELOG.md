@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.1](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-macros-v2.0.0...rust-mcp-macros-v2.0.1) (2026-12-18)
+
+
+### 📚 Documentation
+
+* **v2.x:** Documentation website for MCP 2026-07-28 ([#325](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/325)) ([26fcda0](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/26fcda0697487496646504e2a7fc85e320934e23))
+
 ## [2.0.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-macros-v1.1.0...rust-mcp-macros-v2.0.0) (2026-08-27)
 
 
