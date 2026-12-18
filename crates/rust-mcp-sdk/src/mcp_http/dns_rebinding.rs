@@ -56,6 +56,18 @@ fn is_wildcard(host: &str) -> bool {
     host.is_empty() || host == "0.0.0.0" || host == "::"
 }
 
+/// Drops an http:// or https:// prefix from a host.
+fn strip_host_scheme(host: &str) -> &str {
+    let Some((prefix, rest)) = host.split_once("://") else {
+        return host;
+    };
+    if prefix.eq_ignore_ascii_case("http") || prefix.eq_ignore_ascii_case("https") {
+        rest
+    } else {
+        host
+    }
+}
+
 /// Resolves DNS rebinding middleware from the given options.
 ///
 /// Returns `Some(DnsRebindProtector)` if protection should be active, or
@@ -71,6 +83,7 @@ pub fn resolve_dns_middleware(
     if !opts.dns_rebinding_protection {
         return None;
     }
+    let host = strip_host_scheme(host);
     let allowed_hosts = if let Some(hosts) = opts.allowed_hosts.take() {
         Some(hosts)
     } else if is_wildcard(host) {
@@ -163,6 +176,29 @@ mod tests {
             middleware.allowed_hosts,
             Some(vec!["127.0.0.1:9090".into()])
         );
+    }
+
+    #[test]
+    fn test_scheme_prefixed_host_is_normalized() {
+        let mut opts = DnsRebindingOptions::default();
+        let middleware = resolve_dns_middleware(&mut opts, "http://127.0.0.1", 8080).unwrap();
+        assert_eq!(
+            middleware.allowed_hosts,
+            Some(vec!["127.0.0.1:8080".into()])
+        );
+
+        let mut opts = DnsRebindingOptions::default();
+        let middleware = resolve_dns_middleware(&mut opts, "HTTPS://example.com", 8443).unwrap();
+        assert_eq!(
+            middleware.allowed_hosts,
+            Some(vec!["example.com:8443".into()])
+        );
+    }
+
+    #[test]
+    fn test_scheme_prefixed_wildcard_returns_none() {
+        let mut opts = DnsRebindingOptions::default();
+        assert!(resolve_dns_middleware(&mut opts, "http://0.0.0.0", 8080).is_none());
     }
 
     #[test]

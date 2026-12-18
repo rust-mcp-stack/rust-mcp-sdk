@@ -268,9 +268,29 @@ pub fn prm_resource_matches(
     resource_metadata: &OauthProtectedResourceMetadata,
     mcp_server_url: &str,
 ) -> bool {
-    let resource = resource_metadata.resource.as_str().trim_end_matches('/');
-    let server = mcp_server_url.trim_end_matches('/');
-    server == resource || server.starts_with(&format!("{resource}/"))
+    let Ok(server) = url::Url::parse(mcp_server_url) else {
+        return false;
+    };
+    let resource = &resource_metadata.resource;
+
+    if resource.scheme() != server.scheme()
+        || resource.host_str() != server.host_str()
+        || resource.port_or_known_default() != server.port_or_known_default()
+    {
+        return false;
+    }
+
+    // If the resource has a query, the server URL must have the same one.
+    if resource.query().is_some() && resource.query() != server.query() {
+        return false;
+    }
+
+    let resource_path = resource.path().trim_end_matches('/');
+    let server_path = server.path().trim_end_matches('/');
+    server_path == resource_path
+        || (server_path.len() > resource_path.len()
+            && server_path.starts_with(resource_path)
+            && server_path.as_bytes().get(resource_path.len()) == Some(&b'/'))
 }
 
 #[cfg(test)]
@@ -373,5 +393,70 @@ mod tests {
             cands[0],
             "https://x.example/.well-known/oauth-protected-resource"
         );
+    }
+
+    fn prm(resource: &str) -> OauthProtectedResourceMetadata {
+        OauthProtectedResourceMetadata::new(resource, vec!["https://auth.example.com"], None)
+            .unwrap()
+    }
+
+    #[test]
+    fn prm_resource_matches_exact_and_ancestor_paths() {
+        assert!(prm_resource_matches(
+            &prm("https://example.com/mcp"),
+            "https://example.com/mcp"
+        ));
+        assert!(prm_resource_matches(
+            &prm("https://example.com/mcp"),
+            "https://example.com/mcp/child"
+        ));
+        assert!(prm_resource_matches(
+            &prm("https://example.com"),
+            "https://example.com/mcp"
+        ));
+        assert!(!prm_resource_matches(
+            &prm("https://example.com/mcp"),
+            "https://example.com/mcp2"
+        ));
+    }
+
+    #[test]
+    fn prm_resource_matches_normalizes_url_components() {
+        assert!(prm_resource_matches(
+            &prm("https://EXAMPLE.com/mcp/"),
+            "https://example.com:443/mcp"
+        ));
+        assert!(!prm_resource_matches(
+            &prm("https://example.com/mcp"),
+            "http://example.com/mcp"
+        ));
+        assert!(!prm_resource_matches(
+            &prm("https://example.com/mcp"),
+            "https://example.com/other"
+        ));
+    }
+
+    #[test]
+    fn prm_resource_matches_with_query() {
+        assert!(prm_resource_matches(
+            &prm("https://example.com/mcp"),
+            "https://example.com/mcp?tenant=1"
+        ));
+        assert!(prm_resource_matches(
+            &prm("https://example.com"),
+            "https://example.com?tenant=1"
+        ));
+        assert!(prm_resource_matches(
+            &prm("https://example.com/mcp?tenant=1"),
+            "https://example.com/mcp?tenant=1"
+        ));
+        assert!(!prm_resource_matches(
+            &prm("https://example.com/mcp?tenant=1"),
+            "https://example.com/mcp?tenant=2"
+        ));
+        assert!(!prm_resource_matches(
+            &prm("https://example.com/mcp?tenant=1"),
+            "https://example.com/mcp"
+        ));
     }
 }

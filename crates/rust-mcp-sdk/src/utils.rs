@@ -214,19 +214,33 @@ pub fn join_url(base: &Url, segment: &str) -> Result<Url, url::ParseError> {
         return Err(url::ParseError::RelativeUrlWithoutBase);
     }
 
+    // Pull out query and fragment before appending path segments.
+    let (path_and_query, fragment) = match segment.split_once('#') {
+        Some((path, fragment)) => (path, Some(fragment)),
+        None => (segment, None),
+    };
+    let (path_segment, query) = match path_and_query.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (path_and_query, None),
+    };
+
     // We have to clone - there is no way around this when taking &Url
     let mut url = base.clone();
+    url.set_query(None);
+    url.set_fragment(None);
 
     // This is the official, safe, and correct way
     url.path_segments_mut()
         .map_err(|_| url::ParseError::RelativeUrlWithoutBase)?
         .pop_if_empty() // makes it act like a directory
         .extend(
-            segment
+            path_segment
                 .trim_start_matches('/')
                 .split('/')
                 .filter(|s| !s.is_empty()),
         );
+    url.set_query(query);
+    url.set_fragment(fragment);
 
     Ok(url)
 }
@@ -279,6 +293,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result.to_string(), expect);
+
+        // Query and fragment are kept.
+        let result = join_url(
+            &Url::parse("http://example.com/api").unwrap(),
+            "/authorize?tenant=1#section",
+        )
+        .unwrap();
+        assert_eq!(
+            result.to_string(),
+            "http://example.com/api/authorize?tenant=1#section"
+        );
+
+        // Base query/fragment are dropped.
+        let result = join_url(
+            &Url::parse("http://example.com/api?old=1#old").unwrap(),
+            "user/userinfo",
+        )
+        .unwrap();
+        assert_eq!(result.to_string(), "http://example.com/api/user/userinfo");
     }
 
     #[test]

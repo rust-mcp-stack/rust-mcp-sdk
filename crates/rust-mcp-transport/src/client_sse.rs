@@ -20,7 +20,6 @@ use crate::schema::{
     },
     RequestId,
 };
-use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -184,21 +183,27 @@ where
     /// # Returns
     /// * `TransportResult<String>` - The validated endpoint URL or an error
     pub fn validate_message_endpoint(&self, endpoint: String) -> TransportResult<String> {
-        if endpoint.starts_with("/") {
-            return Ok(format!("{}{}", self.base_url, endpoint));
-        }
-        if let Some(endpoint_origin) = extract_origin(&endpoint) {
-            if endpoint_origin.cmp(&self.base_url) != Ordering::Equal {
-                return Err(TransportError::Configuration {
-                    message: format!(
+        let base =
+            reqwest::Url::parse(&self.base_url).map_err(|err| TransportError::Configuration {
+                message: format!("Invalid base origin '{}': {err}", self.base_url),
+            })?;
+        let resolved = base
+            .join(&endpoint)
+            .map_err(|err| TransportError::Configuration {
+                message: format!("Invalid message endpoint '{endpoint}': {err}"),
+            })?;
+
+        if resolved.origin() != base.origin() {
+            return Err(TransportError::Configuration {
+                message: format!(
                     "Endpoint origin does not match connection origin. expected: {} , received: {}",
-                    self.base_url, endpoint_origin
+                    self.base_url,
+                    resolved.origin().ascii_serialization()
                 ),
-                });
-            }
-            return Ok(endpoint);
+            });
         }
-        Ok(endpoint)
+
+        Ok(resolved.to_string())
     }
 
     pub(crate) async fn set_message_sender(&self, sender: MessageDispatcher<R>) {
@@ -476,4 +481,52 @@ impl
         ClientMessage,
     > for ClientSseTransport<ServerMessage>
 {
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn transport(server_url: &str) -> ClientSseTransport<ServerMessage> {
+        ClientSseTransport::new(server_url, ClientSseTransportOptions::default()).unwrap()
+    }
+
+    #[test]
+    fn validate_message_endpoint_resolves_relative_paths() {
+        let transport = transport("http://localhost:8080?sessionId=abc");
+
+        assert_eq!(
+            transport
+                .validate_message_endpoint("/messages?sessionId=abc".into())
+                .unwrap(),
+            "http://localhost:8080/messages?sessionId=abc"
+        );
+        assert_eq!(
+            transport
+                .validate_message_endpoint("messages?sessionId=abc".into())
+                .unwrap(),
+            "http://localhost:8080/messages?sessionId=abc"
+        );
+        assert_eq!(
+            transport
+                .validate_message_endpoint("http://localhost:8080/messages".into())
+                .unwrap(),
+            "http://localhost:8080/messages"
+        );
+    }
+
+    #[test]
+    fn validate_message_endpoint_rejects_cross_origin_urls() {
+        let transport = transport("http://localhost:8080");
+
+        assert!(transport
+            .validate_message_endpoint("http://evil.example/messages".into())
+            .is_err());
+        assert!(transport
+            .validate_message_endpoint("//evil.example/messages".into())
+            .is_err());
+        assert!(transport
+            .validate_message_endpoint("http://localhost:8081/messages".into())
+            .is_err());
+    }
 }

@@ -34,6 +34,18 @@ use tokio::signal;
 const DEFAULT_CLIENT_PING_INTERVAL: Duration = Duration::from_secs(12);
 const GRACEFUL_SHUTDOWN_TIMEOUT_SECS: u64 = 5;
 
+/// Drops an http:// or https:// prefix from the configured host.
+fn strip_host_scheme(host: &str) -> &str {
+    let Some((prefix, rest)) = host.split_once("://") else {
+        return host;
+    };
+    if prefix.eq_ignore_ascii_case("http") || prefix.eq_ignore_ascii_case("https") {
+        rest
+    } else {
+        host
+    }
+}
+
 /// Lightweight mount configuration for BYO-server scenarios.
 ///
 /// Use with [`mcp_routes()`] to mount MCP endpoints on an existing Axum router.
@@ -184,15 +196,15 @@ impl AxumServerOptions {
     pub(crate) async fn resolve_server_address(&self) -> TransportServerResult<SocketAddr> {
         self.validate()?;
 
-        let mut host = self.host.to_string();
-        if let Some(stripped) = self.host.strip_prefix("http://") {
-            if self.enable_ssl {
-                tracing::warn!("Warning: Ignoring http:// scheme for SSL; using hostname only");
-            }
-            host = stripped.to_string();
-        } else if let Some(stripped) = host.strip_prefix("https://") {
-            host = stripped.to_string();
+        if self.enable_ssl
+            && self
+                .host
+                .split_once("://")
+                .is_some_and(|(prefix, _)| prefix.eq_ignore_ascii_case("http"))
+        {
+            tracing::warn!("Warning: Ignoring http:// scheme for SSL; using hostname only");
         }
+        let host = strip_host_scheme(&self.host);
 
         let addr = {
             let mut iter = (host, self.port)
@@ -200,7 +212,7 @@ impl AxumServerOptions {
                 .map_err(|err| TransportServerError::ServerStartError(err.to_string()))?;
             match iter.next() {
                 Some(addr) => addr,
-                None => format!("{}:{}", self.host, self.port).parse().map_err(
+                None => format!("{}:{}", host, self.port).parse().map_err(
                     |err: std::net::AddrParseError| {
                         TransportServerError::ServerStartError(err.to_string())
                     },
@@ -214,7 +226,7 @@ impl AxumServerOptions {
         format!(
             "{}://{}:{}",
             if self.enable_ssl { "https" } else { "http" },
-            self.host,
+            strip_host_scheme(&self.host),
             self.port
         )
     }
@@ -582,6 +594,24 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(options.base_url(), "https://127.0.0.1:8081");
+    }
+
+    #[test]
+    fn test_server_options_base_url_strips_scheme_prefix() {
+        let options = AxumServerOptions {
+            host: String::from("http://127.0.0.1"),
+            port: 8081,
+            ..Default::default()
+        };
+        assert_eq!(options.base_url(), "http://127.0.0.1:8081");
+
+        let options = AxumServerOptions {
+            host: String::from("HTTPS://api.example.com"),
+            port: 443,
+            enable_ssl: true,
+            ..Default::default()
+        };
+        assert_eq!(options.base_url(), "https://api.example.com:443");
     }
 
     #[test]
