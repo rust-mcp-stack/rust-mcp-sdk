@@ -131,8 +131,8 @@ pub fn extract_origin(url: &str) -> Option<String> {
     // Split scheme and the rest
     let (scheme, rest) = url.split_once("://")?;
 
-    // Get host and optionally the port (before first '/')
-    let end = rest.find('/').unwrap_or(rest.len());
+    // Get host and optionally the port (before the first '/', '?' or '#')
+    let end = rest.find(['/', '?']).unwrap_or(rest.len());
     let host_port = &rest[..end];
 
     // Reconstruct origin
@@ -274,6 +274,22 @@ mod tests {
         assert_eq!(
             extract_origin(url),
             Some("https://example.com:8080".to_string())
+        );
+    }
+
+    #[test]
+    fn test_extract_origin_with_query_and_no_path() {
+        assert_eq!(
+            extract_origin("http://localhost:8080?sessionId=abc"),
+            Some("http://localhost:8080".to_string())
+        );
+        assert_eq!(
+            extract_origin("http://example.com?next=/a/b"),
+            Some("http://example.com".to_string())
+        );
+        assert_eq!(
+            extract_origin("http://example.com#section"),
+            Some("http://example.com".to_string())
         );
     }
 
