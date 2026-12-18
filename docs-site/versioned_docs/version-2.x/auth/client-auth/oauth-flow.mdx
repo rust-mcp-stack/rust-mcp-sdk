@@ -1,0 +1,99 @@
+---
+id: oauth-flow
+title: Client OAuth Flow
+description: How McpAuthClient discovers metadata, authorizes, exchanges tokens, and attaches them to the transport
+---
+
+Client-side OAuth is orchestrated by `McpAuthClient`, built from `McpAuthConfig::builder()`. You never hardcode IdP endpoints — everything is discovered from the MCP server URL. The runtime flow:
+
+1. **Probe / challenge.** An unauthenticated request to the MCP endpoint comes back `401` with a `WWW-Authenticate: Bearer … resource_metadata="…"` header. `McpAuthClient::discover_metadata` probes for exactly this and parses the challenge.
+2. **Protected Resource Metadata (RFC 9728).** The client fetches the PRM (from the challenged URL or the well-known fallbacks), verifies its `resource` identifies your server, and reads `authorization_servers`.
+3. **Authorization Server Metadata (RFC 8414 / OIDC).** For each authorization server it tries the well-known URL patterns until one returns metadata whose `issuer` matches — a mismatch aborts discovery (SEP-2468, see [Issuer Binding](/docs/auth/server-auth/issuer-binding)).
+4. **Client registration.** Resolution order: pre-registered `client_id` → CIMD (`client_metadata_url`, if the AS advertises support) → deprecated DCR. See [Dynamic Client Registration](/docs/auth/client-auth/dcr).
+5. **Authorization + token exchange.** User-facing flows go through `/authorize` (with PKCE) and the code lands at your `redirect_uri`; machine flows use `client_credentials`.
+6. **Request.** The access token rides as `Authorization: Bearer <token>` on every MCP HTTP request.
+
+## Driving the authorization-code + PKCE flow
+
+The client does not open a browser — you own the redirect; the SDK builds the URL and completes the exchange:
+
+```rust
+use rust_mcp_sdk::auth::{generate_pkce_params, McpAuthConfig};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let auth = McpAuthConfig::builder()
+        .server_url("https://mcp.example.com/mcp")
+        .scope("mcp tools")
+        .resource("https://mcp.example.com/mcp") // RFC 8707 indicator
+        .redirect_uri("http://127.0.0.1:8000/callback")
+        .build()?;
+
+    let pkce = generate_pkce_params();
+    let url = auth.build_authorization_url(&pkce, Some("mcp tools"), Some("state-123")).await?;
+    // Open `url` in the browser, capture `code` and `iss` at your redirect_uri…
+
+    // RFC 9207 / SEP-2468: validate the issuer BEFORE exchanging the code.
+    auth.validate_authorization_response_iss(Some(&iss_from_redirect)).await?;
+
+    let token = auth.complete_authorization_code_flow(code, &pkce.code_verifier).await?;
+    println!("token type: {}", token.token_type);
+    Ok(())
+}
+```
+
+For machine-to-machine, `auth.authenticate().await?` performs a `client_credentials` exchange directly, and `auth.refresh(&refresh_token)` re-exchanges a stored refresh token.
+
+## Attaching tokens to the transport
+
+`get_auth_headers()` returns `{"Authorization": "Bearer …"}` with an auto-refreshed token (checked against the store; refreshed or re-authenticated when expired). Feed it to the Streamable HTTP client transport through `RequestOptions::custom_headers` — the same pattern as `crates/rust-mcp-sdk/examples/mcp-client-with-oauth.rs`:
+
+```rust
+use rust_mcp_sdk::mcp_client::client_runtime;
+use rust_mcp_sdk::schema::{ClientCapabilities, Implementation};
+use rust_mcp_sdk::{ClientDetails, RequestOptions, StreamableTransportOptions};
+
+let transport_options = StreamableTransportOptions {
+    mcp_url: "https://mcp.example.com/mcp".to_string(),
+    request_options: RequestOptions {
+        custom_headers: Some(auth.get_auth_headers().await?),
+        ..RequestOptions::default()
+    },
+};
+
+struct MyHandler;
+#[async_trait::async_trait]
+impl rust_mcp_sdk::mcp_client::ClientHandler for MyHandler {}
+
+let client = client_runtime::with_transport_options(
+    ClientDetails {
+        client_info: Implementation {
+            name: "my-oauth-client".into(),
+            version: "0.1.0".into(),
+            title: None, description: None, icons: vec![], website_url: None,
+        },
+        capabilities: ClientCapabilities::default(),
+    },
+    transport_options,
+    MyHandler,
+    None,
+);
+client.clone().start().await?;
+```
+
+:::tip Long-lived processes
+`custom_headers` is static — computed once. For token rotation on very-lived clients, `RequestOptions::request_header_provider` accepts a callback that can return a fresh `HeaderMap` per request; see [Client Transports](/docs/transports/client-transports).
+:::
+
+## Errors
+
+`ClientError` distinguishes the stages: `DiscoveryFailed`, `MetadataIssuerMismatch`, `NoRegistrationEndpoint`, `RegistrationFailed`, `TokenExchangeFailed`, `IssuerMismatch`, `MissingIssuerParameter` — so you can tell "IdP misconfigured" from "user denied consent".
+
+## Related pages
+
+- [PKCE](/docs/auth/client-auth/pkce)
+- [Dynamic Client Registration](/docs/auth/client-auth/dcr)
+- [Token Store](/docs/auth/client-auth/token-store)
+- [Client Auth Config](/docs/auth/client-auth/client-config)
+- [WWW-Authenticate Handling](/docs/auth/client-auth/www-authenticate)
+- [Build a Client](/docs/getting-started/build-a-client)

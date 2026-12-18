@@ -1,0 +1,21 @@
+---
+id: hello-world-mcp-server-stdio
+title: Hello World Server (Stdio)
+description: Stdio MCP server with ServerHandler, tools, resources and resource templates
+---
+
+Location: `crates/rust-mcp-sdk/examples/hello-world-mcp-server-stdio.rs`
+
+The reference stdio server built with `ServerHandler`: it exposes two tools (`say_hello`, `say_goodbye`), two static resources (plain text and an embedded PNG), and a resource template that returns a Pokemon sprite as a blob. It also registers a message observer and a custom icon.
+
+```bash
+cargo run --example hello-world-mcp-server-stdio -p rust-mcp-sdk
+```
+
+## Related pages
+
+- [Hello World Server (Stdio Core)](/docs/examples/servers/hello-world-mcp-server-stdio-core)
+- [Simple Client (Stdio)](/docs/examples/clients/simple-mcp-client-stdio)
+- [ServerHandler](/docs/servers/server-handler)
+- [MCP Inspector](/docs/deployment/mcp-inspector)
+- [Examples Overview](/docs/examples/overview)

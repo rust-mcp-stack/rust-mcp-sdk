@@ -1,15 +1,21 @@
 ---
 id: simple-mcp-client-streamable-http
 title: Simple Client (Streamable HTTP)
-description: MCP client with Streamable HTTP transport
+description: MCP client using Streamable HTTP with an observer
 ---
 
 Location: `crates/rust-mcp-sdk/examples/simple-mcp-client-streamable-http.rs`
 
-Connects to an MCP server via Streamable HTTP transport.
+Connects over Streamable HTTP to `http://127.0.0.1:3001/mcp` (or any compatible server), runs the capabilities/tool-call walkthrough, and installs a `SimpleClientObserver` to trace every incoming and outgoing message.
 
 ```bash
 cargo run --example simple-mcp-client-streamable-http -p rust-mcp-sdk
 ```
 
-Requires a running Streamable HTTP server at `http://127.0.0.1:8080`.
+## Related pages
+
+- [Simple Client (Streamable HTTP Core)](/docs/examples/clients/simple-mcp-client-streamable-http-core)
+- [Hello World Server (Streamable HTTP)](/docs/examples/servers/hello-world-server-streamable-http)
+- [Streamable HTTP Transport](/docs/transports/streamable-http)
+- [Message Observer](/docs/servers/message-observer)
+- [Examples Overview](/docs/examples/overview)

@@ -1,0 +1,84 @@
+---
+id: token-store
+title: Token Store
+description: Pluggable, issuer-bound token persistence for the MCP OAuth client
+---
+
+Every token `McpAuthClient` obtains goes through a `TokenStore` (`auth/client_auth/store.rs`). The default is process-local memory; implementing the trait is how you persist across restarts or share tokens between processes.
+
+## The trait
+
+```rust
+use rust_mcp_sdk::auth::{TokenResponse, TokenStore, TokenStoreError};
+
+#[async_trait::async_trait]
+pub trait TokenStore: Send + Sync {
+    async fn get_access_token(&self, issuer: &str) -> Option<String>;
+    async fn get_refresh_token(&self, issuer: &str) -> Option<String>;
+    async fn set_tokens(&self, issuer: &str, token: TokenResponse) -> Result<(), TokenStoreError>;
+    async fn clear(&self, issuer: &str) -> Result<(), TokenStoreError>;
+    async fn needs_refresh(&self, issuer: &str) -> bool { false }
+}
+```
+
+Two things to notice:
+
+- **Every method takes `issuer`.** This is SEP-2352 issuer-bound credentials expressed as an API: stored tokens MUST be keyed by the issuing authorization server so a token minted by one AS can never be replayed against another. See [Issuer Binding](/docs/auth/server-auth/issuer-binding).
+- **Everything is async**, so filesystem, SQLite, Redis, or OS-keyring backends all fit without blocking the runtime.
+
+## The default: InMemoryTokenStore
+
+`InMemoryTokenStore` (used automatically unless you call `.token_store(...)` on the builder) keeps a `HashMap<issuer, CachedToken>` behind an `RwLock`:
+
+- `get_access_token` returns `None` once the token is expired — expiry is computed from `expires_in` at store time, with a **30-second safety buffer** so a token near expiry is treated as already dead.
+- Refresh tokens are returned regardless of access-token expiry, which is what makes the refresh path work after the access token dies.
+- Tokens vanish when the process exits — which is the correct secure default for a CLI, and usually wrong for a long-lived service.
+
+## Refresh behavior
+
+`get_token()` (called by `get_auth_headers()`) implements the whole lifecycle:
+
+1. Return the stored, unexpired access token. Done.
+2. Otherwise, if a refresh token is stored → `refresh()` (`grant_type=refresh_token`) and store the result.
+3. If refreshing fails → log a warning, `clear()` that issuer, and fall back to full re-authentication (`authenticate()`, i.e. the `client_credentials` exchange).
+
+## Custom backend
+
+```rust
+use rust_mcp_sdk::auth::{McpAuthConfig, TokenResponse, TokenStore, TokenStoreError};
+use std::sync::Arc;
+
+struct FileTokenStore; // implement TokenStore for your backend
+
+#[async_trait::async_trait]
+impl TokenStore for FileTokenStore {
+    async fn get_access_token(&self, issuer: &str) -> Option<String> {
+        // read ~/.config/my-mcp-client/tokens/{issuer-hash}.json, check expiry
+        None
+    }
+    async fn get_refresh_token(&self, issuer: &str) -> Option<String> { None }
+    async fn set_tokens(&self, issuer: &str, token: TokenResponse) -> Result<(), TokenStoreError> {
+        let _ = issuer; let _ = token; Ok(())
+    }
+    async fn clear(&self, issuer: &str) -> Result<(), TokenStoreError> { let _ = issuer; Ok(()) }
+}
+
+let auth = McpAuthConfig::builder()
+    .server_url("https://mcp.example.com/mcp")
+    .token_store(Arc::new(FileTokenStore))
+    .build()?;
+```
+
+:::warning Treat stored tokens as secrets
+Use `0600` file permissions or an OS keyring, keep the issuer key intact, and never log token values. A store that ignores the `issuer` argument silently breaks the SEP-2352 isolation guarantee.
+:::
+
+`TokenStoreError` has two variants — `Storage(String)` for I/O problems and `Serialization` for JSON issues — so you can map backend failures precisely.
+
+## Related pages
+
+- [Client OAuth Flow](/docs/auth/client-auth/oauth-flow)
+- [Client Auth Config](/docs/auth/client-auth/client-config)
+- [Issuer Binding & Strict `iss` Validation](/docs/auth/server-auth/issuer-binding)
+- [PKCE](/docs/auth/client-auth/pkce)
+- [Dynamic Client Registration](/docs/auth/client-auth/dcr)

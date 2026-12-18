@@ -1,62 +1,116 @@
 ---
 id: mcp-inspector
 title: MCP Inspector
-description: Visual tool for testing MCP servers during development
+description: Testing rust-mcp-sdk servers with the official MCP Inspector — stdio and streamable HTTP, plus stateless-wire caveats
 ---
 
-The [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) is a browser-based tool for exploring and testing MCP servers - list tools, call them, browse resources, see prompts, and inspect raw JSON-RPC traffic.
-
-## Install
+The [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) is the official
+browser-based client for exercising an MCP server by hand: list and call tools, read resources,
+render prompts, and watch the raw JSON-RPC traffic. It's the fastest way to sanity-check a server
+before writing any client code.
 
 ```bash
 npx @modelcontextprotocol/inspector@latest
+# UI at http://localhost:6274
 ```
 
-This opens a browser tab at `http://localhost:6274`.
+Use a recent Inspector (v2.x). It can negotiate either protocol era, so the one setting that
+matters is which era you ask for - see below.
+
+## Pick the modern protocol era
+
+An ad-hoc target defaults to the **legacy** era, which sends an `initialize` handshake and no
+`_meta` - so it fails against these servers: HTTP runs die with `400` and
+`Invalid params: missing _meta keys: …`, stdio runs connect but reply
+`No handler is implemented for custom requests`. Pass the era explicitly on the command line:
+
+```bash
+npx @modelcontextprotocol/inspector@latest --cli --transport stdio --protocol-era modern \
+  --command /absolute/path/to/hello-mcp --method tools/list
+
+npx @modelcontextprotocol/inspector@latest --cli --transport http --protocol-era modern \
+  --server-url http://127.0.0.1:8080/mcp --method tools/list
+```
+
+In the browser UI, select the `2026-07-28` protocol version before connecting if the transport
+settings offer a version choice; otherwise drive the server from the CLI as above.
 
 ## Connect to a stdio server
 
-In the Inspector UI:
-
-1. Choose **STDIO** transport type
-2. Set **Command** to the path of your built binary (e.g. `./target/debug/hello-mcp`)
-3. Click **Connect**
-
-```
-./target/debug/hello-world-mcp-server-stdio
-```
+1. Transport type **STDIO**
+2. Command: the absolute path of your built binary, e.g. `./target/release/hello-world-mcp-server-stdio`
+3. **Connect**
 
 ![Hello World server in MCP Inspector](/img/examples/hello-world-mcp-server.gif)
 
-## Connect to a Streamable HTTP server
+## Connect to a streamable HTTP server
 
-Open this URL with your server's address:
+Choose **Streamable HTTP** and set the URL to your endpoint (`http://127.0.0.1:8080/mcp` with the
+default `AxumServerOptions`), or deep-link it:
 
 ```
-http://localhost:6274/?transport=streamable-http&serverUrl=http://localhost:8080/mcp
+http://localhost:6274/?transport=streamable-http&serverUrl=http://127.0.0.1:8080/mcp
 ```
+
+:::note Use `127.0.0.1`, not `localhost`
+DNS-rebinding protection is on by default and accepts only the exact `Host` the server was
+configured with - `127.0.0.1:8080` for the default options. A request with `Host: localhost:8080`
+is rejected with `403` and `Invalid Host header` unless you list it explicitly:
+`dns_rebinding: DnsRebindingOptions { allowed_hosts: Some(vec!["localhost:8080".into(), "127.0.0.1:8080".into()]), ..Default::default() }`
+([DNS Rebinding](/docs/http-backends/dns-rebinding)).
+:::
 
 ![Streamable HTTP server in MCP Inspector](/img/examples/hello-world-server-streamable-http.gif)
 
-## Connect to an OAuth-protected server
+## OAuth-protected servers
 
-When connecting to an auth-protected server, the Inspector handles the OAuth flow automatically. You'll be redirected to the provider's login page, then back to the Inspector with a valid token.
+The Inspector runs the OAuth flow itself — you'll be redirected to the provider and back with a
+token attached.
 
 ![OAuth flow in MCP Inspector](/img/examples/mcp-remote-oauth.gif)
 
-## What you can do
+## Stateless-wire caveats
 
-- **Tools** - list and invoke tools with JSON arguments
-- **Resources** - list and read resources by URI
-- **Prompts** - list and render prompts with arguments
-- **Raw traffic** - inspect the full JSON-RPC request/response stream
-- **Notifications** - see server-sent notifications in real time
+The v2 HTTP transport is POST-only and has no `Mcp-Session-Id`. Every JSON-RPC **request** must
+carry headers and `_meta` that routers and the server itself validate (SEP-2575/SEP-2243):
 
-## Inspector vs programmatic client
+- `Mcp-Method`: must equal the body's `method` (e.g. `tools/call`)
+- `Mcp-Name`: required for `tools/call`, `prompts/get`, and `resources/read`; must equal the
+  params' `name`/`uri`
+- `params._meta.io.modelcontextprotocol/protocolVersion`: required (`2026-07-28`); when an
+  `MCP-Protocol-Version` header is also sent it must match
+- `params._meta.io.modelcontextprotocol/clientCapabilities`: required (may be `{}`)
 
-| | MCP Inspector | Rust client |
-|---|---|---|
-| Use case | Development, debugging, demos | Integration tests, automation, production clients |
-| UI | Browser-based | Your code |
-| Auth handling | Automatic | You implement |
-| Best for | Building tools | Using tools |
+An Inspector running in the modern era fills all of this in for you. If you drop to raw `curl` for a
+smoke test, a minimal call looks like:
+
+```bash
+curl -sS http://127.0.0.1:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'Mcp-Method: tools/call' \
+  -H 'Mcp-Name: say_hello' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"say_hello","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+Missing headers fail with HTTP 400 (`-32020` header mismatch) — see
+[Header Validation](/docs/servers/header-validation). Responses may come back as a single JSON body
+or an SSE stream (the Axum backend can be configured either way with `enable_json_response`).
+
+## Troubleshooting
+
+- **HTTP 400 with `-32020`** — a header disagrees with the body: `Mcp-Method` doesn't equal the
+  JSON-RPC `method`, `Mcp-Name` doesn't equal the tool/prompt/resource name, or a required
+  `_meta` key is absent. Fix the envelope before suspecting your handler.
+- **Empty tool or resource list** — the corresponding `handle_list_*` method isn't implemented;
+  the default trait implementation replies *method not found*.
+- **stdio connect hangs** — the command must be an absolute path, and the process must never
+  write logs to stdout; stdout is the protocol pipe.
+
+## Related pages
+
+- [Running MCP Servers](/docs/deployment/running)
+- [Production Checklist](/docs/deployment/production-checklist)
+- [Header Validation](/docs/servers/header-validation)
+- [Streamable HTTP Transport](/docs/transports/streamable-http)
+- [Quickstart](/docs/getting-started/quickstart)

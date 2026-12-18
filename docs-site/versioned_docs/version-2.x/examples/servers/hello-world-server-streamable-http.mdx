@@ -1,0 +1,21 @@
+---
+id: hello-world-server-streamable-http
+title: Hello World Server (Streamable HTTP)
+description: Streamable HTTP MCP server with ServerHandler using the Axum backend
+---
+
+Location: `crates/rust-mcp-sdk/examples/hello-world-server-streamable-http.rs`
+
+The hello-world handler (tools, resources, resource template) served over Streamable HTTP with `create_axum_server` from `rust-mcp-axum`. It listens on `http://127.0.0.1:8080/mcp`; the legacy `/sse` GET stream remains enabled by default (`sse_support: true`).
+
+```bash
+cargo run --example hello-world-server-streamable-http -p rust-mcp-sdk
+```
+
+## Related pages
+
+- [Hello World Server (Streamable HTTP Core)](/docs/examples/servers/hello-world-server-streamable-http-core)
+- [Quick Start Server (Streamable HTTP)](/docs/examples/servers/quick-start-streamable-http)
+- [Simple Client (Streamable HTTP)](/docs/examples/clients/simple-mcp-client-streamable-http)
+- [Axum Backend](/docs/http-backends/axum)
+- [Examples Overview](/docs/examples/overview)

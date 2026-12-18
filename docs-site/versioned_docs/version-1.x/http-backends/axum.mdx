@@ -48,7 +48,7 @@ server.start().await?;
 | `health_handler` | `Option<Arc<dyn HealthHandler>>` | `None` | Custom health handler |
 | `max_request_body_size` | `Option<usize>` | `None` (4 MiB) | Max request body size in bytes |
 | `session_store` | `Option<Arc<dyn SessionStore>>` | `None` | Custom session backend |
-| `enable_ssl` / `ssl_cert_path` / `ssl_key_path` | see [TLS/SSL](/docs/http-backends/tls) | disabled | TLS configuration |
+| `enable_ssl` / `ssl_cert_path` / `ssl_key_path` | see [TLS/SSL](/docs/1.x/http-backends/tls) | disabled | TLS configuration |
 | `dns_rebinding` | `DnsRebindingOptions` | enabled | DNS rebinding protection (`allowed_hosts`, `allowed_origins`) |
 | `sse_support` | `bool` | `true` | Enable SSE fallback |
 

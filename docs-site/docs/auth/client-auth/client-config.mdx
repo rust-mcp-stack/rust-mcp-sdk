@@ -1,38 +1,86 @@
 ---
 id: client-config
 title: Client Auth Config
-description: Configuring OAuth on the client
+description: Every field of McpAuthConfig — static credentials, scopes, redirect URI, and pre-discovered metadata
 ---
 
-## Full Client Auth Configuration
+`McpAuthConfig` (built via `McpAuthConfig::builder()`, producing an `McpAuthClient`) is the single place all client-side OAuth settings live. The struct is in `auth/client_auth/client.rs`; only `server_url` is required.
 
-`McpAuthConfig` is a flat config built with `builder()`. `build()` returns a ready-to-use [`McpAuthClient`](/docs/auth/client-auth/oauth-flow):
+## Field reference
+
+| Builder method | Type | Effect |
+|----------------|------|--------|
+| `.server_url(url)` | required | The MCP endpoint. Everything else is discovered from it |
+| `.client_id(id)` | optional | Pre-registered client ID — skips registration entirely |
+| `.client_secret(secret)` | optional | Used at the token endpoint: `client_secret_post` if advertised, else HTTP Basic |
+| `.scope(s)` | optional | Fallback scope; ranked **third** behind WWW-Authenticate challenges and PRM `scopes_supported` (SEP-835) |
+| `.redirect_uri(uri)` | optional | Required only for authorization-code + PKCE flows |
+| `.metadata(m)` | optional | Supply a known `AuthorizationServerMetadata` and discovery is skipped (its `issuer` still keys the token store) |
+| `.resource(r)` | optional | RFC 8707 resource indicator, sent as `resource=` on authorization and token requests — usually your MCP server URL |
+| `.client_metadata_url(u)` | optional | CIMD: an HTTPS Client ID Metadata Document URL used as the `client_id` when the AS advertises support |
+| `.application_type(t)` | optional | `application_type` sent during DCR; defaults to `"native"`, set `"web"` for server-side apps (SEP-837) |
+| `.token_store(store)` | optional | Any `Arc<dyn TokenStore>`; defaults to `InMemoryTokenStore` |
+
+## Static credentials (machine-to-machine)
+
+The classic non-interactive setup — a confidential client issued by your IdP, using the `client_credentials` grant:
 
 ```rust
-use std::sync::Arc;
-use rust_mcp_sdk::auth::{InMemoryTokenStore, McpAuthConfig};
+use rust_mcp_sdk::auth::McpAuthConfig;
+use std::env;
 
-let client = McpAuthConfig::builder()
-    .server_url("https://mcp.example.com/mcp")       // required
-    .client_id("my-client")                          // optional, skips DCR
-    .client_secret("my-secret")                      // optional, token endpoint auth
-    .scope("mcp tools")                              // optional, requested scopes
-    .redirect_uri("http://localhost:3000/callback")  // optional, needed for auth-code flows
-    .resource("https://mcp.example.com/mcp")         // optional, RFC 8707 resource indicator
-    .token_store(Arc::new(InMemoryTokenStore::new())) // optional, default store
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let auth = McpAuthConfig::builder()
+        .server_url("https://mcp.example.com/mcp")
+        .client_id(env::var("MCP_CLIENT_ID")?)
+        .client_secret(env::var("MCP_CLIENT_SECRET")?)
+        .resource("https://mcp.example.com/mcp")
+        .scope("mcp:tools")
+        .build()?;
+
+    auth.authenticate().await?; // client_credentials exchange
+    let headers = auth.get_auth_headers().await?; // {"Authorization": "Bearer …"}
+    println!("{:?}", headers.keys());
+    Ok(())
+}
+```
+
+:::tip
+Read credentials from the environment (or a secret manager) — never bake them into source. The SDK examples follow the same rule via `env::var`.
+:::
+
+## Skipping discovery against a known IdP
+
+If discovery documents are fixed in your deployment, hand the client the metadata and it will never probe the network for it:
+
+```rust
+use rust_mcp_sdk::auth::{AuthorizationServerMetadata, McpAuthConfig};
+use std::env;
+
+let metadata = AuthorizationServerMetadata::new(
+    "https://auth.example.com/realms/mcp",
+    "https://auth.example.com/realms/mcp/protocol/openid-connect/auth",
+    "https://auth.example.com/realms/mcp/protocol/openid-connect/token",
+)?;
+
+let auth = McpAuthConfig::builder()
+    .server_url("https://mcp.example.com/mcp")
+    .client_id(env::var("MCP_CLIENT_ID")?)
+    .metadata(metadata)
     .build()?;
 ```
 
-| Field | Required | Purpose |
-|-------|----------|---------|
-| `server_url` | Yes | Base URL of the MCP server; discovery starts here |
-| `client_id` | No | Pre-registered client ID (skips DCR if set) |
-| `client_secret` | No | Pre-registered client secret (`client_secret_basic`/`post` at the token endpoint) |
-| `scope` | No | OAuth scopes to request, e.g. `"mcp tools"` |
-| `redirect_uri` | No | Redirect URI for the authorization-code grant |
-| `metadata` | No | Pre-discovered `AuthorizationServerMetadata` (skips discovery) |
-| `resource` | No | RFC 8707 resource indicator, sent as the `resource` parameter |
-| `client_metadata_url` | No | SEP-991 Client ID Metadata Document URL (replaces DCR when supported) |
-| `token_store` | No | Custom `Arc<dyn TokenStore>`; defaults to `InMemoryTokenStore` |
+You can also fetch it once from a discovery URL with `AuthorizationServerMetadata::from_discovery_url("...")`.
 
-When connecting to an MCP server with auth, the SDK uses the metadata endpoints to discover authorization, token, and registration URLs automatically - see [DCR](/docs/auth/client-auth/dcr) and [Token Store](/docs/auth/client-auth/token-store).
+## Scope precedence
+
+The scope actually requested is resolved by SEP-835 (see [WWW-Authenticate Handling](/docs/auth/client-auth/www-authenticate)): challenge scope → PRM `scopes_supported` → your `.scope(...)` → omitted entirely. So `.scope()` is a fallback, not an override — an intentional design so servers can steer clients toward the scopes they require.
+
+## Related pages
+
+- [Client OAuth Flow](/docs/auth/client-auth/oauth-flow)
+- [Token Store](/docs/auth/client-auth/token-store)
+- [Dynamic Client Registration](/docs/auth/client-auth/dcr)
+- [PKCE](/docs/auth/client-auth/pkce)
+- [Choosing an Auth Approach](/docs/auth/choosing)

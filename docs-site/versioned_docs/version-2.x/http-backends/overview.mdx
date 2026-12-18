@@ -1,0 +1,87 @@
+---
+id: overview
+title: HTTP Backends Overview
+description: Framework-agnostic mcp_http core, turnkey axum/actix factories, and bring-your-own-server wiring.
+---
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+The SDK ships its HTTP transport as two layers: a framework-agnostic core (`mcp_http` inside `rust-mcp-sdk`) that owns all protocol logic, and thin backend adapters that glue that core into a specific web framework. Every page in this section builds on that split.
+
+## The core: McpHttpHandler
+
+`McpHttpHandler` (compiled into `rust-mcp-sdk` with the `streamable-http` feature) is framework-neutral: it accepts an `http::Request<&str>` and an `Arc<McpAppState>` and returns an `http::Response<GenericBody>`. The backend adapters pick which of its endpoint methods to call from the request path, and inside `handle_streamable_http` it dispatches by HTTP method; it also enforces the header gates described in [Transports overview](/docs/transports/overview). Nothing in it imports axum or actix types, which is why one handler can serve any framework.
+
+`McpAppState` carries everything the handler needs: the server handler, server details, id generators, transport options, ping interval, the listen-stream registry with its `max_listen_streams` ceiling, and an optional message observer.
+
+The protocol (`2026-07-28`) is fully stateless: every request is handled on its own, with no handshake, session identifier, or server-side event retention. The backends below reflect that — none of them configure session or event stores, and graceful shutdown only has to drain in-flight streaming responses.
+
+## Two ways in
+
+<Tabs groupId="backend">
+<TabItem value="axum" label="Axum (turnkey)">
+
+```rust
+use rust_mcp_axum::{create_axum_server, AxumServerOptions};
+
+let server = create_axum_server(
+    server_details,
+    HelloHandler.to_mcp_server_handler(),
+    AxumServerOptions {
+        host: "127.0.0.1".into(),
+        ..Default::default()
+    },
+);
+server.start().await?;
+```
+</TabItem>
+<TabItem value="actix" label="Actix (turnkey)">
+
+```rust
+use rust_mcp_actix::{create_actix_server, ActixServerOptions};
+
+let server = create_actix_server(
+    server_details,
+    HelloHandler.to_mcp_server_handler(),
+    ActixServerOptions {
+        host: "127.0.0.1".into(),
+        ..Default::default()
+    },
+);
+server.start().await?;
+```
+</TabItem>
+<TabItem value="byo" label="Bring your own server">
+
+```rust
+// Inside an existing axum Router, mount the MCP routes yourself:
+let router = axum::Router::new().merge(rust_mcp_axum::mcp_routes(
+    app_state,
+    &McpMountOptions::default(),
+    http_handler,
+));
+```
+</TabItem>
+</Tabs>
+
+The turnkey factories (`create_axum_server` / `create_actix_server`) build the listener, body limits, TLS (feature `ssl`), DNS-rebinding protection, shutdown signal handling and the `McpHttpServer` runtime for you, and serve a route set with `POST /mcp` as the Streamable HTTP endpoint, the legacy `/sse` and `/messages` routes for old clients, and an optional `/health` probe. The BYO route builders — `mcp_routes` (axum) and `mcp_scope` (actix) — return that same route set so you can merge it into an existing application, which is the path to take when the web server already exists. In both styles the protocol logic is identical because it all lives in the shared core.
+
+A final note on features: the backend crates require the `streamable-http` (or `sse`) feature of `rust-mcp-sdk` to compile `mcp_http` at all, and HTTPS support comes from their own `ssl` feature. See [Installation](/docs/getting-started/installation) for the exact feature matrix.
+
+## Which page to read
+
+- Running a plain MCP server? [Axum backend](/docs/http-backends/axum) or [Actix backend](/docs/http-backends/actix) is all you need.
+- Adding auth, CORS, logging, or a custom middleware chain? [Middleware](/docs/http-backends/middleware).
+- Embedding MCP into an existing web app? [BYO server](/docs/http-backends/byo-server) and [HTTP mounting](/docs/http-backends/http-mounting).
+- Serving on a framework other than axum/actix? [Custom HTTP framework integration](/docs/http-backends/custom-framework-integration).
+- Production hardening? [DNS rebinding](/docs/http-backends/dns-rebinding), [Health checks](/docs/http-backends/health-checks), [TLS](/docs/http-backends/tls).
+
+## Related pages
+
+- [Axum backend](/docs/http-backends/axum)
+- [Actix backend](/docs/http-backends/actix)
+- [BYO server](/docs/http-backends/byo-server)
+- [HTTP mounting](/docs/http-backends/http-mounting)
+- [Middleware](/docs/http-backends/middleware)
+- [Streamable HTTP transport](/docs/transports/streamable-http)

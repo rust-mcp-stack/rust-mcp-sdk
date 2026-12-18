@@ -1,0 +1,92 @@
+---
+id: monitoring
+title: Monitoring MCP Servers
+description: Observability for rust-mcp-sdk 2.0 servers — message observers, health endpoints, tracing, and progress as a liveness signal
+---
+
+A stateless MCP server looks like an ordinary HTTP service externally — which means the useful
+signals are the ones *inside* the protocol: which messages flow, whether the process is
+responsive, and whether long tools make progress. This page covers the four hooks the SDK gives
+you.
+
+## Message observers: protocol-level telemetry
+
+`McpObserver<I, O>` fires synchronously for every protocol message — on stdio via
+`McpServerOptions.message_observer`, on HTTP via the same field in `AxumServerOptions`:
+
+```rust
+use rust_mcp_sdk::schema::{ClientMessage, McpMessage, RpcMessage, ServerMessage};
+use rust_mcp_sdk::McpObserver;
+use std::sync::Arc;
+
+struct LogObserver;
+
+impl McpObserver<ClientMessage, ServerMessage> for LogObserver {
+    fn on_receive(&self, message: &ClientMessage) {
+        tracing::info!(
+            kind = %message.message_type(),
+            method = message.method().unwrap_or("n/a"),
+            "mcp message received"
+        );
+    }
+    fn on_send(&self, message: &ServerMessage) {
+        tracing::debug!(kind = %message.message_type(), "mcp message sent");
+    }
+}
+
+// AxumServerOptions { message_observer: Some(Arc::new(LogObserver)), .. }
+```
+
+:::caution
+`on_receive`/`on_send` run in the critical message path. Keep them to microseconds: clone what you
+need into a `tokio::sync::mpsc` channel and do the sending/exporting in a spawned worker — the
+pattern implemented in `crates/rust-mcp-sdk/examples/common/server_observer.rs`. Network calls or
+disk I/O inside an observer stall every request.
+:::
+
+See [Message Observer](/docs/servers/message-observer) for the full trait contract.
+
+## Health endpoint for probes
+
+`AxumServerOptions.health_endpoint: Some("/health")` serves a static `200 OK` with a minimal JSON
+payload (`{"status":"ok","sdk":"rust-mcp-sdk/…"}`), bypassing MCP parsing entirely. Point liveness
+and readiness probes at it; implement `HealthHandler` and set `health_handler` when you want the
+check to reflect dependencies. Details: [Health Checks](/docs/http-backends/health-checks).
+
+```bash
+watch -n 5 curl -fsS http://localhost:8080/health
+```
+
+## tracing
+
+The SDK emits structured events through [`tracing`](https://crates.io/crates/tracing); it installs
+no subscriber itself. The repo examples initialize one like this, driven by `RUST_LOG`:
+
+```rust
+tracing_subscriber::registry()
+    .with(tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| "info".into()))
+    .with(tracing_subscriber::fmt::layer())
+    .init();
+```
+
+Log level per transport: stdio writes logs to **stderr** (stdout is the protocol pipe — never
+`println!` there). During incident investigation, `RUST_LOG=rust_mcp_sdk=debug,your_crate=info`
+raises only the SDK's own events without drowning application output. See [Logging](/docs/servers/logging).
+
+## Progress notifications as a liveness signal
+
+Long-running tools that honor `_meta.progressToken` and call
+`runtime.report_progress(token, progress, total, message)` give clients (and your timeouts) a
+heartbeat distinct from transport health — a stalled tool is detectable as "no progress events for
+N seconds" even while `/health` is green. The client runtime applies a 30-second budget per MRTR
+round, so progress events also justify keeping rounds moving. See
+[Progress](/docs/servers/progress).
+
+## Related pages
+
+- [Message Observer](/docs/servers/message-observer)
+- [Health Checks](/docs/http-backends/health-checks)
+- [Progress](/docs/servers/progress)
+- [Logging](/docs/servers/logging)
+- [Production Checklist](/docs/deployment/production-checklist)

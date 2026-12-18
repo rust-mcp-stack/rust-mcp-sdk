@@ -6,7 +6,7 @@ description: Configuring OAuth on the client
 
 ## Full Client Auth Configuration
 
-`McpAuthConfig` is a flat config built with `builder()`. `build()` returns a ready-to-use [`McpAuthClient`](/docs/auth/client-auth/oauth-flow):
+`McpAuthConfig` is a flat config built with `builder()`. `build()` returns a ready-to-use [`McpAuthClient`](/docs/1.x/auth/client-auth/oauth-flow):
 
 ```rust
 use std::sync::Arc;
@@ -35,4 +35,4 @@ let client = McpAuthConfig::builder()
 | `client_metadata_url` | No | SEP-991 Client ID Metadata Document URL (replaces DCR when supported) |
 | `token_store` | No | Custom `Arc<dyn TokenStore>`; defaults to `InMemoryTokenStore` |
 
-When connecting to an MCP server with auth, the SDK uses the metadata endpoints to discover authorization, token, and registration URLs automatically - see [DCR](/docs/auth/client-auth/dcr) and [Token Store](/docs/auth/client-auth/token-store).
+When connecting to an MCP server with auth, the SDK uses the metadata endpoints to discover authorization, token, and registration URLs automatically - see [DCR](/docs/1.x/auth/client-auth/dcr) and [Token Store](/docs/1.x/auth/client-auth/token-store).

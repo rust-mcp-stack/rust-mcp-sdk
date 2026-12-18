@@ -1,69 +1,91 @@
 ---
 id: server-handler-core
-title: ServerHandlerCore Trait
-description: Raw handler trait for full message-level control
+title: ServerHandlerCore
+description: The low-level server handler with raw request dispatch — full control, no defaults, one match over RequestFromClient.
 ---
 
-`ServerHandlerCore` provides three methods that give you full control over every message:
+`ServerHandlerCore` is the second handler flavor offered by the SDK. Where
+[`ServerHandler`](/docs/servers/server-handler) routes each protocol method to its own typed
+function with sensible defaults, `ServerHandlerCore` hands you the whole request in one call and
+implements *nothing* on your behalf. You write the dispatch yourself.
 
-## Trait Definition
+The trait has exactly three methods, all required:
 
 ```rust
+use async_trait::async_trait;
+use rust_mcp_sdk::mcp_server::ServerHandlerCore;
+use rust_mcp_sdk::schema::{NotificationFromClient, RequestFromClient, RpcError, ServerResult};
+use rust_mcp_sdk::{McpServer, RequestContext};
+use std::sync::Arc;
+
 #[async_trait]
-pub trait ServerHandlerCore: Send + Sync + 'static {
+impl ServerHandlerCore for MyHandler {
     async fn handle_request(
         &self,
         request: RequestFromClient,
+        context: &RequestContext,
         runtime: Arc<dyn McpServer>,
-    ) -> Result<ResultFromServer, RpcError>;
+    ) -> std::result::Result<ServerResult, RpcError> { /* ... */ }
 
     async fn handle_notification(
         &self,
         notification: NotificationFromClient,
         runtime: Arc<dyn McpServer>,
-    ) -> Result<(), RpcError>;
+    ) -> std::result::Result<(), RpcError> { /* ... */ }
 
     async fn handle_error(
         &self,
         error: &RpcError,
         runtime: Arc<dyn McpServer>,
-    ) -> Result<(), RpcError>;
+    ) -> std::result::Result<(), RpcError> { /* ... */ }
 }
 ```
 
-## Example
+Assemble it with `to_mcp_server_handler()` from the `ToMcpServerHandlerCore` trait — the same
+options struct and `create_server` call as the high-level flavor.
+
+## The envelopes
+
+`RequestFromClient` is an untagged enum with one variant per client-side request, each carrying the
+parsed params type (`CallToolRequest(CallToolRequestParams)`, `DiscoverRequest(RequestParams)`,
+custom requests as `CustomRequest(CustomRequest)`, …). Call `request.method()` to get the method
+string for your default branch:
 
 ```rust
-#[async_trait]
-impl ServerHandlerCore for MyCoreHandler {
-    async fn handle_request(
-        &self, request: RequestFromClient, runtime: Arc<dyn McpServer>,
-    ) -> Result<ResultFromServer, RpcError> {
-        match request {
-            RequestFromClient::ListToolsRequest(_) => {
-                Ok(ListToolsResult { tools: vec![], meta: None, next_cursor: None }.into())
-            }
-            RequestFromClient::CallToolRequest(params) => {
-                Ok(CallToolResult::text_content(vec![TextContent::new(
-                    "done".into(), None, None,
-                )]).into())
-            }
-            _ => Err(RpcError::method_not_found()),
-        }
+let method = request.method().to_owned();
+match request {
+    RequestFromClient::ListToolsRequest(_params) => {
+        Ok(ListToolsResult { /* build result */ }.into())
     }
-
-    async fn handle_notification(
-        &self, _notification: NotificationFromClient, _runtime: Arc<dyn McpServer>,
-    ) -> Result<(), RpcError> {
-        Ok(())
-    }
-
-    async fn handle_error(
-        &self, _error: &RpcError, _runtime: Arc<dyn McpServer>,
-    ) -> Result<(), RpcError> {
-        Ok(())
-    }
+    RequestFromClient::CallToolRequest(params) => { /* ... */ }
+    _ => Err(RpcError::method_not_found()
+        .with_message(format!("No handler is implemented for '{method}'."))),
 }
 ```
 
-Use `.to_mcp_server_handler()` to convert (same method name as the standard trait).
+You are responsible for answering `server/discover` and `subscriptions/listen` too — unlike
+`ServerHandler`, the core trait has no defaults for them, so an unmatched request becomes
+`-32601`. The runtime still builds the `RequestContext` from `_meta` and enforces required
+capabilities (via your `required_capabilities_for_method` override) before calling you.
+
+Under the wire, the internal wrapper converts the parsed `RequestFromClient` back into the
+protocol envelope `ClientJsonrpcRequest::Standard(ClientRequest)` for known methods or
+`ClientJsonrpcRequest::Custom(JsonrpcRequest)` for anything unrecognized.
+
+## When to choose which
+
+Pick `ServerHandler` for almost every server: defaults for discovery, subscriptions, and
+method-not-found, and per-method typing. Pick `ServerHandlerCore` when you want a single
+cross-cutting match (e.g. a multiplexer that forwards raw requests to an embedded legacy backend)
+or when you must handle every method, including custom ones, in one place.
+
+The compiled reference is `crates/rust-mcp-sdk/examples/hello-world-mcp-server-stdio-core.rs`
+(shared dispatch logic in `examples/common/example_server_handler_core.rs`).
+
+## Related pages
+
+- [Servers Overview](/docs/servers/overview)
+- [ServerHandler Trait](/docs/servers/server-handler)
+- [Discovery](/docs/servers/discovery)
+- [Request Context](/docs/servers/request-context)
+- [Message Observer](/docs/servers/message-observer)

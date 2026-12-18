@@ -1,0 +1,69 @@
+---
+id: logging
+title: Client Logging
+description: Receiving log notifications and requesting per-request log levels (deprecated by SEP-2577)
+---
+
+:::caution Deprecated (SEP-2577)
+The logging category (`logging/setLevel`, `notifications/message`) is deprecated by SEP-2577 in the 2026-07-28 protocol. Log **notifications** keep flowing to clients that handle them, and the per-request level override works on servers that honour it — but new integrations should return diagnostics as tool content or `_meta` instead.
+:::
+
+## Per-request log level
+
+There is no server-wide level to pin, because there is no session. The level you want travels with each request in `_meta`:
+
+```rust
+use rust_mcp_sdk::schema::{LoggingLevel, RequestMetaObject};
+
+let mut meta = RequestMetaObject::default();
+meta.log_level = Some(LoggingLevel::Debug); // io.modelcontextprotocol/logLevel
+```
+
+You set `log_level` inside the `meta` field of request params (e.g. `CallToolRequestParams::meta`). The client runtime still overwrites `_meta` with its canonical protocol-version / capabilities / client-info stamping when the request is sent, so put per-request overrides through the params' meta and expect them to be visible to servers that read `RequestContext::log_level` — which the spec notes may be absent or ignored.
+
+`LoggingLevel` variants: `Debug`, `Info`, `Notice`, `Warning`, `Error`, `Critical`, `Alert`, `Emergency` (serialized lowercase).
+
+## Receiving log messages
+
+Servers emit `notifications/message` while processing. They land in `handle_logging_message_notification`, whether they arrive on the stdio read loop or inside the SSE stream of the HTTP request that triggered them:
+
+```rust
+use async_trait::async_trait;
+use rust_mcp_sdk::mcp_client::ClientHandler;
+use rust_mcp_sdk::schema::*;
+use rust_mcp_sdk::McpClient;
+
+pub struct MyClientHandler;
+
+#[async_trait]
+impl ClientHandler for MyClientHandler {
+    async fn handle_logging_message_notification(
+        &self,
+        params: LoggingMessageNotificationParams,
+        _runtime: &dyn McpClient,
+    ) -> std::result::Result<(), RpcError> {
+        // params.data is any JSON value; params.logger is optional
+        println!(
+            "[{}] {}: {}",
+            params.level,
+            params.logger.clone().unwrap_or_else(|| "server".into()),
+            params.data
+        );
+        Ok(())
+    }
+}
+```
+
+The default implementation returns `Ok(())`, i.e. silently drops log messages. Because notification order within a stream is preserved, treat missing `logger` names as the server's main log.
+
+:::note
+Log notifications are best-effort: a server may rate-limit, and on HTTP a message can only reach you while a request stream is open or a subscription channel is live (see [Subscriptions](/docs/clients/subscriptions-listen)).
+:::
+
+## Related pages
+
+- [Notifications](/docs/clients/notifications)
+- [ClientHandler Trait](/docs/clients/client-handler)
+- [Subscriptions](/docs/clients/subscriptions-listen)
+- [Server Logging](/docs/servers/logging)
+- [Deprecated Features](/docs/migration/deprecated-features)

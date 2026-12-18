@@ -1,0 +1,57 @@
+---
+id: dns-rebinding
+title: DNS Rebinding Protection
+description: Host and Origin header validation on MCP HTTP backends — DnsRebindingOptions, auto-derived allowlists, and production configuration
+---
+
+A DNS-rebinding attack tricks a victim's browser into resolving an attacker's domain to a private address — typically `127.0.0.1` — letting a hostile web page talk to services that "only listen on localhost". Same-origin policy won't stop it, because after the rebind the browser thinks it is on the same origin. The MCP spec therefore tells servers to validate the `Host` and `Origin` headers, and both backends do this by default on protocol 2026-07-28.
+
+## How it works
+
+The `mcp_http` core ships a `DnsRebindProtector` middleware:
+
+- If `allowed_hosts` is set, the request's `Host` header must match one entry (case-insensitively). A missing or unparsable `Host` fails too.
+- If `allowed_origins` is set, the same applies to `Origin`. `None` (the default) skips origin checks entirely.
+- Any mismatch is answered with **`403 Forbidden`** before routing, auth, or the protocol gates run.
+
+Both server option structs take the shared configuration:
+
+```rust
+use rust_mcp_sdk::mcp_http::DnsRebindingOptions;
+
+AxumServerOptions {
+    host: "0.0.0.0".into(),
+    dns_rebinding: DnsRebindingOptions {
+        dns_rebinding_protection: true,
+        allowed_hosts: Some(vec!["mcp.example.com".into()]),
+        allowed_origins: Some(vec!["https://console.example.com".into()]),
+    },
+    ..Default::default()
+}
+```
+
+## The auto-derivation rule
+
+With the default `DnsRebindingOptions`, `resolve_dns_middleware` computes the allowlist at startup:
+
+| Bind `host` | Result |
+|---|---|
+| explicit host, e.g. `127.0.0.1` | `allowed_hosts = ["127.0.0.1:8080"]` — localhost dev "just works", and a rebinding `Host: attacker.com` gets `403` |
+| wildcard (`0.0.0.0`, `::`, empty) with no explicit lists | protection is **skipped** with a startup warning — the SDK won't guess your domain |
+| `dns_rebinding_protection: false` | middleware not installed at all |
+
+So the practical trap is binding to `0.0.0.0` for a public deploy and assuming you're covered: you aren't — enumerate your real hostname (with `:port` if non-standard). Behind a reverse proxy, forward the original `Host` (`proxy_set_header Host $host;` in nginx) and allow your public name.
+
+## Localhost, dev, and MCP clients
+
+Standard MCP clients set `Host` to whatever URL you gave them, so an explicit host keeps `localhost` development friction-free. If a tool connects through a tunnel or a hosts-file alias and starts returning `403 Invalid Host header`, that's this protection doing its job — add the alias to `allowed_hosts` rather than disabling the check. Note the middleware is installed by the turnkey factories; in BYO/custom mode you add `DnsRebindProtector` to the handler yourself, and `handle_health` deliberately bypasses it so load-balancer probes aren't gated.
+
+For the full hardening list — TLS, auth, body limits — see the [Production Checklist](/docs/deployment/production-checklist).
+
+## Related pages
+
+- [HTTP Mounting and Status Codes](/docs/http-backends/http-mounting)
+- [Middleware](/docs/http-backends/middleware)
+- [Axum Backend](/docs/http-backends/axum)
+- [TLS](/docs/http-backends/tls)
+- [Production Checklist](/docs/deployment/production-checklist)

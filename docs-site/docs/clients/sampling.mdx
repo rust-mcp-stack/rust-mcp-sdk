@@ -1,42 +1,78 @@
 ---
 id: sampling
 title: Client Sampling
-description: Handling LLM sampling requests from the server
+description: Handling createMessage sampling requests delivered through MRTR (deprecated by SEP-2577)
 ---
 
-When the server requests an LLM completion, the client should show the request to the user (human-in-the-loop) and then call the LLM.
+:::caution Deprecated (SEP-2577)
+Server-initiated sampling (`sampling/createMessage`) is deprecated by SEP-2577 in the 2026-07-28 protocol. It remains fully **functional**: servers can still embed `CreateMessageRequest` in an MRTR `input_required` turn-around, and clients keep receiving it via `handle_create_message_request`. Plan new features around tools instead of sampling, but expect legacy servers to use it for some time.
+:::
+
+## How it arrives
+
+There is no standalone server→client RPC on the stateless protocol. When a server needs an LLM completion mid-request, it returns `input_required` containing a `CreateMessageRequest`; the MRTR auto-driver (`call_tool`, `get_prompt`, `read_resource`) dispatches it to your handler, and your `CreateMessageResult` is sent back as the matching input response on the next round. See [MRTR Retry Loop](/docs/clients/mrtr-retry-loop).
+
+## Declare the capability
 
 ```rust
-async fn handle_create_message_request(
-    &self, params: CreateMessageRequestParams, _runtime: &dyn McpClient,
-) -> Result<CreateMessageResult, RpcError> {
-    // params contains the conversation so far, system prompt, etc.
-    // The client selects a model, calls the LLM, and returns the result
+use rust_mcp_sdk::schema::{ClientCapabilities, ClientSampling};
 
-    Ok(CreateMessageResult {
-        role: Role::Assistant,
-        content: CreateMessageContent::TextContent(TextContent::new(
-            "Here is the completion from the LLM...".into(),
-            None,
-            None,
-        )),
-        model: "gpt-4".into(),
-        stop_reason: Some("endTurn".into()),
-        meta: None,
-    })
-}
-```
-
-The client must declare `sampling` in its capabilities for this to work:
-
-```rust
-let client_details = InitializeRequestParams {
-    capabilities: ClientCapabilities {
-        sampling: Some(ClientSampling::default()),
-        ..Default::default()
-    },
-    // client_info: Implementation { name: "my-client".into(), version: "0.1.0".into(), .. },
-    // protocol_version: "2025-11-25".into(),
+let capabilities = ClientCapabilities {
+    sampling: Some(ClientSampling::default()),
     ..Default::default()
 };
 ```
+
+A server that requests sampling from a client that did not declare it gets error code `-32021` (`MISSING_REQUIRED_CLIENT_CAPABILITY`) — the server-side runtime checks `_meta.io.modelcontextprotocol/clientCapabilities` before dispatching.
+
+## Implementing the handler
+
+`CreateMessageRequestParams` carries the conversation (`messages`), an optional `system_prompt`, a required `max_tokens`, and hints (`model_preferences`, `temperature`, `stop_sequences`, `tools` + `tool_choice`, `include_context`, `metadata`). Show the request to the user first — sampling is deliberately human-in-the-loop; the client picks the model and has final say.
+
+```rust
+use async_trait::async_trait;
+use rust_mcp_sdk::mcp_client::ClientHandler;
+use rust_mcp_sdk::schema::*;
+use rust_mcp_sdk::McpClient;
+
+pub struct MyClientHandler;
+
+#[async_trait]
+impl ClientHandler for MyClientHandler {
+    async fn handle_create_message_request(
+        &self,
+        params: CreateMessageRequestParams,
+        _runtime: &dyn McpClient,
+    ) -> std::result::Result<CreateMessageResult, RpcError> {
+        println!(
+            "server wants {} tokens of sampling ({} messages)",
+            params.max_tokens,
+            params.messages.len()
+        );
+
+        // Call your LLM here; this canned response mirrors the
+        // conformance client's echo behaviour.
+        Ok(CreateMessageResult {
+            model: "echo".into(),
+            role: Role::Assistant,
+            content: CreateMessageContent::TextContent(TextContent::new(
+                "Echo: sample received".into(),
+                None,
+                None,
+            )),
+            meta: None,
+            stop_reason: None,
+        })
+    }
+}
+```
+
+`CreateMessageContent` is a single content block (text or image/audio); `stop_reason` is optional (`"endTurn"`, `"stopSequence"`, `"maxTokens"`). Returning `Err(RpcError::method_not_found())` — the trait default — aborts the MRTR round with that error surfaced to the caller.
+
+## Related pages
+
+- [MRTR Retry Loop](/docs/clients/mrtr-retry-loop)
+- [ClientHandler Trait](/docs/clients/client-handler)
+- [Elicitation](/docs/clients/elicitation)
+- [Roots](/docs/clients/roots)
+- [Deprecated Features](/docs/migration/deprecated-features)

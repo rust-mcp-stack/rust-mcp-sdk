@@ -1,0 +1,20 @@
+---
+id: simple-mcp-client-stdio
+title: Simple Client (Stdio)
+description: Stdio MCP client with ClientHandler and interactive queries
+---
+
+Location: `crates/rust-mcp-sdk/examples/simple-mcp-client-stdio.rs`
+
+Launches `@modelcontextprotocol/server-everything@2026.8.18` over stdio with a `ClientHandler`. Using the shared `InquiryUtils` helper it prints the discovered server info, capabilities, tools, prompts, resources and templates, and runs interactive tool calls. Requires Node.js/npm.
+
+```bash
+cargo run --example simple-mcp-client-stdio -p rust-mcp-sdk
+```
+
+## Related pages
+
+- [Simple Client (Stdio Core)](/docs/examples/clients/simple-mcp-client-stdio-core)
+- [Hello World Server (Stdio)](/docs/examples/servers/hello-world-mcp-server-stdio)
+- [Client Essentials](/docs/core-concepts/client-essentials)
+- [Examples Overview](/docs/examples/overview)

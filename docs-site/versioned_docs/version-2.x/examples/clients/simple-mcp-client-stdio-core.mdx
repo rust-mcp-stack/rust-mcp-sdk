@@ -1,0 +1,20 @@
+---
+id: simple-mcp-client-stdio-core
+title: Simple Client (Stdio Core)
+description: Stdio MCP client using ClientHandlerCore raw message dispatch
+---
+
+Location: `crates/rust-mcp-sdk/examples/simple-mcp-client-stdio-core.rs`
+
+The same server-everything stdio walkthrough, built with `client_runtime_core` and `ClientHandlerCore`: you receive raw request/notification/error messages and route them yourself while the SDK still hands you type-safe schema objects.
+
+```bash
+cargo run --example simple-mcp-client-stdio-core -p rust-mcp-sdk
+```
+
+## Related pages
+
+- [Simple Client (Stdio)](/docs/examples/clients/simple-mcp-client-stdio)
+- [ClientHandlerCore](/docs/clients/client-handler-core)
+- [Hello World Server (Stdio Core)](/docs/examples/servers/hello-world-mcp-server-stdio-core)
+- [Examples Overview](/docs/examples/overview)

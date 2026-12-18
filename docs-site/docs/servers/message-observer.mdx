@@ -1,46 +1,73 @@
 ---
 id: message-observer
 title: Message Observer
-description: Telemetry and monitoring for MCP messages
+description: Instrument every inbound and outbound protocol message with McpObserver — telemetry, auditing, and tracing hooks for MCP servers.
 ---
 
-The `McpObserver` trait provides a non-blocking hook for intercepting all MCP messages flowing through a server or client.
+The `message_observer` slot in `McpServerOptions` is the SDK's single interception point for
+protocol traffic. It sees *every* message before dispatch and after serialization — requests,
+responses, notifications, and errors — making it the right place for metrics, tracing spans, and
+audit logs.
+
+## The trait
 
 ```rust
-use std::sync::Arc;
-use rust_mcp_sdk::{
-    McpObserver,
-    mcp_server::{McpServerOptions, server_runtime},
-    schema::schema_utils::{ClientMessage, ServerMessage},
-};
+use rust_mcp_sdk::McpObserver;
+use rust_mcp_sdk::schema::{ClientMessage, ServerMessage};
 
-struct SimpleObserver;
+#[derive(Clone)]
+struct CountingObserver {
+    requests: std::sync::atomic::AtomicU64,
+}
 
-impl McpObserver<ClientMessage, ServerMessage> for SimpleObserver {
+impl McpObserver<ClientMessage, ServerMessage> for CountingObserver {
     fn on_receive(&self, message: &ClientMessage) {
-        println!("→ received: {message:?}");
+        self.requests.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-
     fn on_send(&self, message: &ServerMessage) {
-        println!("← sent: {message:?}");
+        // message_type(), request_id(), method() come from the McpMessage / RpcMessage traits
     }
 }
 ```
 
-Both callbacks are **synchronous** and run in the critical message path - keep them fast (a few milliseconds at most) and non-blocking. For slow work such as network calls, spawn a task instead.
+`McpObserver<I, O>` has two defaulted methods, `on_receive` and `on_send`; you override what you
+need. On a server `I = ClientMessage` and `O = ServerMessage` (the client mirrors them). Both
+message enums implement `message_type()`, `request_id()`, and `method()`, so you can bucket traffic
+without matching every variant.
 
-Attach the observer during server creation:
+## Wiring it up
 
 ```rust
 let server = server_runtime::create_server(McpServerOptions {
     server_details,
     transport,
-    handler: handler.to_mcp_server_handler(),
-    task_store: None,
-    client_task_store: None,
-    // stored as Arc<dyn McpObserver<ClientMessage, ServerMessage>>
-    message_observer: Some(Arc::new(SimpleObserver)),
+    handler: HelloHandler {}.to_mcp_server_handler(),
+    message_observer: Some(Arc::new(CountingObserver { requests: 0.into() })),
 });
 ```
 
-See example implementations in `examples/common/server_observer.rs` and `client_observer.rs`.
+The runtime clones the `Arc` per message — one observer instance serves the whole process.
+
+## Performance contract
+
+Observers run **on the hot path**, synchronously, with only `&self` access:
+
+- No blocking I/O. The compiled reference implementation
+  (`crates/rust-mcp-sdk/examples/common/server_observer.rs`) pushes a small `LogEntry` into a bound
+  `tokio::sync::mpsc` channel with **`try_send` (non-blocking)** and lets a background worker do the
+  HTTP POST. Drop-or-sample is acceptable; stall is not.
+- Keep the work per message O(1) — copying full payloads for logging will dominate latency on busy
+  servers.
+- The observer is read-only: it cannot mutate or suppress messages. Authorization decisions belong
+  in [header validation](/docs/servers/header-validation) or your handler, not here.
+
+For OpenTelemetry-style tracing, start a span in `on_receive`, read the request id from the message,
+and end it in `on_send` using the same id as the correlation key.
+
+## Related pages
+
+- [Servers Overview](/docs/servers/overview)
+- [Logging](/docs/servers/logging)
+- [Progress Notifications](/docs/servers/progress)
+- [Message Observer (Client)](/docs/clients/overview)
+- [HTTP Header Validation](/docs/servers/header-validation)

@@ -1,17 +1,20 @@
 ---
 id: overview
 title: Migration Overview
-description: Upgrading between versions
+description: Guides for upgrading to v2 and the SDK's version support policy
 ---
 
-## v0.10.x → v1.0.0
+This section covers moving to the v2 line (MCP **2026-07-28**, stateless) and what stays supported.
 
-The jump from v0.10.x to v1.0.0 is the first stable release.
+If you maintain a 1.x application, start with [What's New](/docs/migration/whats-new) to understand the scope of the change, then work through the [migration guide](/docs/migration/v1-to-v2) step by step - it opens with a decision-first upgrade order so you can plan the mechanical passes before touching handlers. If you are evaluating whether to upgrade at all, read the [1.x LTS policy](/docs/migration/lts-1x-policy) first: 1.x keeps working under security maintenance, so there is time, but no v2 protocol features will be backported.
 
-See the [v0.10 to v1.0 migration guide](/docs/migration/v0.10-to-v1.0).
+| Page | What it covers |
+|---|---|
+| [What's New in v2.0.0](/docs/migration/whats-new) | Release highlights: stateless protocol, `server/discover`, MRTR, caching, auth hardening |
+| [v1.x to v2.0.0 Migration Guide](/docs/migration/v1-to-v2) | The flagship guide: every rename, envelope, handler-signature and API change with before/after code |
+| [Removed Features](/docs/migration/removed-features) | initialize, ping, batching, sessions/resumability, tasks, standalone server→client RPCs - and their v2 replacements |
+| [Deprecated Features](/docs/migration/deprecated-features) | SEP-2577 roots/sampling/logging via MRTR, and the legacy SSE transport |
+| [1.x LTS Policy](/docs/migration/lts-1x-policy) | Support window for the `release-1.x` branch (MCP 2025-11-25) |
+| [Changelog](/docs/migration/changelog) | Release history pointer to CHANGELOG.md and GitHub releases |
 
-## v0.9.x → v0.10.x
-
-If you are still on v0.9.x, refer to the [v0.9 to v0.10 migration guide](/docs/migration/v0.9-to-v0.10).
-
-All crates are now at v1.0.0 together - `rust-mcp-sdk`, `rust-mcp-schema`, `rust-mcp-transport`, `rust-mcp-macros`, `rust-mcp-axum`, `rust-mcp-actix`, and `rust-mcp-extra`.
+Historical pre-1.0 guides (v0.9 → v0.10, v0.10 → v1.0) are preserved in the [versioned 1.x documentation snapshot](https://rust-mcp-stack.github.io/rust-mcp-sdk/docs/1.x/migration/overview). The full version and support policy lives in [VERSIONING.md](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/VERSIONING.md).

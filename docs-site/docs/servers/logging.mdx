@@ -1,43 +1,64 @@
 ---
 id: logging
-title: Logging
-description: Send log messages to the client
+title: Logging (Deprecated)
+description: MCP server-to-client log notifications — deprecated by SEP-2577 in protocol 2026-07-28 but still functional in the SDK.
 ---
 
-The server can send structured log messages to the client using MCP logging notifications.
+:::caution Deprecated
+Server→client logging (`notifications/message`) is **deprecated** in protocol 2026-07-28 by
+SEP-2577. The SDK keeps `notify_log_message` and the level shortcuts fully functional for
+compatibility with older clients, but new servers should not build features on it. Migrate to
+[progress notifications](/docs/servers/progress) for user-visible status, the
+[message observer](/docs/servers/message-observer) for diagnostics, and structured tool output for
+data.
+:::
+
+## How it still works
+
+The `McpServer` runtime trait exposes the sending side:
 
 ```rust
-// Send a structured log message to the client
+use rust_mcp_sdk::schema::LoggingLevel;
+
 runtime.notify_log_message(LoggingMessageNotificationParams {
     level: LoggingLevel::Info,
-    logger: Some("my-server".into()),
-    data: serde_json::json!({
-        "event": "user_login",
-        "user_id": "abc123",
-        "timestamp": "2025-01-01T00:00:00Z",
-    }),
+    logger: Some("importer".into()),
+    data: serde_json::json!({ "stage": "fetch", "rows": 120 }),
     meta: None,
 }).await?;
+
+// level shortcuts at Debug/Info/Warn/Error:
+runtime.log_info("import started".to_string()).await?;
 ```
 
-The client controls the minimum logging level via the `handle_set_level_request` server handler method:
+There is no `logging/setLevel` method: no server-side session exists to attach a level to. Instead each request may carry
+`_meta.logLevel`, which the runtime maps into `RequestContext.log_level` and tracks as the
+*active* log level for notification routing — log notifications are only delivered to clients that
+asked, per request. A client that sends no `logLevel` receives no log messages.
 
-```rust
-async fn handle_set_level_request(
-    &self, params: SetLevelRequestParams, _runtime: Arc<dyn McpServer>,
-) -> Result<Result, RpcError> {
-    println!("Client set logging level to: {:?}", params.level);
-    Ok(Result::default())
-}
-```
+:::tip
+Because log delivery is tied to in-flight requests, log notifications are request-scoped like
+progress — they do **not** require `subscriptions/listen`, and they stop when the request response
+completes. See [Subscriptions](/docs/servers/subscriptions) for the subscription-scoped
+notification types.
+:::
 
-## Advertise the Capability
+## What to use instead
 
-Add the `logging` capability to `ServerCapabilities` in your `InitializeResult` so clients know you accept `logging/setLevel` (see [Quickstart](/docs/getting-started/quickstart) for the full setup):
+| You want | Use |
+| --- | --- |
+| Progress/status chatter to the user | `notifications/progress` via `report_progress` |
+| Structured data the client must parse | Tool `structuredContent` / result `meta` |
+| Operator diagnostics | `message_observer` + local tracing (e.g. `tracing`/OpenTelemetry) |
+| Per-request verbosity control | `_meta.logLevel` on each request (no global `setLevel`) |
 
-```rust
-capabilities: ServerCapabilities {
-    logging: Some(Default::default()),
-    ..Default::default()
-},
-```
+If you must support pre-2026-07-28 clients, keep `notify_log_message` on a capability check
+(`context.client_capabilities`) and turn it off for modern clients.
+
+## Related pages
+
+- [Progress Notifications](/docs/servers/progress)
+- [Message Observer](/docs/servers/message-observer)
+- [Subscriptions](/docs/servers/subscriptions)
+- [Request Context](/docs/servers/request-context)
+- [Client Logging](/docs/clients/logging)

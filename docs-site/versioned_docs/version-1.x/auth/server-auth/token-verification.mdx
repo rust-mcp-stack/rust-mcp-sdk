@@ -4,7 +4,7 @@ title: Token Verification
 description: Verify tokens issued by external systems
 ---
 
-For servers that want to verify tokens from external issuers (like JWTs from a third-party IdP), implement the `OauthTokenVerifier` trait and pass it to a [`RemoteAuthProvider`](/docs/auth/server-auth/remote-auth-provider):
+For servers that want to verify tokens from external issuers (like JWTs from a third-party IdP), implement the `OauthTokenVerifier` trait and pass it to a [`RemoteAuthProvider`](/docs/1.x/auth/server-auth/remote-auth-provider):
 
 ```rust
 use async_trait::async_trait;

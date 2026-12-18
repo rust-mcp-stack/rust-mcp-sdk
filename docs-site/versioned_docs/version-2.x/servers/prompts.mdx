@@ -1,0 +1,104 @@
+---
+id: prompts
+title: Prompts
+description: Serve prompt templates over MCP in v2 — the mcp_prompt macro, PromptMessage roles, arguments, and GetPromptResult via ServerResult.
+---
+
+Prompts are reusable, server-authored message templates a client can render into its conversation.
+Clients list them with `prompts/list`, fetch a rendered copy with `prompts/get`, and autocomplete
+arguments with [completions](/docs/servers/completions).
+
+## Defining a prompt
+
+The `#[mcp_prompt]` macro turns a struct into a prompt: struct attributes describe the prompt, and
+fields (annotated with `#[prompt_argument]`) become its arguments. `messages` holds the template;
+`{field}` placeholders are substituted at render time.
+
+```rust
+use rust_mcp_sdk::macros::mcp_prompt;
+
+#[mcp_prompt(
+    name = "friendly-greeting",
+    title = "Friendly Greeting",
+    description = "Generate a warm, personalized greeting",
+    messages = [
+        (role = "user",
+         content = "Write a short, warm greeting for {name}. Mention {topic}."),
+    ],
+)]
+struct FriendlyGreeting {
+    #[prompt_argument(description = "Who to greet", default = "friend")]
+    name: String,
+    #[prompt_argument(description = "Topic to mention")]
+    topic: String,
+}
+```
+
+The macro generates `prompt()` (a fully populated `Prompt` for the list result),
+`PROMPT_NAME: &'static str` (usable directly in `match` arms), `prompt_arguments()`, and
+`from_arguments(...)` / `render()`.
+
+## Listing and getting
+
+On [`ServerHandler`](/docs/servers/server-handler):
+
+```rust
+async fn handle_list_prompts_request(
+    &self,
+    _params: Option<PaginatedRequestParams>,
+    _context: &RequestContext,
+    _runtime: std::sync::Arc<dyn McpServer>,
+) -> std::result::Result<ListPromptsResult, RpcError> {
+    Ok(ListPromptsResult {
+        prompts: vec![FriendlyGreeting::prompt()],
+        cache_scope: ListPromptsResultCacheScope::Private,
+        result_type: "complete".to_string(),
+        ttl_ms: 0,
+        meta: None,
+        next_cursor: None,
+    })
+}
+
+async fn handle_get_prompt_request(
+    &self,
+    params: GetPromptRequestParams,
+    _context: &RequestContext,
+    _runtime: std::sync::Arc<dyn McpServer>,
+) -> std::result::Result<ServerResult, RpcError> {
+    match params.name.as_str() {
+        FriendlyGreeting::PROMPT_NAME => Ok(FriendlyGreeting::from_arguments(
+            params.arguments.as_ref(),
+        )?
+        .render()
+        .into()),
+        _ => Err(RpcError::invalid_params()
+            .with_message(format!("Unknown prompt: {}", params.name))),
+    }
+}
+```
+
+`arguments` on `GetPromptRequestParams` is an `Option<BTreeMap<String, String>>` of raw values;
+`from_arguments` validates them against the declared argument list (required/defaults) and returns
+an `RpcError` for malformed input.
+
+## GetPromptResult
+
+`render()` produces a `GetPromptResult { description, messages, meta, result_type }`. Each
+`PromptMessage` has a `role` (`Role::User` / `Role::Assistant`) and a `content: ContentBlock` — so a
+prompt message can be text, an image, or an embedded resource, not just a string. Multi-step
+templates list multiple `(role = ..., content = ...)` entries in order.
+
+`handle_get_prompt_request` returns the `ServerResult` envelope because, like `tools/call` and
+`resources/read`, it participates in [MRTR](/docs/servers/mrtr): the server may answer a prompt
+request with `InputRequiredResult` to ask the client for input before rendering completes.
+
+Advertise `capabilities.prompts` in `ServerDetails` and notify subscribers with
+`runtime.notify_prompt_list_changed()` when the catalog changes.
+
+## Related pages
+
+- [Completions](/docs/servers/completions)
+- [Mid-Request Turn-Around](/docs/servers/mrtr)
+- [Response Caching](/docs/servers/response-caching)
+- [Subscriptions](/docs/servers/subscriptions)
+- [Getting Started: Add a Prompt](/docs/getting-started/add-a-prompt)

@@ -1,0 +1,142 @@
+---
+id: custom-transports
+title: Custom Transports
+description: Implement the Transport, McpDispatch, and TransportDispatcher traits to run MCP over any bidirectional channel.
+---
+
+The SDK's built-in transports (stdio, legacy SSE) are built on three traits in `rust-mcp-transport`. Implementing them yourself lets MCP run over any message-oriented channel — a custom socket protocol, a message-queue bridge, shared memory, or an in-process test double that plugs straight into `ClientRuntime` or `ServerRuntime`.
+
+## The trait stack
+
+```rust
+#[async_trait]
+pub trait McpDispatch<R, S, M, OM>: Send + Sync + 'static {
+    /// Send a message; awaits the correlated response for requests (`None` otherwise).
+    async fn send_message(&self, message: S, request_timeout: Option<Duration>)
+        -> TransportResult<Option<R>>;
+    /// Send a higher-level message (notification/response) through the dispatcher.
+    async fn send(&self, message: OM, timeout: Option<Duration>) -> TransportResult<Option<M>>;
+    /// Write a raw JSON payload onto the wire.
+    async fn write_str(&self, payload: &str, skip_store: bool) -> TransportResult<()>;
+}
+
+#[async_trait]
+pub trait Transport<R, S, M, OR, OM>: Send + Sync + 'static {
+    async fn start(&self) -> TransportResult<ReceiverStream<R>>
+        where MessageDispatcher<M>: McpDispatch<R, OR, M, OM>;
+    fn message_sender(&self) -> Arc<RwLock<Option<MessageDispatcher<M>>>>;
+    fn error_stream(&self) -> &RwLock<Option<IoStream>>;
+    async fn shut_down(&self) -> TransportResult<()>;
+    async fn is_shut_down(&self) -> bool;
+    async fn consume_string_payload(&self, payload: &str) -> TransportResult<()>;
+    async fn pending_request_tx(&self, request_id: &RequestId) -> Option<Sender<M>>;
+    async fn keep_alive(&self, interval: Duration, disconnect_tx: oneshot::Sender<()>)
+        -> TransportResult<JoinHandle<()>>;
+    async fn session_id(&self) -> Option<SessionId> { None }
+}
+
+pub trait TransportDispatcher<R, S, M, OR, OM>:
+    Transport<R, S, M, OR, OM> + McpDispatch<R, OR, M, OM> {}
+```
+
+The five parameters describe both wire directions: `R` = inbound (for a client, the peer's responses), `S` = outbound raw, `M` = the dispatcher's message type, `OR`/`OM` = outbound response/message. `MessageDispatcher<M>` is the SDK's ready-made sending half — it tracks pending requests in a shared map and correlates responses by `RequestId` — and it is the only piece you compose rather than implement.
+
+## Skeleton
+
+The pattern below mirrors what `StdioTransport` does internally: an `mpsc` channel carries outbound payloads to your writer task, `start()` wires a reader task into the returned `ReceiverStream`, and both share one `pending_requests` map.
+
+```rust
+use async_trait::async_trait;
+use std::collections::HashMap;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::AsyncWrite;
+use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
+use tokio_stream::wrappers::ReceiverStream;
+use rust_mcp_schema::RequestId;
+use rust_mcp_transport::{
+    IoStream, McpDispatch, MessageDispatcher, Transport, TransportDispatcher,
+    TransportError, TransportResult,
+};
+
+pub struct MyTransport<M> {
+    message_sender: Arc<RwLock<Option<MessageDispatcher<M>>>>,
+    pending_requests: Arc<Mutex<HashMap<RequestId, oneshot::Sender<M>>>>,
+    error_stream: RwLock<Option<IoStream>>,
+    // receiver half of the ack channel, taken by the writer task in start()
+    outbound_rx: Mutex<Option<mpsc::Receiver<(String, oneshot::Sender<TransportResult<()>>)>>>,
+    // sender half handed to MessageDispatcher::new_with_acknowledgement
+    outbound_tx: mpsc::Sender<(String, oneshot::Sender<TransportResult<()>>)>,
+    shut_down: RwLock<bool>,
+}
+```
+
+`start()` is where the plumbing meets: create the inbound `mpsc` channel (capacity 36 by default), store its sender, build the dispatcher, and spawn the tasks.
+
+```rust
+#[async_trait]
+impl<R, S, M, OR, OM> Transport<R, S, M, OR, OM> for MyTransport<M>
+where
+    R: Clone + Send + Sync + serde::de::DeserializeOwned + 'static,
+    S: Clone + Send + Sync + serde::Serialize + 'static,
+    M: Clone + Send + Sync + serde::de::DeserializeOwned + 'static,
+    OR: Clone + Send + Sync + serde::Serialize + 'static,
+    OM: Clone + Send + Sync + serde::de::DeserializeOwned + 'static,
+    MessageDispatcher<M>: McpDispatch<R, OR, M, OM>,
+{
+    async fn start(&self) -> TransportResult<ReceiverStream<R>> {
+        let (reader_tx, reader_rx) = mpsc::channel::<R>(36);
+
+        // Give the dispatcher the ack channel; your writer task forwards each
+        // payload to your transport and replies through the oneshot.
+        let dispatcher = MessageDispatcher::new_with_acknowledgement(
+            self.pending_requests.clone(),
+            self.outbound_tx.clone(),
+            Duration::from_secs(60),
+        );
+        *self.message_sender.write().await = Some(dispatcher);
+
+        // let mut outbound_rx = self.outbound_rx.lock().await.take()...
+        // tokio::spawn(writer loop: payload -> your channel -> ack);
+        // tokio::spawn(reader loop: your channel -> parse to R -> reader_tx,
+        //              correlating responses via pending_requests);
+        Ok(ReceiverStream::new(reader_rx))
+    }
+    fn message_sender(&self) -> Arc<RwLock<Option<MessageDispatcher<M>>>> {
+        self.message_sender.clone()
+    }
+    fn error_stream(&self) -> &RwLock<Option<IoStream>> { &self.error_stream }
+    async fn shut_down(&self) -> TransportResult<()> {
+        *self.shut_down.write().await = true;
+        Ok(())
+    }
+    async fn is_shut_down(&self) -> bool { *self.shut_down.read().await }
+    async fn consume_string_payload(&self, payload: &str) -> TransportResult<()> {
+        Err(TransportError::Internal(format!("not supported: {payload}")))
+    }
+    async fn pending_request_tx(&self, _request_id: &RequestId) -> Option<oneshot::Sender<M>> {
+        None
+    }
+    async fn keep_alive(&self, _interval: Duration, _disconnect_tx: oneshot::Sender<()>)
+        -> TransportResult<tokio::task::JoinHandle<()>> {
+        Err(TransportError::Internal("keep_alive not supported".into()))
+    }
+}
+```
+
+Implement `McpDispatch<R, OR, M, OM>` for the same type (`write_str` pushes the payload onto your channel and awaits its ack; `send_message`/`send` can delegate to the stored dispatcher) and add the blanket `impl TransportDispatcher<...> for MyTransport<M> {}`.
+
+Two public dispatcher constructors cover the common wire shapes: `MessageDispatcher::new(pending_requests, writable_std, request_timeout)` writes directly to any `AsyncWrite`, while `MessageDispatcher::new_with_acknowledgement(pending_requests, writable_tx, request_timeout)` hands each serialized frame to your writer task and waits for its ack — what stdio uses. The internal `MCPStream` helper the built-in transports use is private; the public building blocks above are sufficient.
+
+## Wiring into a runtime
+
+`ClientRuntime::connect_to_server` and `ServerRuntime` both take `Arc<T> where T: TransportDispatcher<...>`, so a server created with `McpServerHandler::new_from_transport` runs over your transport unchanged. For the HTTP side of injection, see [custom framework integration](/docs/http-backends/custom-framework-integration).
+
+## Related pages
+
+- [Transports overview](/docs/transports/overview)
+- [Stdio transport](/docs/transports/stdio)
+- [Streamable HTTP](/docs/transports/streamable-http)
+- [Client transports](/docs/transports/client-transports)
+- [Custom HTTP framework integration](/docs/http-backends/custom-framework-integration)

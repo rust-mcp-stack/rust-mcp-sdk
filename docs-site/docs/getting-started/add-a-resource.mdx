@@ -1,234 +1,229 @@
 ---
-id: add-a-resource
 title: Add a Resource
-description: Expose data the LLM can read - step 2 of the guided path
+description: Expose readable data from your demo MCP server - static resources, URI templates, and the v2 caching fields on read results
 ---
 
 # Add a Resource
 
-Your server from the [Quickstart](/docs/getting-started/quickstart) can answer tool calls. Now let's expose **data** the LLM can read - called a **resource**.
+Tools are things the model *does*; resources are things the model *reads*. In this page we extend the `hello-mcp` server from the [Quickstart](/docs/getting-started/quickstart) with a static resource (the server's canonical greeting) and a URI template (the same greeting in any language). The patterns mirror the repository's [`examples/common/resources.rs`](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-sdk/examples/common/resources.rs).
 
-**Prerequisites:** completed the [Quickstart](/docs/getting-started/quickstart).
+All three pieces of a resource surface use the same v2 shape: a list of what exists (`resources/list`), a list of the URL patterns (`resources/templates/list`), and reads that return the `ServerResult` union with the new **cache fields** - `result_type`, `ttl_ms`, `cache_scope` (SEP-2549) - that every read and list result now carries.
 
-## What is a resource?
+## Static resources with `mcp_resource`
 
-In the Model Context Protocol (MCP), **resources** are pieces of data (text or
-binary/blobs) that a server exposes to clients so they can read *contextual*
-information. Unlike **tools**, which let clients *do something* (execute logic),
-resources are read-only: a client asks "give me the data at this URI" and the
-server answers with the contents.
-Resources are like read-only GET endpoints: files, documents, database rows - anything the client can fetch by URI. Each resource has:
-
-- a **URI** (e.g. `app://greeting.txt`)
-- a **name** and **MIME type**
-- **contents** (text or base64 blob)
-
-
-We are going to add a resources module and define **two different resource kinds** with the
-`rust-mcp-sdk`:
-
-  1- [`PlainTextResource`] → a **text** resource (`TextResourceContents`)
-  2- [`BlobResource`]      → a **binary/blob** resource served as base64 (`BlobResourceContents`)
-  3- [`ColorsResource`]    → a **resource template** (`app://colors/{id}`) whose contents depend on the concrete `{id}` in the URI
-
-## Step 1 - Define the resource
-
-Create a new module for the resources and define them using the resource macros provided by `rust_mcp_sdk`.
-
-```rust title="src/main.rs - Define the resources module"
-...
-// add-next-line
-mod resources;
-...
-```
+Like tools, a resource is declared as a struct; the `#[mcp_resource]` macro generates the `Resource` metadata, a `RESOURCE_URI` constant usable in match arms, `resource_uri()` and `resource_mime_type()`:
 
 ```rust title="src/resources.rs"
 use rust_mcp_sdk::{
     macros::mcp_resource,
-    schema::{BlobResourceContents, ReadResourceResult, RpcError, TextResourceContents},
+    schema::{ReadResourceResult, ReadResourceResultCacheScope, TextResourceContents},
 };
 
-//******************************************************************************//
-//  1. A TEXT RESOURCE                                                          //
-//******************************************************************************//
-
-/// A text resource that returns a simple greeting string.
-/// The `uri` must be **unique** across the server - it is how clients address this
-/// specific resource in a `resources/read` request.
 #[mcp_resource(
-    uri = "app://greeting.txt",
-    name = "Greeting Text Resource",
-    description = "A friendly greeting stored on the server",
-    mime_type = "text/plain"
+    name = "greeting",
+    title = "Server Greeting",
+    description = "The canonical greeting text served by hello-mcp",
+    mime_type = "text/plain",
+    uri = "hello://greeting"
 )]
-#[derive(Debug)]
-pub struct PlainTextResource;
+pub struct GreetingResource {}
 
-impl PlainTextResource {
-    /// Builds the **contents** returned when a client reads this resource
-    /// Note the `.into()` call: it converts the `TextResourceContents` struct into
-    /// the `ReadResourceContent` enum variant expected by `contents`.
-    pub async fn contents() -> Result<ReadResourceResult, RpcError> {
+impl GreetingResource {
+    pub async fn get_resource() -> Result<ReadResourceResult, rust_mcp_sdk::schema::RpcError> {
         Ok(ReadResourceResult {
-            contents: vec![
-                TextResourceContents {
-                    uri: "app://greeting.txt".into(),
-                    mime_type: Some("text/plain".into()),
-                    text: "Hello from a server resource!".into(),
-                    meta: None,
-                }
-                .into(),
-            ],
+            contents: vec![TextResourceContents {
+                text: "Hello from Rust MCP SDK!".to_string(),
+                uri: Self::resource_uri().to_string(),
+                mime_type: Some("text/plain".to_string()),
+                meta: None,
+            }
+            .into()],
+            // highlight-start
+            // v2 read results (SEP-2549): what kind of result, how long it
+            // may be cached, and whether caching may cross users.
+            cache_scope: ReadResourceResultCacheScope::Public,
+            result_type: "complete".to_string(),
+            ttl_ms: 3_600_000,
+            // highlight-end
             meta: None,
         })
     }
 }
+```
 
-//******************************************************************************//
-//  2. A BLOB (BINARY) RESOURCE                                                  //
-//******************************************************************************//
+`ttl_ms: 3_600_000` tells a conforming client it may reuse this response for an hour; `cache_scope: Public` says the content is not user-specific, so shared caches may serve it across authorization contexts. Use `Private` for anything personalized, and `0` when the value should be considered immediately stale.
 
-/// A **binary/blob** resource demonstrating how to serve non-text data
-/// (here: an SVG image) over MCP.
-#[mcp_resource(
-    name = "Blob SVG Resource",
-    description = "A blob resource",
-    title = "A blob resource",
-    mime_type = "image/svg+xml",
-    uri="app://static/blob/svg",
-    icons = [
-        ( src = "https://raw.githubusercontent.com/rust-mcp-stack/rust-mcp-sdk/main/assets/blob-resource.png",
-          sizes = ["128x128"],
-          mime_type = "image/png" )
-    ]
+Binary data works the same way through `BlobResourceContents` - base64-encode the bytes into the `blob` field and set an image MIME type.
+
+## Resource templates with `mcp_resource_template`
+
+A template advertises a URL *pattern*; the client fills in variables. `hello://greeting/{language}` turns each supported language into an addressable resource:
+
+```rust title="src/resources.rs" (continued)
+use rust_mcp_sdk::macros::mcp_resource_template;
+
+#[mcp_resource_template(
+    name = "greeting-language",
+    title = "Localized Greeting",
+    description = "The greeting translated into a chosen language",
+    mime_type = "text/plain",
+    uri_template = "hello://greeting/{language}"
 )]
-pub struct BlobResource {}
+pub struct LocalizedGreetingResource {}
 
-impl BlobResource {
-    /// The SVG image we serve, **base64-encoded**.
-    /// Decoded, it is a tiny 50×50 SVG: a blue circle with a light-blue outline.
-    /// ```svg
-    /// <svg xmlns='http://www.w3.org/2000/svg' width='50' height='50'>
-    ///   <circle cx='25' cy='25' r='23' fill='#0F4A72' stroke='#63E3FD' stroke-width='4'/>
-    /// </svg>
-    /// ```
-    const BASE_64_SVG: &'static str = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPSc1MCcgaGVpZ2h0PSc1MCc+PGNpcmNsZSBjeD0nMjUnIGN5PScyNScgcj0nMjMnIGZpbGw9JyMwRjRBNzInIHN0cm9rZT0nIzYzRTNGRCcgc3Ryb2tlLXdpZHRoPSc0Jy8+PC9zdmc+";
+impl LocalizedGreetingResource {
+    pub fn matches_url(uri: &str) -> bool {
+        uri.starts_with("hello://greeting/")
+    }
 
-    /// Builds the **contents** returned when a client reads this resource.
-    pub async fn contents() -> Result<ReadResourceResult, RpcError> {
+    pub async fn get_resource(uri: &str) -> Result<ReadResourceResult, rust_mcp_sdk::schema::RpcError> {
+        let language = uri.trim_start_matches("hello://greeting/");
+        let text = match language {
+            "fr" => "Bonjour depuis Rust MCP SDK !",
+            "de" => "Hallo von Rust MCP SDK!",
+            "es" => "¡Hola desde Rust MCP SDK!",
+            other => {
+                return Err(rust_mcp_sdk::schema::RpcError::invalid_params()
+                    .with_message(format!("Unsupported language: {other}")))
+            }
+        };
         Ok(ReadResourceResult {
-            contents: vec![
-                BlobResourceContents::new(Self::BASE_64_SVG, Self::resource_uri())
-                    .with_mime_type("image/svg+xml")
-                    .into(),
-            ],
+            contents: vec![TextResourceContents {
+                text: text.to_string(),
+                uri: uri.to_string(),
+                mime_type: Some("text/plain".to_string()),
+                meta: None,
+            }
+            .into()],
+            cache_scope: ReadResourceResultCacheScope::Public,
+            result_type: "complete".to_string(),
+            ttl_ms: 3_600_000,
             meta: None,
         })
     }
 }
-
 ```
 
- The `#[mcp_resource(...)]` macro turns a plain Rust struct into a resource
-*definition*. For each annotated struct it generates the following associated
-(static) functions, used by the SDK/runtime to describe the resource to clients:
-
-  - `resource_uri()`  → returns the resource's URI as `&'static str`
-  - `resource_name()` → returns the resource's name as `&'static str`
-  - `resource()`      → returns a fully populated `rust_mcp_schema::Resource`
-                        (the metadata object sent back in `resources/list`)
-
-The `contents()` methods written by hand, producing the actual **contents**
-that get returned for a `resources/read` request.
-
-
-## Step 2 - update server capabilities to include resources
-
-```rust title="src/main.rs"
-...
-// add-next-line
-use rust_mcp_sdk::schema::ServerCapabilitiesResources;
-...
-    capabilities: ServerCapabilities {
-        tools: Some(ServerCapabilitiesTools::default()),
-        // add-next-line
-        resources: Some(ServerCapabilitiesResources::default()),
-        ..Default::default()
-    },
-...
-```
-
-
-## Step 3 - update `HelloMcpHandler` to handle resource calls
-
-Add two handler methods to your `HelloMcpHandler`: one to return the list of available resources and another to return the content of a requested resource.
-
-
-```rust title="src/handler.rs - inside impl ServerHandler for HelloMcpHandler"
-...
-// add-next-line    
-use crate::resources::{BlobResource, PlainTextResource};
-// add-next-line    
-use rust_mcp_sdk::schema::{ListResourcesResult, ListResourceTemplatesResult, ReadResourceRequestParams, ReadResourceResult};
-
-...
-// add-start
-/// Handle the `resources/list` request: return the metadata of every resource
-/// the server exposes so the client can discover them.
-async fn handle_list_resources_request(
-    &self,
-    _request: Option<PaginatedRequestParams>,
-    _runtime: Arc<dyn McpServer>,
-) -> Result<ListResourcesResult, RpcError> {
-    Ok(ListResourcesResult {
-        resources: vec![PlainTextResource::resource(), BlobResource::resource()],
-        meta: None,
-        next_cursor: None,
-    })
-}
-
-/// Handle the `resources/read` request: return the *contents* of the resource
-/// the client asked for.
-async fn handle_read_resource_request(
-    &self,
-    params: ReadResourceRequestParams,
-    _runtime: Arc<dyn McpServer>,
-) -> Result<ReadResourceResult, RpcError> {
-    match params.uri.as_str() {
-        PlainTextResource::RESOURCE_URI => PlainTextResource::contents().await,
-        BlobResource::RESOURCE_URI => BlobResource::contents().await,
-        other => {
-            Err(RpcError::invalid_params().with_message(format!("Unknown resource: {other}")))
-        }
-    }
-}
-
-/// returning an empty resource template list for now
-  async fn handle_list_resource_templates_request(
-      &self,
-      _request: Option<PaginatedRequestParams>,
-      _runtime: Arc<dyn McpServer>,
-  ) -> Result<ListResourceTemplatesResult, RpcError> {
-      Ok(ListResourceTemplatesResult {
-          resource_templates: vec![],
-          meta: None,
-          next_cursor: None,
-      })
-  }
-// add-end
-...
-```
-
-## Step 4 - Test it
-
-Rebuild, reconnect the MCP Inspector, and open the **Resources** tab. You should see both resources - click them to read the contents:
-
-![Hello World server in MCP Inspector](/img/examples/rust-mcp-resources.gif)
-
-
-
-:::info[Dynamic data]
-Resources are well suited for static content. For parameterized URIs such as `users://{id}/profile`, use **[Resource Templates](/docs/getting-started/add-a-resource-template)** instead.
+:::tip
+For anything a client could get wrong, advertise argument autocompletion: implement `handle_complete_request` and match on the template variable (`language` here). The [Completion (Autocomplete)](/docs/servers/completions) page covers the full flow.
 :::
 
-**Next:** [Add a Resource Template](/docs/getting-started/add-a-resource-template) →
+## Wiring the handlers
+
+Resources need three handler overrides and a capability declaration. Note that `handle_read_resource_request` returns `Result<ServerResult, RpcError>` in v2 - exactly the re-shaped return types [Add a Tool](/docs/getting-started/add-a-tool) showed for tools. The `.map(ServerResult::from)` on each helper converts a concrete `ReadResourceResult` into the union:
+
+```rust title="src/handler.rs" (continued)
+use crate::resources::{GreetingResource, LocalizedGreetingResource};
+use rust_mcp_sdk::schema::{
+    ListResourceTemplatesResult, ListResourceTemplatesResultCacheScope, ListResourcesResult,
+    ListResourcesResultCacheScope, ReadResourceRequestParams, ServerResult,
+};
+
+#[async_trait]
+impl ServerHandler for HelloMcpHandler {
+    // ... existing handle_list_tools_request / handle_call_tool_request ...
+
+    async fn handle_list_resources_request(
+        &self,
+        _params: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ListResourcesResult, RpcError> {
+        Ok(ListResourcesResult {
+            resources: vec![GreetingResource::resource()],
+            cache_scope: ListResourcesResultCacheScope::Private,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+            meta: None,
+            next_cursor: None,
+        })
+    }
+
+    async fn handle_list_resource_templates_request(
+        &self,
+        _params: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ListResourceTemplatesResult, RpcError> {
+        Ok(ListResourceTemplatesResult {
+            resource_templates: vec![LocalizedGreetingResource::resource_template()],
+            cache_scope: ListResourceTemplatesResultCacheScope::Private,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+            meta: None,
+            next_cursor: None,
+        })
+    }
+
+    async fn handle_read_resource_request(
+        &self,
+        params: ReadResourceRequestParams,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ServerResult, RpcError> {
+        if GreetingResource::RESOURCE_URI == params.uri {
+            return GreetingResource::get_resource().await.map(ServerResult::from);
+        }
+        if LocalizedGreetingResource::matches_url(&params.uri) {
+            return LocalizedGreetingResource::get_resource(&params.uri)
+                .await
+                .map(ServerResult::from);
+        }
+        Err(RpcError::invalid_request()
+            .with_message(format!("No resource was found for '{}'.", params.uri)))
+    }
+}
+```
+
+Declare the capability in `main.rs` so discovery reports it:
+
+```rust
+capabilities: ServerCapabilities {
+    tools: Some(ServerCapabilitiesTools { list_changed: Some(true) }),
+    resources: Some(ServerCapabilitiesResources { list_changed: None, subscribe: None }),
+    ..Default::default()
+},
+```
+
+## Embedding a resource in a tool result
+
+Resources and tools compose: a tool can hand back a resource as content, via the explicit `EmbeddedResourceResource` variant:
+
+```rust
+use rust_mcp_sdk::schema::{
+    ContentBlock, EmbeddedResourceResource, TextResourceContents,
+};
+
+let block = ContentBlock::embedded_resource(
+    EmbeddedResourceResource::TextResourceContents(
+        TextResourceContents::new("Hello from Rust MCP SDK!", "hello://greeting")
+            .with_mime_type("text/plain".to_string()),
+    ),
+);
+```
+
+Pass `vec![block]` into a `CallToolResult`'s content and the client renders it as a resource attachment - useful when a tool computes data you also want addressable by URI.
+
+## When resources change
+
+The `subscribe: None` flag above is a hint that your server does not offer per-resource update streams; `list_changed: Some(true)` promises list-changed notifications instead. When a resource's content genuinely evolves (a config file, a status page), v2 delivers updates through a single long-lived `subscriptions/listen` stream rather than one subscription request per URI - the client runtime method `request_subscriptions_listen` registers the filters, and `notify_resource_updated` pushes the change. That machinery is covered in [Subscriptions](/docs/servers/subscriptions) and [Caching & Subscriptions](/docs/tutorials/caching-and-subscriptions); for a hello-world server, plain re-reads within the `ttl_ms` window are all you need.
+
+## Try it
+
+```bash
+cargo build --release
+npx -y @modelcontextprotocol/inspector@latest ./target/release/hello-mcp
+```
+
+In the Inspector's **Resources** tab you will now see `hello://greeting` listed, `hello://greeting/{language}` under resource templates, and reading either returns plain text with the caching metadata attached.
+
+![Resources in MCP Inspector](/img/examples/rust-mcp-resources.gif)
+
+## Related pages
+
+- [Add a Tool](/docs/getting-started/add-a-tool)
+- [Add a Prompt](/docs/getting-started/add-a-prompt)
+- [Resources (Servers)](/docs/servers/resources)
+- [Response Caching](/docs/servers/response-caching)
+- [The `mcp_resource` Macro](/docs/macros/mcp-resource)
+- [Caching & Subscriptions Tutorial](/docs/tutorials/caching-and-subscriptions)

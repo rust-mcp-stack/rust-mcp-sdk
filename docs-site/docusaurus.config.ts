@@ -17,13 +17,19 @@ const versionLabels = Object.fromEntries(
   >).filter(([version]) => existingVersions.has(version)),
 ) as Record<string, { label: string; banner: 'none' }>;
 
-// The version served at /docs by default (the LTS line). This stays pinned
-// even when a newer major is released and listed in the dropdown.
-const DEFAULT_VERSION = '1.x';
+// The version served at /docs by default. v2 (MCP 2026-07-28) is the
+// current line; 1.x (MCP 2025-11-25) remains frozen as LTS.
+// `docs:version <version>` requires the target version to be absent from
+// versions.json first, so while the Version Docs workflow snapshots 2.x this
+// falls back to the first remaining version; the regenerated 2.x is then
+// prepended and becomes the default again on the next build.
+const DEFAULT_VERSION = versionsJson.includes('2.x')
+  ? '2.x'
+  : versionsJson[0];
 
 // The first entry in versions.json is the "latest" — append "(latest)" to its
-// label so it stays distinguishable from the default version in the dropdown,
-// e.g. latest → "2.0.0 (latest)", default → "1.1.0".
+// label. With 2.x as the default this is the version served at /docs, e.g.
+// dropdown shows "2.0.0 (latest)" and "1.1.0" (served at /docs/1.x).
 const latestVersion = versionsJson[0];
 const versionLabelsWithLatest = {
   ...versionLabels,
@@ -36,6 +42,12 @@ const versionLabelsWithLatest = {
       }
     : {}),
 };
+
+// Announcement bar follows the latest snapshot's label. Running the
+// "Version Docs" workflow (or bumping version-labels.json) updates both the
+// dropdown and this banner without editing this file.
+const latestLabel =
+  (latestVersion && versionLabels[latestVersion]?.label) || '2.x';
 
 // ─── WHITE-LABEL CONFIGURATION ───────────────────────────────────────────────
 // Change these values when forking for a new project
@@ -108,9 +120,10 @@ const config: Config = {
         docs: {
           sidebarPath: './sidebars.ts',
           editUrl: SITE_CONFIG.editUrlBase,
-          // Versioning — "1.x" is the default (served at /docs). The latest
-          // major (e.g. "2.x") is listed in the dropdown but is not the
-          // default. The in-progress docs/ folder ("current") is hidden.
+          // Versioning — "2.x" (MCP 2026-07-28) is the default, served at /docs;
+          // "1.x" (MCP 2025-11-25) stays available as the frozen LTS line. The
+          // unversioned docs/ folder is the authoring source for 2.x and is not
+          // served, so refresh versioned_docs/version-2.x after editing docs/.
           lastVersion: DEFAULT_VERSION,
           includeCurrentVersion: false,
           versions: versionLabelsWithLatest,
@@ -148,8 +161,8 @@ const config: Config = {
   themeConfig: {
     // ─── ANNOUNCEMENT BAR ───────────────────────────────────────────────────
     announcementBar: {
-      id: 'announcement-v1',
-      content: `🚀 <strong>v1.0.1 is out!</strong> &nbsp; <a href="${SITE_CONFIG.baseUrl}docs/migration/overview" data-umami-event="announcement-cta">See migration guide →</a> &nbsp;·&nbsp; 📚 <strong>Docs in beta</strong> — <a href="${SITE_CONFIG.githubUrl}/issues/new?template=documentation.md&labels=documentation">Report an issue</a>`,
+      id: `announcement-v${latestLabel}`,
+      content: `🚀 <strong>v${latestLabel} is out — stateless MCP 2026-07-28!</strong> &nbsp; <a href="${SITE_CONFIG.baseUrl}docs/migration/v1-to-v2" data-umami-event="announcement-cta">Migration guide →</a> &nbsp;·&nbsp; 📚 <strong>Docs in beta</strong> — <a href="${SITE_CONFIG.githubUrl}/issues/new?template=documentation.md&labels=documentation">Report an issue</a>`,
       backgroundColor: 'var(--ifm-color-primary)',
       textColor: '#ffffff',
       isCloseable: true,

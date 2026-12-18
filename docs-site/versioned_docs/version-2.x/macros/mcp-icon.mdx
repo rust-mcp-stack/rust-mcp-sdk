@@ -1,0 +1,74 @@
+---
+id: mcp-icon
+title: mcp_icon
+description: Shorthand Icon construction with the mcp_icon! macro
+---
+
+`mcp_icon!` is a `macro_rules!` macro exported from the `rust-mcp-sdk` crate root. It builds a
+`schema::Icon` — the icon type tools, resources, prompts, and server identities use in protocol
+2026-07-28 — without naming the struct fields by hand. It does not require the `macros` feature.
+
+## Syntax
+
+```rust
+use rust_mcp_sdk::mcp_icon;
+use rust_mcp_sdk::schema::Icon;
+
+let icon: Icon = mcp_icon!(
+    src = "/icons/full.png",
+    mime_type = "image/png",
+    sizes = ["16x16", "32x32", "64x64"],
+    theme = "dark",
+);
+```
+
+- `src` — mandatory; path or URL of the icon.
+- `mime_type` — optional.
+- `sizes` — optional array of `"WxH"` strings (`"any"` is a legal value).
+- `theme` — optional; `"dark"` or `"light"`.
+- A trailing comma is allowed.
+
+## Icon fields
+
+The generated expression evaluates to `rust_mcp_sdk::schema::Icon` with fields `src: String`,
+`mime_type: Option<String>`, `sizes: Vec<String>`, and `theme: Option<IconTheme>`.
+
+:::note v2 theme behaviour
+`mcp_icon!` matches the `theme` string exactly: `"dark"` → `IconTheme::Dark`, `"light"` →
+`IconTheme::Light`, and **anything else — including an omitted theme — silently becomes `None`**.
+(The inline icon DSL inside `#[mcp_tool]`/`#[mcp_resource]` attributes is stricter: an unknown
+theme there is a compile error.)
+:::
+
+## Attaching icons to tools
+
+Inside attribute macros, icons use the `icons = [ ... ]` list syntax:
+
+```rust
+#[rust_mcp_sdk::macros::mcp_tool(
+    name = "say_hello",
+    description = "Greets a person by name",
+    icons = [
+        (src = "https://example.com/hello-light.png", mime_type = "image/png",
+         sizes = ["128x128"], theme = "light"),
+        (src = "https://example.com/hello-dark.svg", mime_type = "image/svg+xml",
+         sizes = ["any"], theme = "dark"),
+    ],
+)]
+#[derive(Debug, serde::Deserialize, serde::Serialize, rust_mcp_sdk::macros::JsonSchema)]
+pub struct SayHelloTool {
+    /// The name of the person to greet.
+    name: String,
+}
+```
+
+Use `mcp_icon!` when you build `Icon` values directly — for example on the server's own
+`Implementation` block (`icons: vec![mcp_icon!(...)]` in `ServerDetails`, as the hello-world
+examples do) or when icon metadata comes from computed values rather than literals.
+
+## Related pages
+
+- [mcp_tool](/docs/macros/mcp-tool)
+- [mcp_resource](/docs/macros/mcp-resource)
+- [Discovery](/docs/servers/discovery)
+- [Macros Overview](/docs/macros/overview)

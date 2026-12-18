@@ -1,0 +1,384 @@
+---
+id: caching-and-subscriptions
+title: Caching & Subscriptions
+description: One project, two halves of SEP-2549 delivery - serve paginated cache-aware list/read results, then push list-changed and resource-updated notifications over subscriptions/listen so the client cache stays fresh
+---
+
+# Caching & Subscriptions
+
+Freshness is a two-ended problem in protocol `2026-07-28`. On one end, **response caching (SEP-2549)** lets a server say "reuse this answer for N milliseconds"; on the other, **`subscriptions/listen`** lets the client hear about changes the moment they happen, so a cached page never outlives its truth. This tutorial builds *one* project that does both: a small knowledge-base server (`kb-mcp`) with a paginated, cache-marked `tools/list`, a cacheable `kb://status` resource, a mutating tool that fires real notifications - and a client that caches pages, opens a subscription, and invalidates cleanly.
+
+The two halves need each other: with nothing but caching, a `ttlMs: 300_000` list is up to five minutes stale after every change; with nothing but subscriptions, a client that must re-fetch a big catalog on every blip pays full price each time.
+
+## Project setup
+
+```bash
+cargo new kb-mcp && cd kb-mcp && mkdir -p src/bin
+```
+
+```toml title="Cargo.toml"
+[dependencies]
+rust-mcp-sdk = "2.0.0"   # default features cover server + client + stdio + macros
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+```
+
+`cargo build` turns `src/bin/kb-server.rs` into `./target/debug/kb-server`, which the client in Part 2 launches.
+
+## Part 1 - Caching and pagination on the server
+
+### The three fields, and one cursor
+
+Every caching-aware list/read result carries `result_type`, `ttl_ms`, and a per-result `cache_scope` enum ([Response Caching](/docs/servers/response-caching)). The protocol has no session to hide pagination state in - a page is just an answer with an opaque `next_cursor`, and the next page is a fresh request with `cursor` set. The SDK ships the envelope types but *no* server-side cursor helper: slicing your catalog is your code; here a decimal offset in the cursor is enough.
+
+```rust title="src/bin/kb-server.rs"
+use async_trait::async_trait;
+use rust_mcp_sdk::{
+    error::SdkResult,
+    macros::{self, JsonSchema},
+    mcp_server::{server_runtime, McpServerOptions, ServerHandler},
+    schema::{
+        schema_utils::CallToolError, CallToolRequestParams, CallToolResult, Implementation,
+        ListResourcesResult, ListResourcesResultCacheScope, ListToolsResult,
+        ListToolsResultCacheScope, PaginatedRequestParams, ReadResourceRequestParams,
+        ReadResourceResult, ReadResourceResultCacheScope, ResourceUpdatedNotificationParams,
+        RpcError, ServerCapabilities, ServerCapabilitiesResources, ServerCapabilitiesTools,
+        ServerResult, TextResourceContents, Tool,
+    },
+    McpServer, RequestContext, ServerDetails, StdioTransport, ToMcpServerHandler, TransportOptions,
+};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+
+#[macros::mcp_tool(name = "search_docs", description = "Full-text search over the knowledge base")]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct SearchDocsTool { pub query: String }
+
+#[macros::mcp_tool(name = "count_words", description = "Word count of a stored document")]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct CountWordsTool { pub doc: String }
+
+#[macros::mcp_tool(name = "beta_preview", description = "Beta corpus preview (opt-in)")]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct BetaPreviewTool {}
+
+#[macros::mcp_tool(name = "admin_toggle", description = "Enable or disable the beta tool and refresh kb://status")]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct AdminToggleTool { pub enable: bool }
+
+#[macros::mcp_resource(
+    name = "kb_status", uri = "kb://status",
+    title = "KB status", description = "Current corpus state", mime_type = "text/plain"
+)]
+pub struct StatusResource {}
+
+const PAGE_SIZE: usize = 2;
+
+fn catalog(beta_on: bool) -> Vec<Tool> {
+    let mut tools = vec![SearchDocsTool::tool(), CountWordsTool::tool()];
+    if beta_on {
+        tools.push(BetaPreviewTool::tool());
+    }
+    tools
+}
+
+struct KbHandler {
+    beta: AtomicBool,
+}
+
+#[async_trait]
+impl ServerHandler for KbHandler {
+    async fn handle_list_tools_request(
+        &self,
+        params: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ListToolsResult, RpcError> {
+        let all = catalog(self.beta.load(Ordering::Relaxed));
+        let offset = params
+            .as_ref()
+            .and_then(|p| p.cursor.clone())
+            .map(|c| c.parse::<usize>().unwrap_or(0))
+            .unwrap_or(0);
+        let page: Vec<Tool> = all.iter().skip(offset).take(PAGE_SIZE).cloned().collect();
+        let next_cursor = if offset + page.len() < all.len() {
+            Some((offset + page.len()).to_string()) // opaque to the client
+        } else {
+            None
+        };
+        Ok(ListToolsResult {
+            tools: page,
+            // Same list for every caller -> a shared cache may serve it:
+            cache_scope: ListToolsResultCacheScope::Public,
+            result_type: "complete".to_string(),
+            ttl_ms: 300_000, // 5 minutes
+            meta: None,
+            next_cursor,
+        })
+    }
+
+    async fn handle_list_resources_request(
+        &self,
+        _params: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ListResourcesResult, RpcError> {
+        Ok(ListResourcesResult {
+            resources: vec![StatusResource::resource()],
+            cache_scope: ListResourcesResultCacheScope::Public,
+            result_type: "complete".to_string(),
+            ttl_ms: 60_000,
+            meta: None,
+            next_cursor: None,
+        })
+    }
+
+    async fn handle_read_resource_request(
+        &self,
+        params: ReadResourceRequestParams,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ServerResult, RpcError> {
+        if params.uri != StatusResource::resource_uri() {
+            return Err(RpcError::invalid_params()
+                .with_message(format!("unknown resource: {}", params.uri)));
+        }
+        // Per-request freshness, then explicitly re-notified in Part 2:
+        Ok(ReadResourceResult {
+            contents: vec![TextResourceContents {
+                uri: params.uri.clone(),
+                mime_type: Some("text/plain".into()),
+                text: format!("beta={}", self.beta.load(Ordering::Relaxed)),
+                meta: None,
+            }
+            .into()],
+            cache_scope: ReadResourceResultCacheScope::Public,
+            result_type: "complete".to_string(),
+            ttl_ms: 30_000,
+            meta: None,
+        }
+        .into())
+    }
+
+    async fn handle_call_tool_request(
+        &self,
+        params: CallToolRequestParams,
+        _context: &RequestContext,
+        runtime: Arc<dyn McpServer>,
+    ) -> Result<ServerResult, CallToolError> {
+        let result = match params.name.as_str() {
+            "search_docs" | "count_words" => {
+                CallToolResult::text_content(vec!["ok (demo data)".into()])
+            }
+            "beta_preview" if self.beta.load(Ordering::Relaxed) => {
+                CallToolResult::text_content(vec!["beta corpus".into()])
+            }
+            "admin_toggle" => {
+                let args: AdminToggleTool = serde_json::from_value(
+                    params.arguments.clone().unwrap_or_default().into(),
+                )
+                .map_err(CallToolError::new)?;
+                self.beta.store(args.enable, Ordering::Relaxed);
+                // The catalog and the status resource both changed - push:
+                let _ = runtime.notify_tool_list_changed(None).await;
+                let _ = runtime
+                    .notify_resource_updated(ResourceUpdatedNotificationParams {
+                        uri: StatusResource::resource_uri().to_string(),
+                        meta: None,
+                    })
+                    .await;
+                CallToolResult::text_content(vec![format!("beta={}", args.enable).into()])
+            }
+            other => Err(CallToolError::unknown_tool(other.to_string()))?,
+        };
+        Ok(result.into())
+    }
+}
+
+#[tokio::main]
+async fn main() -> SdkResult<()> {
+    let server_details = ServerDetails {
+        server_info: Implementation {
+            name: "kb-mcp".into(),
+            version: "0.1.0".into(),
+            title: None,
+            description: None,
+            icons: vec![],
+            website_url: None,
+        },
+        capabilities: ServerCapabilities {
+            tools: Some(ServerCapabilitiesTools { list_changed: Some(true) }),
+            resources: Some(ServerCapabilitiesResources {
+                subscribe: Some(true),
+                list_changed: Some(true),
+            }),
+            ..Default::default()
+        },
+        instructions: None,
+        meta: None,
+    };
+    let transport = StdioTransport::new(TransportOptions::default())?;
+    let server = server_runtime::create_server(McpServerOptions {
+        server_details,
+        transport,
+        handler: KbHandler { beta: AtomicBool::new(false) }.to_mcp_server_handler(),
+        message_observer: None,
+    });
+    server.start().await
+}
+```
+
+Three correctness rules, all enforced by the runtime:
+
+- `result_type` is a `String` the client parses the envelope with. Servers on this version MUST set it: `"complete"` for normal answers, `"input_required"` only for MRTR turn-arounds ([MRTR tutorial](/docs/tutorials/mrtr-input-required)).
+- Each result has its **own** scope enum - `ListToolsResultCacheScope`, `ListResourcesResultCacheScope`, `ReadResourceResultCacheScope` - all with `Public | Private` variants serialized as `"public"`/`"private"`. They are not interchangeable types.
+- `Public` is a correctness claim, not a hint: the response must contain no per-user data, or go `Private` ([Server Response Caching](/docs/servers/response-caching)).
+
+### The client sees the cache opt-in
+
+The client below is built up piece by piece across Part 1 and Part 2. To keep the snippets short, three things are left implicit and you must supply them: the `client_details` (`ClientDetails`, with `ClientCapabilities::default()`), the `WatcherHandler` struct and its `#[async_trait]` `impl ClientHandler` (only the two overridden methods are shown in Part 2 — add `handle_resource_updated_notification` if you want the `resource updated:` log line shown in the trigger output), and the imports.
+
+`ResponseCacheConfig` activates the runtime's cache (`{ max_entries, default_ttl_ms, max_ttl_ms }`, defaulting to 512 entries and a 24 h clamp; oversized TTLs are clamped, `ttlMs: 0` is never cached, and `default_ttl_ms` is not applied).
+
+```rust
+use rust_mcp_sdk::mcp_client::{client_runtime, ClientRuntime, McpClientOptions, ResponseCacheConfig};
+
+// Cache activation takes a lock that panics on a tokio worker thread, so
+// create the client BEFORE entering the runtime, then drive it from async code:
+fn main() -> SdkResult<()> {
+    let transport = StdioTransport::create_with_server_launch(
+        "./target/debug/kb-server", vec![], None, TransportOptions::default())?;
+    let client = client_runtime::create_client(
+        McpClientOptions::new(client_details, transport, WatcherHandler.to_mcp_client_handler())
+            .with_response_cache(ResponseCacheConfig { max_entries: 256, ..Default::default() }),
+    );
+    tokio::runtime::Runtime::new()?.block_on(run(client))
+}
+
+async fn run(client: std::sync::Arc<ClientRuntime>) -> SdkResult<()> {
+    client.clone().start().await?;
+    // ... everything below, then client.shut_down().await
+}
+```
+
+Pagination is the client's job to enjoy: `request_tool_list(Some(params))` returns one page; the concrete-runtime helpers `list_all_tools` / `list_all_prompts` / `list_all_resources` (and `..._templates`) follow `nextCursor` for you - default cap 64 pages, with cycle detection that errors instead of looping forever:
+
+```rust
+let first_page = client.request_tool_list(None).await?;
+// beta is off, so the catalog is exactly one page: "page 1: 2 tools, cursor None"
+println!("page 1: {} tools, cursor {:?}", first_page.tools.len(), first_page.next_cursor);
+
+let all = client.list_all_tools(None, None).await?; // walks the cursor chain
+println!("catalog: {} tools", all.len());
+```
+
+:::warning Only public, non-zero-TTL responses actually hit today
+The cache stores an entry as private when `cacheScope` is absent, and private entries are served only back to the same authorization principal - which the client derives from a session id that the stateless protocol does not have. In practice **only results explicitly marked `"public"` with `ttlMs > 0` will ever produce a cache hit**; MRTR-bearing requests bypass the cache entirely. This is the documented limitation on [Client Response Caching](/docs/clients/response-caching) - design your TTLs accordingly.
+:::
+
+## Part 2 - Subscriptions keep the cache honest
+
+A cached page and a mutated catalog now disagree until the TTL expires. The fix is the protocol's push channel: the client opens **one** `subscriptions/listen` with a `SubscriptionFilter`, and the server gates every notification against it.
+
+### Client: open the stream, read the ack
+
+`request_subscriptions_listen` represents an open-ended stream. The stdio runtime answers it as soon as the filter is stored (ack first, then the result), while other servers may hold the request open until teardown - so run it in its own task either way ([Subscriptions and listen](/docs/clients/subscriptions-listen)):
+
+```rust
+use rust_mcp_sdk::schema::{RequestMetaObject, SubscriptionFilter, SubscriptionsListenRequestParams};
+
+let listener = {
+    let client = client.clone();
+    tokio::spawn(async move {
+        match client
+            .request_subscriptions_listen(SubscriptionsListenRequestParams {
+                meta: RequestMetaObject::default(),
+                notifications: SubscriptionFilter {
+                    tools_list_changed: Some(true),
+                    prompts_list_changed: None,
+                    resources_list_changed: Some(true),
+                    resource_subscriptions: vec!["kb://status".to_string()],
+                },
+            })
+            .await
+        {
+            Ok(result) => println!(
+                "subscription ended: id {:?}, resultType {}",
+                result.meta.io_modelcontextprotocol_subscription_id, result.result_type
+            ),
+            Err(e) => eprintln!("listen failed: {e}"),
+        }
+    })
+};
+```
+
+The **first message** on the stream must be `notifications/subscriptions/acknowledged`, echoing the subset of the filter the server will honor - types it does not support are simply absent, which is how you detect a half-open subscription:
+
+```rust
+// in WatcherHandler's ClientHandler impl:
+async fn handle_subscriptions_acknowledged_notification(
+    &self,
+    params: SubscriptionsAcknowledgedNotificationParams,
+    _runtime: &dyn McpClient,
+) -> Result<(), RpcError> {
+    println!("ack: tools={:?} resources={:?}",
+        params.notifications.tools_list_changed,
+        params.notifications.resources_list_changed);
+    Ok(())
+}
+
+async fn handle_tool_list_changed_notification(
+    &self,
+    _params: Option<NotificationParams>,
+    _runtime: &dyn McpClient,
+) -> Result<(), RpcError> {
+    println!("tools list changed - cache entry for tools/list dropped");
+    Ok(())
+}
+```
+
+You do not drop the cache entry yourself: the runtime already invalidates `tools/list`, `prompts/list`, `resources/list`, or the single `resources/read` URI when the matching notification arrives ([Client Response Caching](/docs/clients/response-caching)); your handler is for logging, UI, or refetching. Now trigger the loop end to end:
+
+```rust
+// give the server a moment to store the filter (the ack is your cue in a real app):
+tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+let toggle = CallToolRequestParams::new("admin_toggle", RequestMetaObject::default())
+    .with_arguments(serde_json::json!({ "enable": true }).as_object().unwrap().clone());
+// the "ack: ..." line already printed when the subscription opened; now:
+client.call_tool(toggle).await?;
+// -> "tools list changed - cache entry for tools/list dropped"
+// -> "resource updated: kb://status"
+let grown = client.list_all_tools(None, None).await?; // network, not cache: now 3 tools, 2 pages
+assert_eq!(grown.len(), 3);
+```
+
+### Server: mutate, then notify
+
+The mutating branch in `admin_toggle` above calls `runtime.notify_tool_list_changed(None)` and `notify_resource_updated(...)` - and the runtime decides whether either goes anywhere:
+
+- **Filter gating**: with a stored subscription, `notify_*` are dropped unless the matching filter field is `Some(true)`; `notify_resource_updated` matches the URI by **prefix**, so subscribing to `kb://status` also delivers `kb://status/*` ([Subscriptions & Notifications](/docs/servers/subscriptions)).
+- **Stream gating**: subscription-scoped notifications (list-changed, resource-updated) are silently dropped when no `subscriptions/listen` stream is active; request-scoped ones (progress, cancellation, log) always ride the originating request.
+- **Cap**: each listen request may not exceed `DEFAULT_MAX_SUBSCRIPTIONS` (256) resource URIs; the runtime rejects it before your handler runs. The default `handle_subscriptions_listen_request` stores the filter and returns a `SubscriptionsListenResult` whose `_meta` carries the server info and the subscription id - override it to do bookkeeping or to veto filters.
+
+### stdio vs Streamable HTTP delivery
+
+| Transport | Mid-request notifications | Out-of-band (list-changed, resource-updated) |
+| --- | --- | --- |
+| stdio | yes | yes - the client's read loop is persistent; one shared process stream |
+| Streamable HTTP | yes (SSE body of the originating POST) | **only while a `subscriptions/listen` POST is open** - there is no GET stream |
+| SSE (legacy) | yes | yes, on the persistent SSE channel |
+
+The demo above runs over stdio, where everything arrives regardless. Behind [Streamable HTTP](/docs/transports/streamable-http) - which is how you will actually deploy this ([Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http)) - the same code is correct *only if* the listen task stays alive; if it exits, the server drops your notifications rather than queueing them, and your client's cached lists simply age out by TTL.
+
+## Related pages
+
+- [Response Caching (Server)](/docs/servers/response-caching)
+- [Client Response Caching](/docs/clients/response-caching)
+- [Subscriptions & Notifications (Server)](/docs/servers/subscriptions)
+- [Subscriptions and listen (Client)](/docs/clients/subscriptions-listen)
+- [Client Notifications](/docs/clients/notifications)
+- [Discovery](/docs/servers/discovery)

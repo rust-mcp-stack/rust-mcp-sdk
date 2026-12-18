@@ -1,87 +1,103 @@
 ---
 id: tools
 title: Tools
-description: Expose tools to MCP clients
+description: Define and call MCP tools in v2 — the mcp_tool and JsonSchema derives, CallToolResult content blocks, structured output, and CallToolError.
 ---
 
-Tools are the primary way for clients to invoke actions on your server.
+Tools are the workhorses of an MCP server: named, JSON-schema-described functions a client can
+invoke with `tools/call`. Tool *definitions* are data advertised by `tools/list`; tool
+*execution* is plain Rust inside your handler.
 
-## Defining a Tool
+## Defining a tool
 
-Use the `mcp_tool` macro:
+Use the `#[mcp_tool(...)]` macro with `#[derive(JsonSchema)]` on a struct whose fields are the tool
+arguments (documented fields become schema descriptions):
 
 ```rust
-#[macros::mcp_tool(
-    name = "greet",
-    description = "Greet a user by name",
-    destructive_hint = false,
-    idempotent_hint = true,
-    execution(task_support = "optional"),
+use rust_mcp_sdk::macros::{mcp_tool, JsonSchema};
+
+#[mcp_tool(
+    name = "say_hello",
+    title = "Say hello",
+    description = "Greets a person by name",
+    read_only_hint = true,
+    icons = [(src = "https://example.com/hello.png", mime_type = "image/png")],
 )]
-#[derive(Debug, serde::Deserialize, serde::Serialize, macros::JsonSchema)]
-pub struct GreetTool {
-    pub name: String,
-    pub greeting: Option<String>,
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct SayHelloTool {
+    /// The name of the person to greet.
+    name: String,
 }
 ```
 
-## Listing Tools
+The derive generates the input schema; `SayHelloTool::tool()` returns the `Tool` definition you put
+into `ListToolsResult`, and `SayHelloTool::tool_name()` returns the registered name for comparisons
+and routing.
 
-Override the handler method to return your tools:
+Group tools with `tool_box!` and dispatch with `TryFrom`:
 
 ```rust
-async fn handle_list_tools_request(
-    &self, _request: Option<PaginatedRequestParams>, _runtime: Arc<dyn McpServer>,
-) -> Result<ListToolsResult, RpcError> {
-    Ok(ListToolsResult {
-        tools: vec![GreetTool::tool()],
-        meta: None, next_cursor: None,
-    })
+use rust_mcp_sdk::tool_box;
+tool_box!(GreetingTools, [SayHelloTool, SayGoodbyeTool]);
+
+// in handle_call_tool_request — TryFrom already yields a CallToolError
+// (unknown_tool / invalid_arguments) on mismatch:
+let tool_params = GreetingTools::try_from(params)?;
+match tool_params {
+    GreetingTools::SayHelloTool(t) => t.call_tool(),
+    GreetingTools::SayGoodbyeTool(t) => t.call_tool(),
 }
 ```
 
-## Calling a Tool
+## Returning results
+
+`handle_call_tool_request` returns `Result<ServerResult, CallToolError>`. Build a `CallToolResult`
+with its constructors — all of them set `result_type: "complete"` for you:
 
 ```rust
-async fn handle_call_tool_request(
-    &self, params: CallToolRequestParams, _runtime: Arc<dyn McpServer>,
-) -> Result<CallToolResult, CallToolError> {
-    if params.name == "greet" {
-        let args: GreetTool = serde_json::from_value(params.arguments.unwrap_or_default())
-            .map_err(CallToolError::from_message)?;
-        Ok(CallToolResult::text_content(vec![TextContent::new(
-            format!("Hello, {}!", args.name),
-            None,
-            None,
-        )]))
-    } else {
-        Err(CallToolError::unknown_tool(params.name))
-    }
-}
+use rust_mcp_sdk::schema::{CallToolResult, ContentBlock};
+use serde_json::Map;
+
+// text (String and &str convert into TextContent)
+Ok(ServerResult::from(CallToolResult::text_content(vec![
+    "Hello, Ada!".into(),
+])))
+
+// mixed content, structured output, and a per-result meta override
+let mut structured = Map::new();
+structured.insert("greeting".into(), serde_json::json!("Hello, Ada!"));
+let result = CallToolResult::from_content(vec![
+    ContentBlock::text_content("Hello, Ada!".to_string()),
+    ContentBlock::image_content(base64_png, "image/png".to_string()),
+])
+.with_structured_content(structured)
+.add_content(ContentBlock::resource_link(link));
+Ok(ServerResult::from(result))
 ```
 
-## Advertise the Capability
+`ContentBlock` covers `text_content`, `image_content`, `audio_content`, `resource_link`, and
+`embedded_resource`. `structured_content` pairs with an `output_schema` on your `Tool` definition so
+clients can parse results without scraping text.
 
-Tools are only visible to clients if the `tools` capability is set in `ServerCapabilities` when building your `InitializeResult`:
+## Errors
 
-```rust
-capabilities: ServerCapabilities {
-    tools: Some(ServerCapabilitiesTools::default()),
-    ..Default::default()
-},
-```
+Return `Err(CallToolError::...)` to report a failed call: the runtime converts it into a
+`CallToolResult` with `is_error: Some(true)` and the message as text content — a tool failure is
+*not* a JSON-RPC error. Constructors: `CallToolError::unknown_tool(name)`,
+`invalid_arguments(name, msg)`, `from_message(msg)`, or `CallToolError::new(anyhow_error)`.
+Reserve `RpcError` (via the [_core handler_](/docs/servers/server-handler-core) or the
+MRTR handler) for protocol-level failures.
 
-See [Quickstart](/docs/getting-started/quickstart) for the full server setup.
+:::tip
+Set `capabilities.tools = Some(ServerCapabilitiesTools { list_changed })` in `ServerDetails` and
+notify list changes with `runtime.notify_tool_list_changed()` once a client subscribes — see
+[Subscriptions](/docs/servers/subscriptions).
+:::
 
-## Task Support for Long-Running Tools
+## Related pages
 
-For tools that take a long time, enable `task_support`:
-
-```rust
-#[mcp_tool(name = "long_task", execution(task_support = "optional"))]
-pub struct LongTask {
-    pub duration_secs: u64,
-}
-```
-
-When `task_support` is enabled and a client requests task-augmented execution, your handler can create a task and return a reference the client polls for completion - see [Tasks](/docs/servers/tasks).
+- [ServerHandler Trait](/docs/servers/server-handler)
+- [Response Caching](/docs/servers/response-caching)
+- [Header Validation](/docs/servers/header-validation)
+- [Mid-Request Turn-Around](/docs/servers/mrtr)
+- [Getting Started: Add a Tool](/docs/getting-started/add-a-tool)

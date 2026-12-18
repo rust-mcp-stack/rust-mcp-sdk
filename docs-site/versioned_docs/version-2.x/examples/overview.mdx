@@ -1,0 +1,35 @@
+---
+id: overview
+title: Examples Overview
+description: Ready-to-run MCP server, client, auth and BYO-server examples
+---
+
+The v2 examples mirror the MCP **2026-07-28** stateless protocol and live in four crates.
+
+## Categories
+
+| Category | Crate | Pages |
+|---|---|---|
+| Servers (stdio, Streamable HTTP, core variants, health) | `rust-mcp-sdk` | [Quick Start Server (Stdio)](/docs/examples/servers/quick-start-server-stdio) · [Quick Start Server (Streamable HTTP)](/docs/examples/servers/quick-start-streamable-http) · [Hello World Server (Stdio)](/docs/examples/servers/hello-world-mcp-server-stdio) · [Hello World Server (Stdio Core)](/docs/examples/servers/hello-world-mcp-server-stdio-core) · [Hello World Server (Streamable HTTP)](/docs/examples/servers/hello-world-server-streamable-http) · [Hello World Server (Streamable HTTP Core)](/docs/examples/servers/hello-world-server-streamable-http-core) · [Streamable HTTP Health Check](/docs/examples/servers/streamable-http-healthcheck) |
+| Clients (stdio, Streamable HTTP, legacy SSE, core variants) | `rust-mcp-sdk` | [Quick Start Client](/docs/examples/clients/quick-start-client-stdio) · [Simple Client (Stdio)](/docs/examples/clients/simple-mcp-client-stdio) · [Simple Client (Stdio Core)](/docs/examples/clients/simple-mcp-client-stdio-core) · [Simple Client (SSE Legacy)](/docs/examples/clients/simple-mcp-client-sse) · [Simple Client (SSE Legacy Core)](/docs/examples/clients/simple-mcp-client-sse-core) · [Simple Client (Streamable HTTP)](/docs/examples/clients/simple-mcp-client-streamable-http) · [Simple Client (Streamable HTTP Core)](/docs/examples/clients/simple-mcp-client-streamable-http-core) |
+| Auth | `rust-mcp-sdk`, `rust-mcp-extra` | [Server OAuth](/docs/examples/auth/server-oauth-remote) · [Client OAuth](/docs/examples/auth/client-oauth) · [Keycloak](/docs/examples/auth/keycloak) · [WorkOS](/docs/examples/auth/workos) · [Scalekit](/docs/examples/auth/scalekit) |
+| BYO-server | `rust-mcp-axum`, `rust-mcp-actix` | [BYO Server (Axum)](/docs/examples/byo-server/axum) · [BYO Server (Actix)](/docs/examples/byo-server/actix) |
+
+## Running examples
+
+```bash
+git clone https://github.com/rust-mcp-stack/rust-mcp-sdk.git
+cd rust-mcp-sdk
+# The repo is a virtual workspace, so always pass -p; example names match file names
+cargo run --example hello-world-mcp-server-stdio -p rust-mcp-sdk
+```
+
+No extra `--features` are needed — the required features are enabled by default. The `rust-mcp-extra` auth examples (`keycloak-auth`, `workos-auth`, `scalekit-auth`) read provider settings from environment variables; see their pages.
+
+## Shared modules
+
+Server and client examples import `examples/common/`: shared `ExampleServerHandler` / `ExampleClientHandler` (and `-core`) implementations, `InquiryUtils` interactive queries, observers, and tracing setup. `-core` examples dispatch raw messages through `ServerHandlerCore` / `ClientHandlerCore` instead of typed handlers.
+
+## Pairing
+
+Client examples target `@modelcontextprotocol/server-everything` (launched directly over stdio; SSE/HTTP variants expect it on port 3001). SDK server examples listen on port 8080 (`mcp-server-oauth-remote` and the `rust-mcp-extra` servers on 3000) and pair naturally with [MCP Inspector](/docs/deployment/mcp-inspector), or with the SDK HTTP clients when you point the URL at them. The two quick-start pages are the server/client pair from the [Quickstart](/docs/getting-started/quickstart) guide.

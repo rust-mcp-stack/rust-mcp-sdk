@@ -1,30 +1,83 @@
 ---
 id: tool-box
-title: tool_box!
-description: Organize multiple tools into an enum
+title: ToolBox
+description: The tool_box! macro — generate a dispatch enum over mcp_tool structs with TryFrom<CallToolRequestParams>
 ---
 
-The `tool_box!` macro generates an enum from multiple tool structs, simplifying dispatch.
+`tool_box!` is a `macro_rules!` macro exported from the `rust-mcp-sdk` crate root (it does not
+require the `macros` feature). It bundles several `#[mcp_tool]` structs into one enum so your
+`tools/list` and `tools/call` handlers stay a short `match` instead of a chain of name comparisons.
+
+## Syntax
 
 ```rust
+use rust_mcp_sdk::tool_box;
+
 tool_box!(GreetingTools, [SayHelloTool, SayGoodbyeTool]);
+```
 
-// Get all tool definitions
-let tools: Vec<Tool> = GreetingTools::tools();
+The listed types must be annotated with
+[`#[mcp_tool]`](/docs/macros/mcp-tool) and derive `serde::Deserialize`.
 
-// Dispatch in handler
+## What it generates
+
+- `pub enum GreetingTools { SayHelloTool(SayHelloTool), SayGoodbyeTool(SayGoodbyeTool) }` —
+  one variant per tool, deriving `Debug`
+- `GreetingTools::tools() -> Vec<Tool>` — collects each tool's `tool()` definition for
+  `tools/list` responses
+- `GreetingTools::tool_name(&self) -> String` — the name of the variant's tool
+- `impl TryFrom<CallToolRequestParams> for GreetingTools` — matches `params.name` against each
+  tool's name and deserializes `params.arguments` into the variant's struct
+
+The conversion is error-aware:
+
+- A missing `arguments` field is treated as an empty object, so parameter-less tools
+  (empty structs) decode cleanly — the spec allows callers to omit `arguments`.
+- Deserialization failure returns `CallToolError::new(...)` (an MCP tool error, reported as
+  `isError` on the result, not a protocol error).
+- An unknown name returns `CallToolError::unknown_tool(...)`.
+
+## Dispatch pattern
+
+The pattern used throughout the SDK examples
+([`examples/common/tools.rs`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-sdk/examples)
+and the conformance server's `src/tools.rs`) is a `call_tool` method per tool plus one `match`:
+
+```rust
+use rust_mcp_sdk::schema::{schema_utils::CallToolError, ServerResult};
+
 async fn handle_call_tool_request(
-    &self, params: CallToolRequestParams, _runtime: Arc<dyn McpServer>,
-) -> Result<CallToolResult, CallToolError> {
-    let tool: GreetingTools = GreetingTools::try_from(params)?;
-
+    &self,
+    params: CallToolRequestParams,
+    _context: &RequestContext,
+    _runtime: std::sync::Arc<dyn McpServer>,
+) -> Result<ServerResult, CallToolError> {
+    let tool = GreetingTools::try_from(params)?;
     match tool {
-        GreetingTools::SayHelloTool(t) => t.call_tool(),
-        GreetingTools::SayGoodbyeTool(t) => t.call_tool(),
+        GreetingTools::SayHelloTool(t) => Ok(t.call_tool()?.into()),
+        GreetingTools::SayGoodbyeTool(t) => Ok(t.call_tool()?.into()),
     }
 }
 ```
 
-The generated enum implements `TryFrom<CallToolRequestParams>` and provides a `tools()` method that returns all tool definitions.
+And in `handle_list_tools_request`:
 
-See the `rust-mcp-filesystem` project for a real-world example with many tools.
+```rust
+Ok(ListToolsResult {
+    tools: GreetingTools::tools(),
+    // ...
+})
+```
+
+:::tip
+`tool_box!` only covers `tools/list` and the decode half of `tools/call`. Validation of decoded
+values and the actual work stay in your `call_tool` methods, where `CallToolError` becomes a
+tool-level error the model can see and react to.
+:::
+
+## Related pages
+
+- [mcp_tool](/docs/macros/mcp-tool)
+- [Tools (server side)](/docs/servers/tools)
+- [JsonSchema derive](/docs/macros/json-schema)
+- [Macros Overview](/docs/macros/overview)

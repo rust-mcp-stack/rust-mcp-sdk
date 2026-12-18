@@ -1,0 +1,60 @@
+---
+id: rust-mcp-extra
+title: "rust-mcp-extra"
+description: The companion crate with ready-made OAuth providers, the generic token verifier, and ID generators
+---
+
+`rust-mcp-extra` (version 2.x) is the official companion crate to `rust-mcp-sdk`. Everything it provides is optional — the core SDK defines the `AuthProvider` and `OauthTokenVerifier` traits, and this crate ships the concrete implementations you would otherwise write yourself.
+
+```toml
+[dependencies]
+rust-mcp-sdk = "2.0.0"
+rust-mcp-axum = "2.0.0"
+rust-mcp-extra = "2.0.0"
+```
+
+The default feature set is `["auth", "nano_id", "snowflake_id", "random_62_id", "time_64_id"]`. The `auth` feature pulls in the discovery/JWK-fetching stack (`url`, `reqwest`, `async-lock`, …) and enables both modules below.
+
+## auth_provider
+
+Three drop-in `AuthProvider` implementations, each configurable with its own options struct and usable with `AxumServerOptions::auth` / `ActixServerOptions::auth`:
+
+- [Keycloak](/docs/auth/providers/keycloak) — `KeycloakAuthProvider`, adds client-credential-backed introspection when you supply `client_id`/`client_secret`.
+- [WorkOS AuthKit](/docs/auth/providers/workos) — `WorkOsAuthProvider`, fixed AuthKit `/oauth2/*` endpoints, JWKs + UserInfo verification.
+- [Scalekit](/docs/auth/providers/scalekit) — `ScalekitAuthProvider`, per-resource discovery, async constructor.
+
+All three build their metadata documents with the SDK's `AuthMetadataBuilder` and delegate token checks to the verifier below. The shared `resolve_audience` helper implements the default: audience validation is **on**, pinned to `mcp_server_url`, unless `disable_audience_validation` says otherwise.
+
+## token_verifier
+
+`GenericOauthTokenVerifier` is the reusable `OauthTokenVerifier` that backs the providers, and is also the right starting point for [custom verification](/docs/auth/server-auth/token-verification). Configured via `TokenVerifierOptions`:
+
+| Option | Behavior (verified in source) |
+|--------|------------------------------|
+| `strategies` | Ordered list of `VerificationStrategies::JWKs { jwks_uri }`, `Introspection`, `UserInfo` |
+| `validate_audience` | `Option<Audience>`; `None` or set value is enforced on every token |
+| `validate_issuer` | `Option<String>` exact issuer match |
+| `cache_capacity` | In-memory JWT cache for remote checks (default 1 000 entries; remote revalidation at most once per 15 min per token) |
+
+`with_allowed_algorithms` lets you narrow the JWT algorithm allowlist; by default the asymmetric set only (HS\* is excluded to prevent algorithm-confusion).
+
+## id_generator
+
+Four generators implementing the SDK's `IdGenerator<T>` trait (`fn generate(&self) -> T`, generic over any `T: From<String>`): `NanoIdGenerator::new(size)`, `SnowflakeIdGenerator::new(machine_id)`, `RandomBase62Generator::new(size)`, and `TimeBase64Generator::new(prefix)`. Each sits behind its own default feature.
+
+:::note Not needed for sessions
+Protocol 2026-07-28 servers are stateless, so no id generator is needed for session ids. These remain handy for your own correlation, job, or resource identifiers.
+:::
+
+## What is *not* in this crate
+
+There is no `SessionStore` or `EventStore` — the stateless protocol has nothing to store. The `http_adaptors` module is an empty placeholder with no public items; converting between `http` types and framework types is done by the SDK's `mcp_http` `Generic*` types.
+
+## Related pages
+
+- [Keycloak](/docs/auth/providers/keycloak)
+- [WorkOS AuthKit](/docs/auth/providers/workos)
+- [Scalekit](/docs/auth/providers/scalekit)
+- [Token Verification](/docs/auth/server-auth/token-verification)
+- [Choosing an Auth Approach](/docs/auth/choosing)
+- [Add OAuth to Your Server](/docs/tutorials/add-oauth-to-your-server)

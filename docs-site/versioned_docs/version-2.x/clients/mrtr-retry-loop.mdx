@@ -1,0 +1,102 @@
+---
+id: mrtr-retry-loop
+title: MRTR Retry Loop
+description: How the client runtime drives Multi Round-Trip Requests (SEP-2322) automatically, and how to drive them manually
+---
+
+Multi Round-Trip Requests (MRTR, SEP-2322) are how a server reaches the client mid-call. A server that needs something — user input, roots, a sampled completion — replies with `resultType: "input_required"` instead of holding the connection open. The client satisfies the embedded requests and **resends the original request** with the answers attached. Elicitation, sampling, and roots are not standalone RPCs on this protocol version; they exist only embedded in, and answered through, three methods:
+
+- `tools/call`
+- `prompts/get`
+- `resources/read`
+
+## The wire protocol
+
+An `input_required` result (`InputRequiredResult`) contains:
+
+- `input_requests: Option<InputRequests>` — `InputRequests` wraps a `BTreeMap<String, InputRequest>`; keys are server-assigned, values are one of `CreateMessageRequest | ListRootsRequest | ElicitRequest`
+- `request_state: Option<String>` — an opaque blob the server needs to resume its work
+- `result_type: String` — must be `"input_required"`
+
+The retry then carries `input_responses` (same keys, mapped to `CreateMessageResult | ListRootsResult | ElicitResult`) and the unchanged `request_state` inside the params object, which is why `CallToolRequestParams`, `GetPromptRequestParams`, and `ReadResourceRequestParams` all have those two fields. `requestState` is attacker-controllable data — the SDK treats it as opaque on the client and never parses it; only the issuing server decodes it (and server implementors should sign it — see `RequestStateCodec` on the server side).
+
+## The auto-driver
+
+`ClientRuntime` exposes retrying variants of all three methods:
+
+```rust
+let result = client.call_tool(params).await?;   // tools/call
+let prompt = client.get_prompt(params).await?;  // prompts/get
+let resource = client.read_resource(params).await?; // resources/read
+```
+
+Each round is capped at 30 seconds, and the loop runs at most **10 rounds**; exhausting the rounds yields `MRTR: exceeded maximum rounds (10)`, while overrunning a single round's 30 seconds surfaces as a request-timeout error. Internally, for every input request the driver synthesizes a `ServerJsonrpcRequest` (with the map key as the JSON-RPC id), hands it to your `ClientHandler`, and maps the reply into `InputResponses`. So your elicitation/sampling/roots handlers fire *only* while an auto-driver is in flight.
+
+The result-side validation is strict: a `CallToolResult` whose `result_type` is not `"complete"`, an `InputRequiredResult` without `"input_required"`, or a missing `inputRequests` all abort with an error (`Invalid resultType …`, `InputRequiredResult with no inputRequests`).
+
+Note the naming trap: the `McpClient` **trait** methods `request_tool_call`, `request_prompt`, `request_resource_read` are single-shot — calling them through `&dyn McpClient` gets you no retry. The auto-drivers are inherent methods on the concrete `ClientRuntime`.
+
+## Manual loop
+
+For full control, use the `_once` variants that return the raw `ServerResult` and run your own loop:
+
+```rust
+use rust_mcp_sdk::{error::SdkResult, schema::*, McpClient};
+
+async fn manual_call(
+    client: &dyn McpClient,
+    mut params: CallToolRequestParams,
+) -> SdkResult<CallToolResult> {
+    loop {
+        match client.request_tool_call_once(params.clone()).await? {
+            ServerResult::CallToolResult(done) => return Ok(done),
+            ServerResult::InputRequiredResult(pending) => {
+                let requests = pending.input_requests.ok_or_else(|| {
+                    RpcError::invalid_params().with_message("no inputRequests".to_string())
+                })?;
+
+                // Fulfil each embedded request yourself:
+                let mut responses = InputResponses(std::collections::BTreeMap::new());
+                for (key, req) in requests.0 {
+                    let answer = match req {
+                        InputRequest::ElicitRequest(elicit) => {
+                            // params is an enum: FormParams(..) or UrlParams(..), each with a message.
+                            let _message = match &elicit.params {
+                                ElicitRequestParams::FormParams(p) => &p.message,
+                                ElicitRequestParams::UrlParams(p) => &p.message,
+                            }; // render UI…
+                            InputResponse::ElicitResult(ElicitResult {
+                                action: ElicitResultAction::Accept,
+                                content: None,
+                            })
+                        }
+                        other => return Err(RpcError::method_not_found()
+                            .with_message(format!("cannot fulfil {other:?}")).into()),
+                    };
+                    responses.0.insert(key, answer);
+                }
+
+                params = params.with_input_responses(responses);
+                if let Some(state) = pending.request_state {
+                    params = params.with_request_state(state);
+                }
+            }
+            other => Err(RpcError::internal_error()
+                .with_message(format!("unexpected result: {other:?}")))?,
+        }
+    }
+}
+```
+
+:::tip
+The manual loop above has no round or time cap — add your own bound, mirroring the runtime's 10-round/30-second limits, or a misbehaving server can spin you forever.
+:::
+
+## Related pages
+
+- [Elicitation](/docs/clients/elicitation)
+- [Sampling](/docs/clients/sampling)
+- [Roots](/docs/clients/roots)
+- [Tools](/docs/clients/tools)
+- [Server MRTR](/docs/servers/mrtr)
+- [MRTR Tutorial](/docs/tutorials/mrtr-input-required)

@@ -1,0 +1,63 @@
+---
+id: pkce
+title: PKCE
+description: Proof Key for Code Exchange in the MCP OAuth client (RFC 7636, S256)
+---
+
+OAuth 2.1 mandates PKCE for the authorization-code grant: the client commits to a random secret before the user authorizes, and proves knowledge of it when exchanging the code. That closes the interception window for installed and CLI-based MCP clients that register a loopback `redirect_uri`.
+
+## Generating the parameters
+
+```rust
+use rust_mcp_sdk::auth::generate_pkce_params;
+
+let pkce = generate_pkce_params();
+// pkce.code_verifier   -> keep locally, use at token exchange
+// pkce.code_challenge  -> send in the /authorize request
+```
+
+`generate_pkce_params` (in `auth/client_auth/pkce.rs`) returns a `PkceParams { code_verifier, code_challenge }`:
+
+- The **verifier** is a 43-character unpadded base64url string derived from SHA-256 over a fresh UUID v4 mixed with the current nanosecond timestamp; it sits inside the 43–128 character range RFC 7636 requires.
+- The **challenge** is `BASE64URL(SHA256(verifier))`, unpadded, base64url alphabet (verified: no `=`, `+`, or `/` characters).
+- **Only `S256` is used.** The SDK never emits `code_challenge_method=plain` — `build_authorization_url` always sets `S256`, and the metadata builder's default advertises `code_challenge_methods_supported: ["S256"]`.
+
+## Using them in the flow
+
+If you drive the flow through `McpAuthClient`, PKCE is wired for you:
+
+```rust
+use rust_mcp_sdk::auth::{generate_pkce_params, McpAuthConfig};
+
+let auth = McpAuthConfig::builder()
+    .server_url("https://mcp.example.com/mcp")
+    .redirect_uri("http://127.0.0.1:8000/callback")
+    .build()?;
+
+let pkce = generate_pkce_params();
+
+// 1. Authorization URL includes code_challenge + code_challenge_method=S256
+let url = auth.build_authorization_url(&pkce, Some("mcp"), None).await?;
+
+// 2. After the redirect, validate iss (SEP-2468) then exchange the code:
+auth.validate_authorization_response_iss(iss).await?;
+let token = auth.complete_authorization_code_flow(code, &pkce.code_verifier).await?;
+```
+
+`complete_authorization_code_flow` sends `grant_type=authorization_code` with `code`, the same `redirect_uri`, and `code_verifier`. If you need the raw grant, the same thing is available as `GrantType::AuthorizationCodePkce { code, redirect_uri, code_verifier }` passed to `exchange_token`.
+
+:::warning Keep the verifier with the challenge
+The verifier must survive from the authorization redirect until the token exchange — in an async CLI or GUI app, hold both in the same state object you parked before opening the browser. If your client round-trips through processes, store them together with your `state` value.
+:::
+
+## Server side
+
+On the resource-server side there is no PKCE work to do: the IdP enforces the challenge and the SDK verifies the resulting token. When you hand-build metadata with `AuthMetadataBuilder`, `code_challenge_methods_supported` defaults to `["S256"]` and `grant_types_supported` to `authorization_code` + `refresh_token`, matching what MCP clients expect.
+
+## Related pages
+
+- [Client OAuth Flow](/docs/auth/client-auth/oauth-flow)
+- [Issuer Binding & Strict `iss` Validation](/docs/auth/server-auth/issuer-binding)
+- [Client Auth Config](/docs/auth/client-auth/client-config)
+- [Token Store](/docs/auth/client-auth/token-store)
+- [Authentication Overview](/docs/auth/overview)

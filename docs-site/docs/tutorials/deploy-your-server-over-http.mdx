@@ -1,7 +1,7 @@
 ---
 id: deploy-your-server-over-http
 title: Deploy Your Server over HTTP
-description: Production-ready Streamable HTTP with resumability, health checks, and SSE fallback
+description: Put your stdio MCP server behind Streamable HTTP with Axum or Actix - turnkey main, DNS rebinding, health checks, TLS at the proxy, stateless scaling, and curl smoke tests
 ---
 
 import Tabs from '@theme/Tabs';
@@ -9,183 +9,133 @@ import TabItem from '@theme/TabItem';
 
 # Deploy Your Server over HTTP
 
-Stdio is great for local tools. For remote access, multiple concurrent clients, load balancers, and observability - you need **Streamable HTTP**.
+Stdio ties your server to whoever launched the process. To reach agents across a network - or the public internet - you put the same `ServerHandler` behind **Streamable HTTP**, where every JSON-RPC message is its own `POST`. Because protocol 2026-07-28 is stateless, this is genuinely boring infrastructure: no session to replicate, no resume token, no reconnect dance. One `hello-mcp` handler from [Build Your First MCP Server](/docs/tutorials/build-your-first-mcp-server), two backend crates, done.
 
-This tutorial covers both backends (Axum and Actix-web) with tabs. The handler code is identical, only `main()` changes.
-
-**What you'll build:** the weather server from [Build Your First MCP Server](/docs/tutorials/build-your-first-mcp-server), served over Streamable HTTP with resumability, health checks, and SSE fallback for older clients. Any handler works - the steps below apply to whatever server you already have.
-
-**Prerequisites:** a working server (from [Quickstart](/docs/getting-started/quickstart) or [Server tutorial](/docs/tutorials/build-your-first-mcp-server)).
-
-## Step 1 - Pick your backend
-
-<Tabs groupId="backend">
-<TabItem value="axum" label="Axum" default>
-
-```bash
-cargo add rust-mcp-axum
-```
-
-Axum is our recommended backend - it's the async ecosystem default, well-tested, and has excellent middleware support.
-
-</TabItem>
-<TabItem value="actix" label="Actix-web">
-
-```bash
-cargo add rust-mcp-actix
-```
-
-Actix-web is battle-tested in production. Use it if your org already runs Actix or if you need its actor-based concurrency model.
-
-</TabItem>
-</Tabs>
-
-:::note[Same API shape]
-Both backends expose the exact same API shape (`XxxServerOptions`, `create_xxx_server`). Switching between them is a one-line change in `main()` - your `ServerHandler` code never needs to change.
+:::info One small refactor first
+Move the handler section of the tutorial server from `src/main.rs` into `src/lib.rs` (`cargo new` projects can do both), so the stdio binary and this HTTP binary share it via `use hello_mcp::HelloMcpHandler;`. Nothing else changes.
 :::
 
-## Step 2 - Configure the server
-
-The production bits live in the options struct: an **event store** for resumability, a **health endpoint** for load balancers, **SSE fallback** for older clients, and **DNS rebinding protection**.
-
 <Tabs groupId="backend">
-<TabItem value="axum" label="Axum" default>
+<TabItem value="axum" label="Axum (recommended)" default>
 
-```rust title="src/main.rs"
-mod tools;
-mod handler;
+Add to `Cargo.toml` (the `rust-mcp-sdk` dependency stays):
 
+```toml
+rust-mcp-axum = { version = "2.0.0", features = ["ssl"] }
+```
+
+The turnkey binary - your handler is unchanged; only `main` differs. Note the real crate name is `rust-mcp-axum` (repository samples use a shorter dev alias):
+
+```rust title="src/bin/http-server.rs"
+use hello_mcp::HelloMcpHandler; // the tutorial server's handler
 use rust_mcp_axum::{create_axum_server, AxumServerOptions};
 use rust_mcp_sdk::{
-    ToMcpServerHandler,
-    error::SdkResult,
-    event_store::InMemoryEventStore,
     mcp_http::DnsRebindingOptions,
-    schema::{
-        Implementation, InitializeResult, ProtocolVersion, ServerCapabilities,
-        ServerCapabilitiesTools,
-    },
+    schema::{Implementation, ServerCapabilities, ServerCapabilitiesTools},
+    ServerDetails, ToMcpServerHandler,
 };
-use std::sync::Arc;
-
-use handler::WeatherHandler;
 
 #[tokio::main]
-async fn main() -> SdkResult<()> {
-    // server name, version and capabilities
-    let server_details = InitializeResult {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let server_details = ServerDetails {
         server_info: Implementation {
-            name: "weather-mcp".into(),
-            version: "1.0.0".into(),
-            description: Some("A weather server with current conditions and forecasts".into()),
+            name: "hello-rust-mcp".into(),
+            version: "0.1.0".into(),
+            title: None,
+            description: None,
             icons: vec![],
             website_url: None,
-            title: Some("Weather MCP Server".into()),
         },
         capabilities: ServerCapabilities {
-            tools: Some(ServerCapabilitiesTools::default()),
+            tools: Some(ServerCapabilitiesTools { list_changed: Some(true) }),
             ..Default::default()
         },
-        protocol_version: ProtocolVersion::V2025_11_25.into(),
         instructions: None,
         meta: None,
     };
 
-    // instantiate our custom handler for handling MCP messages
-    let handler = WeatherHandler {};
-
-    // create the MCP server
     let server = create_axum_server(
         server_details,
-        handler.to_mcp_server_handler(),
+        HelloMcpHandler.to_mcp_server_handler(),
         AxumServerOptions {
-            host: "127.0.0.1".into(),
+            host: "0.0.0.0".into(),
             port: 8080,
-            // ── Production features ──
-            // Resumability: clients can reconnect and replay missed events
-            event_store: Some(Arc::new(InMemoryEventStore::default())),
-            // Health check endpoint for load balancers / orchestration
             health_endpoint: Some("/health".into()),
-            // Backward compatibility with older SSE-only clients
-            sse_support: true,
-            // DNS rebinding protection (protection itself is on by default)
             dns_rebinding: DnsRebindingOptions {
-                allowed_hosts: Some(vec!["127.0.0.1:8080".into()]),
-                ..Default::default()
+                dns_rebinding_protection: true,
+                // the smoke tests below hit 127.0.0.1; in production list your
+                // real domain instead, e.g. ["mcp.example.com"]
+                allowed_hosts: Some(vec!["127.0.0.1:8080".into(), "localhost:8080".into()]),
+                // enforce Origin only if browser-based clients call your server;
+                // non-browser clients (curl included) send no Origin
+                allowed_origins: None,
             },
+            // legacy SSE transport: only enable if you must serve old clients
+            sse_support: false,
+            // plain JSON responses make the curl smoke tests below easiest
+            enable_json_response: Some(true),
             ..Default::default()
         },
     );
-
     server.start().await?;
     Ok(())
 }
 ```
 
 </TabItem>
-<TabItem value="actix" label="Actix-web">
+<TabItem value="actix" label="Actix">
 
-```rust title="src/main.rs"
-mod tools;
-mod handler;
+```toml
+rust-mcp-actix = { version = "2.0.0", features = ["ssl"] }
+```
 
+Identical shape, `create_actix_server` + `ActixServerOptions` (same field names as the table below). The `use hello_mcp::HelloMcpHandler;` import and the `server_details` construction are identical to the Axum tab above — only the backend call changes:
+
+```rust title="src/bin/http-server.rs"
+use hello_mcp::HelloMcpHandler;
 use rust_mcp_actix::{create_actix_server, ActixServerOptions};
 use rust_mcp_sdk::{
-    ToMcpServerHandler,
-    error::SdkResult,
-    event_store::InMemoryEventStore,
     mcp_http::DnsRebindingOptions,
-    schema::{
-        Implementation, InitializeResult, ProtocolVersion, ServerCapabilities,
-        ServerCapabilitiesTools,
-    },
+    schema::{Implementation, ServerCapabilities, ServerCapabilitiesTools},
+    ServerDetails, ToMcpServerHandler,
 };
-use std::sync::Arc;
-
-use handler::WeatherHandler;
 
 #[tokio::main]
-async fn main() -> SdkResult<()> {
-    // server name, version and capabilities
-    let server_details = InitializeResult {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let server_details = ServerDetails {
         server_info: Implementation {
-            name: "weather-mcp".into(),
-            version: "1.0.0".into(),
-            description: Some("A weather server with current conditions and forecasts".into()),
+            name: "hello-rust-mcp".into(),
+            version: "0.1.0".into(),
+            title: None,
+            description: None,
             icons: vec![],
             website_url: None,
-            title: Some("Weather MCP Server".into()),
         },
         capabilities: ServerCapabilities {
-            tools: Some(ServerCapabilitiesTools::default()),
+            tools: Some(ServerCapabilitiesTools { list_changed: Some(true) }),
             ..Default::default()
         },
-        protocol_version: ProtocolVersion::V2025_11_25.into(),
         instructions: None,
         meta: None,
     };
 
-    // instantiate our custom handler for handling MCP messages
-    let handler = WeatherHandler {};
-
-    // create the MCP server
     let server = create_actix_server(
         server_details,
-        handler.to_mcp_server_handler(),
+        HelloMcpHandler.to_mcp_server_handler(),
         ActixServerOptions {
-            host: "127.0.0.1".into(),
+            host: "0.0.0.0".into(),
             port: 8080,
-            event_store: Some(Arc::new(InMemoryEventStore::default())),
             health_endpoint: Some("/health".into()),
-            sse_support: true,
             dns_rebinding: DnsRebindingOptions {
-                allowed_hosts: Some(vec!["127.0.0.1:8080".into()]),
-                ..Default::default()
+                dns_rebinding_protection: true,
+                allowed_hosts: Some(vec!["127.0.0.1:8080".into(), "localhost:8080".into()]),
+                allowed_origins: None,
             },
+            sse_support: false,
+            enable_json_response: Some(true),
             ..Default::default()
         },
     );
-
     server.start().await?;
     Ok(())
 }
@@ -194,64 +144,109 @@ async fn main() -> SdkResult<()> {
 </TabItem>
 </Tabs>
 
-:::note[Any handler works]
-The snippets use the `WeatherHandler` from the previous tutorial, but nothing here is weather-specific - point `create_xxx_server()` at any `ServerHandler` implementation.
-:::
+## What the backend serves
 
-## Step 3 - Run it
+| Route | Behavior |
+| --- | --- |
+| `POST /mcp` | every request: MCP JSON-RPC over Streamable HTTP (path from `custom_streamable_http_endpoint`) |
+| `GET /mcp`, `DELETE /mcp` | **405** by design - no session to resume or tear down in 2026-07-28 |
+| `GET /health` | liveness payload (see below), when `health_endpoint` is set |
+| `/.well-known/*` | OAuth metadata, only when the `auth` option is set |
+| `/sse`, `/messages` | legacy SSE endpoints, always mounted for backward compatibility; a v2 client ignores them (`sse_support` only controls the startup log line) |
+
+The options most deployments touch (both backends, same names):
+
+| Option | Default | Notes |
+| --- | --- | --- |
+| `host` / `port` | `127.0.0.1` / `8080` | bind address |
+| `custom_streamable_http_endpoint` | `/mcp` | mount path for the POST endpoint |
+| `health_endpoint` | `None` | set to `Some("/health")` for probes |
+| `dns_rebinding` | protection on | `allowed_hosts` / `allowed_origins` auto-derive from bind `host:port` unless the host is a wildcard - which `0.0.0.0` is, so **list your real domain** |
+| `max_request_body_size` | 4 MiB | larger POSTs get `413` |
+| `enable_json_response` | `None` | answer plain JSON instead of an SSE response stream - friendliest to strict proxies; set `Some(true)` while testing the curl checks below |
+| `max_listen_streams` | 1024 | concurrent `subscriptions/listen` streams; beyond it, `429` |
+| `auth` | `None` | `Arc<dyn AuthProvider>` - see the [OAuth tutorial](/docs/tutorials/add-oauth-to-your-server) |
+
+## Production shape
+
+**DNS rebinding.** Protection is on by default and rejects `Host`/`Origin` values it does not recognize - the browser-attacks-local-port trick dies here. On a public host you do not disable it; you *enumerate* (`mcp.example.com`, with port suffix if non-standard). Details: [DNS Rebinding Protection](/docs/http-backends/dns-rebinding).
+
+**Health.** `/health` returns `{"status":"ok","server":"rust-mcp-sdk","version":"<sdk version>"}` out of the box (the `version` field reflects the running SDK, e.g. `2.1.1`) - wire it to container probes; supply `health_handler` for deeper checks (DB reachable etc.).
+
+**TLS at the proxy.** Terminate certificates at your reverse proxy and keep the backend plain HTTP on localhost. Caddy:
+
+```caddy
+mcp.example.com {
+    reverse_proxy /mcp* 127.0.0.1:8080
+}
+```
+
+nginx - note the two lines that keep subscription streams streaming:
+
+```nginx
+location /mcp {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_buffering off;        # don't hold back SSE chunks
+    client_max_body_size 4m;
+}
+```
+
+(`enable_ssl` with `ssl_cert_path`/`ssl_key_path` exists on both backends if you truly want TLS in-process.)
+
+**Scaling is embarrassingly horizontal.** No sessions means no sticky routing: put instances behind a plain round-robin load balancer and any POST can land on any replica. One honest caveat: `subscriptions/listen` streams are long-lived and per-instance, so route those by ordinary connection affinity (that's inherent to a live stream, not session state), and keep [response cache](/docs/servers/response-caching) `Public` TTLs short if instances can disagree. Intermediaries can even route per method without parsing bodies - SEP-2243 mirrors `Mcp-Method`/`Mcp-Name` into headers, and the SDK validates them against the body ([Header Validation](/docs/servers/header-validation)).
+
+## Smoke tests with curl
+
+Three checks that prove the whole request gate - `Accept` must offer both JSON and event-stream, and every stateless request carries the protocol version header, the `Mcp-Method` mirror, and `_meta` keys inside the body:
 
 ```bash
-cargo run
+# 1. Discovery
+curl -sS -X POST http://127.0.0.1:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: server/discover' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"server/discover",
+       "params":{"_meta":{
+         "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+         "io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
-
-```text
-• Streamable HTTP server is available at http://127.0.0.1:8080/mcp
-• SSE server is available at http://127.0.0.1:8080/sse
-```
-
-Check the health endpoint:
 
 ```bash
-curl http://127.0.0.1:8080/health
-# {"status":"ok","server":"<crate>","version":"..."}
+# 2. A tool call - Mcp-Name must match params.name
+curl -sS -X POST http://127.0.0.1:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: tools/call' -H 'Mcp-Name: sum' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call",
+       "params":{"name":"sum","arguments":{"a":2,"b":40},"_meta":{
+         "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+         "io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
-## Step 4 - Connect the inspector
-
-Open the MCP Inspector pointed at your server:
-
-```
-npx -y @modelcontextprotocol/inspector@latest \
-  --transport http \
-  --server-url http://127.0.0.1:8080/mcp
+```bash
+# 3. Liveness
+curl -s http://127.0.0.1:8080/health
 ```
 
-## Key options explained
+Expected: `#1` lists your server info and capabilities with `"supportedVersions":["2026-07-28"]`; `#2` returns `{"content":[{"type":"text","text":"42"}],"resultType":"complete"}`; `#3` the `status: ok` JSON. Then confirm the guards bite:
 
-| Option | Default | Purpose |
-|--------|---------|---------|
-| `host` | `"127.0.0.1"` | Bind address. Use `"0.0.0.0"` for all interfaces |
-| `port` | `8080` | TCP port |
-| `event_store` | `None` | Enables **resumability** - clients can reconnect and replay missed events |
-| `health_endpoint` | `None` | Adds a `GET /health` endpoint for load balancers and container orchestration |
-| `health_handler` | built-in | Custom response for the health endpoint |
-| `sse_support` | `true` | Enables the SSE fallback endpoint for backward compatibility |
-| `dns_rebinding` | protection on | DNS rebinding protection; `allowed_hosts` auto-derives from `host:port` unless overridden |
-| `auth` | `None` | OAuth provider (see [Add OAuth to Your Server](/docs/tutorials/add-oauth-to-your-server)) |
-| `task_store` | `None` | Server-side MCP Tasks store |
-| `custom_streamable_http_endpoint` | `None` | Serve MCP at a custom path instead of `/mcp` |
-| `enable_ssl` / `ssl_cert_path` / `ssl_key_path` | off | Terminate TLS directly in the server |
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:8080/mcp \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' -d '{"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}'   # 400 (-32020, no Mcp-Method)
+curl -s -o /dev/null -w '%{http_code}\n' -X GET http://127.0.0.1:8080/mcp                                  # 405 (no GET stream)
+```
 
-## What you learned
+Error codes map to statuses per SEP-2575: method-not-found `-32601` → 404; `-32602`/`-32020`/`-32021`/`-32022` → 400; everything else rides back as a 200 JSON-RPC error so the client can parse it.
 
-- **Switching transports** - the handler stays identical; only `main()` changes
-- **Resumability** - `InMemoryEventStore` lets clients reconnect without losing messages
-- **Health checks** - ready for Kubernetes, HAProxy, or any orchestration
-- **SSE fallback** - older clients that don't support Streamable HTTP still work
-- **DNS rebinding protection** - on by default, with configurable allowed hosts
+## Related pages
 
-## Where next
-
-- Add authentication → [Add OAuth to Your Server](/docs/tutorials/add-oauth-to-your-server)
-- Mount MCP into your existing app → [Embed MCP (BYO)](/docs/tutorials/embed-mcp-byo)
-- Reference → [Axum Backend](/docs/http-backends/axum) | [Actix Backend](/docs/http-backends/actix)
+- [Axum Backend](/docs/http-backends/axum)
+- [Actix Backend](/docs/http-backends/actix)
+- [Streamable HTTP Transport](/docs/transports/streamable-http)
+- [DNS Rebinding Protection](/docs/http-backends/dns-rebinding)
+- [Health Checks](/docs/http-backends/health-checks)
+- [Production Checklist](/docs/deployment/production-checklist)

@@ -1,29 +1,21 @@
 ---
-id: add-a-prompt
 title: Add a Prompt
-description: Add a reusable prompt template - step 3 of the guided path
+description: Add reusable, argument-driven message templates to the demo MCP server with handle_get_prompt_request and the mcp_prompt macro
 ---
 
 # Add a Prompt
 
-Your server now has a tool and a resource. Let's add a **prompt** - a reusable, parameterized message template the client can fetch and hand to the LLM.
+Prompts are pre-written conversation templates a client (or user) can fetch and drop straight into a model's context - think of them as bookmarks for good interactions. In this page we add a `friendly-greeting` prompt to the `hello-mcp` server from the previous steps, covering the two ways to serve one: a hand-built `GetPromptResult`, and the `#[mcp_prompt]` macro that generates the template rendering for you.
 
-**Prerequisites:** completed [Add a Resource](/docs/getting-started/add-a-resource-template).
+Prompts reuse everything you have already seen: the capability flag, a list handler with caching fields, and a `get` handler returning `ServerResult`.
 
-## What is a prompt?
+## What a prompt looks like on the wire
 
-Prompts are pre-written message templates with `{arguments}`. Clients list them, the user picks one and fills in the arguments, and the server returns ready-to-use messages for the LLM.
+A prompt definition has a `name`, optional `title` and `description`, a list of typed `arguments`, and optional `icons`. When a client calls `prompts/get` with argument values, the server answers with `messages` - a list of `PromptMessage` items, each with a `role` (`user` or `assistant`) and ordinary `ContentBlock` content (text, images, embedded resources).
 
-## Step 1 - Define the prompt
+## Declaring a prompt with `#[mcp_prompt]`
 
-Create a new module for prompts and define them using the resource macros provided by `rust_mcp_sdk`.
-
-```rust title="src/main.rs - Define the resources module"
-...
-// add-next-line
-mod prompts;
-...
-```
+The macro turns a struct into a full prompt: fields become arguments, and the `messages` attribute holds templates with `{name}` placeholders. From the repository's macro tests, a complete declaration looks like this:
 
 ```rust title="src/prompts.rs"
 use rust_mcp_sdk::macros::mcp_prompt;
@@ -31,94 +23,155 @@ use rust_mcp_sdk::macros::mcp_prompt;
 #[mcp_prompt(
     name = "friendly-greeting",
     title = "Friendly Greeting",
-    description = "A warm greeting",
-    icons = [(
-        src = "https://raw.githubusercontent.com/rust-mcp-stack/rust-mcp-sdk/main/assets/prompt-icon.png",
-        mime_type = "image/png",
-        sizes = ["128x128"],
-        theme = "light"
-    )],
+    description = "Generate a warm, personalized greeting",
     messages = [
-        (role = "user", content = "Write a warm and friendly greeting for {name}."),
+        (role = "user",
+         content = "Write a short, warm greeting for {name}. Mention one thing that makes them awesome."),
+        (role = "assistant",
+         content = "Hi {name}! It is great to have you here."),
     ]
 )]
+#[derive(Debug)]
 pub struct FriendlyGreeting {
-    #[prompt_argument(title = "Name", description = "Who to greet")]
-    name: String,
+    #[prompt_argument(title = "Name", description = "Who to greet", default = "friend")]
+    pub name: String,
+    pub locale: Option<String>,
 }
 ```
 
-## Step 2 - update server capabilities to include prompts
+Rules the macro applies:
 
+- `String` fields are **required** arguments; `Option<String>` fields are optional; a `String` with `default = "..."` is optional with a fallback value.
+- `#[prompt_argument(...)]` attaches per-argument `title`, `description`, and `default`.
+- `{placeholders}` in `messages` are substituted when rendering.
+
+It generates, among others:
+
+| Method | Purpose |
+|---|---|
+| `prompt()` | The `Prompt` metadata object for `prompts/list` |
+| `prompt_name()` | The declared name |
+| `prompt_arguments()` | `Vec<PromptArgument>` derived from the fields |
+| `from_arguments(Option<&BTreeMap<String,String>>)` | Parse + validate the client's raw arguments into the typed struct (returns `RpcError` when a required argument is missing) |
+| `render()` | Substitute arguments into the message templates and return a ready `GetPromptResult` |
+
+So serving it is a two-liner in your handler - see below.
+
+## The list handler
+
+Standard shape, with the SEP-2549 caching trio every list result now carries:
+
+```rust title="src/handler.rs" (continued)
+use crate::prompts::FriendlyGreeting;
+use rust_mcp_sdk::schema::{
+    GetPromptRequestParams, ListPromptsResult, ListPromptsResultCacheScope, ServerResult,
+};
+
+#[async_trait]
+impl ServerHandler for HelloMcpHandler {
+    // ... tool and resource handlers from previous pages ...
+
+    async fn handle_list_prompts_request(
+        &self,
+        _params: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ListPromptsResult, RpcError> {
+        Ok(ListPromptsResult {
+            prompts: vec![FriendlyGreeting::prompt()],
+            cache_scope: ListPromptsResultCacheScope::Private,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+            meta: None,
+            next_cursor: None,
+        })
+    }
+```
+
+## The get handler
+
+`handle_get_prompt_request` takes `GetPromptRequestParams` - `name` plus `arguments: Option<BTreeMap<String, String>>` - and returns `Result<ServerResult, RpcError>`. The `.map(|r| r.into())` converts the concrete `GetPromptResult` into the union, exactly like the tool and resource handlers do:
 
 ```rust
-    ...
-    use rust_mcp_sdk::schema::ServerCapabilitiesPrompts;
-   ...
-       capabilities: ServerCapabilities {
-           tools: Some(ServerCapabilitiesTools::default()),
-           resources: Some(ServerCapabilitiesResources::default()),
-           completions: Some(serde_json::Map::new()),
-           // add-next-line
-           prompts: Some(ServerCapabilitiesPrompts::default()),
-           ..Default::default()
-       },
-   ...
-```
-
-
-## Step 3 - update `HelloMcpHandler` to handle prompt related calls
-
-Add two handler methods to your `HelloMcpHandler`: one to return the list of available prompts and another to return the prompt results.
-
-```rust title="src/handler.rs - inside impl ServerHandler for HelloMcpHandler"
-...
-    //add-start
-use crate::prompts::FriendlyGreeting;
-use rust_mcp_sdk::schema::{GetPromptRequestParams, GetPromptResult, ListPromptsResult};
-//add-end
-...
-//add-start
-// Handle the `prompts/list` request: return the *definitions* of the prompts
-// this server offers, so clients can discover them and know what arguments
-// each prompt accepts.
-async fn handle_list_prompts_request(
-    &self,
-    _params: Option<PaginatedRequestParams>,
-    _runtime: Arc<dyn McpServer>,
-) -> std::result::Result<ListPromptsResult, RpcError> {
-    Ok(ListPromptsResult {
-        prompts: vec![FriendlyGreeting::prompt()],
-        meta: None,
-        next_cursor: None,
-    })
-}
-
-// Handle the `prompts/get` request: return the *messages* a prompt produces,
-// with the client's arguments substituted in.
-async fn handle_get_prompt_request(
-    &self,
-    params: GetPromptRequestParams,
-    _runtime: Arc<dyn McpServer>,
-) -> Result<GetPromptResult, RpcError> {
-    match params.name.as_str() {
-        FriendlyGreeting::PROMPT_NAME => {
-            Ok(FriendlyGreeting::from_arguments(params.arguments.as_ref())?.render())
-        }
-        other => {
-            return Err(
-                RpcError::invalid_params().with_message(format!("Unknown prompt: {other}"))
-            );
+    async fn handle_get_prompt_request(
+        &self,
+        params: GetPromptRequestParams,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ServerResult, RpcError> {
+        match params.name.as_str() {
+            "friendly-greeting" => FriendlyGreeting::from_arguments(params.arguments.as_ref())
+                .map(|prompt| prompt.render())
+                .map(|r| r.into()),
+            _ => Err(RpcError::invalid_params()
+                .with_message(format!("Unknown prompt: '{}'", params.name))),
         }
     }
 }
-//add-end
-...
 ```
 
+If the client omits `name`, `from_arguments` returns a descriptive `RpcError` for you - missing required arguments are a protocol-level invalid-params failure, not a tool-style `isError`, because there is no model in the loop to recover.
 
-## Step 4 - Test it
+Finally, declare the capability in `main.rs` so discovery reports prompts:
 
-Rebuild, reconnect the MCP Inspector, and open the **Prompts** tab. You should see the `Friendly Greeting` prompt, select it , provide the parameter and click the `Get Prompt` button:
+```rust
+capabilities: ServerCapabilities {
+    tools: Some(ServerCapabilitiesTools { list_changed: Some(true) }),
+    resources: Some(ServerCapabilitiesResources { list_changed: None, subscribe: None }),
+    prompts: Some(ServerCapabilitiesPrompts { list_changed: None }),
+    ..Default::default()
+},
+```
 
-![Hello World server in MCP Inspector](/img/examples/rust-mcp-prompts.gif)
+## Hand-building a GetPromptResult
+
+Without the macro, you assemble the message list yourself. `GetPromptResult` carries `messages`, an optional `description`, `result_type`, and `meta`:
+
+```rust
+use rust_mcp_sdk::schema::{
+    ContentBlock, GetPromptResult, PromptMessage, Role,
+};
+
+Ok(GetPromptResult {
+    description: Some("Generate a warm, personalized greeting".to_string()),
+    messages: vec![
+        PromptMessage {
+            role: Role::User,
+            content: ContentBlock::text_content(format!(
+                "Write a short, warm greeting for {name}."
+            )),
+        },
+        PromptMessage {
+            role: Role::Assistant,
+            content: ContentBlock::text_content(format!("Hi {name}!")),
+        },
+    ],
+    meta: None,
+    result_type: "complete".to_string(),
+})
+```
+
+Because message content is the same `ContentBlock` type tools return, prompts can ship more than text - images via `ContentBlock::image_content(base64, mime_type)` and resources via `ContentBlock::embedded_resource(...)` (the same v2 form shown in [Add a Resource](/docs/getting-started/add-a-resource)). That is how the conformance suite tests "prompt with embedded resource" and "prompt with image".
+
+:::note
+Prompts are templates, not instructions: the SDK deliberately leaves the `prompts/get` dispatch to you, since argument parsing is where server logic lives. The macro covers the template case; anything dynamic (fetching data to fill a message) is just normal Rust before you build the result.
+:::
+
+## Try it
+
+```bash
+cargo build --release
+npx -y @modelcontextprotocol/inspector@latest ./target/release/hello-mcp
+```
+
+The **Prompts** tab now lists `friendly-greeting` with its `name` (optional) and `locale` (optional) arguments. Fill in `name = Ada`, get back the two rendered messages.
+
+![Prompts in MCP Inspector](/img/examples/rust-mcp-prompts.gif)
+
+## Related pages
+
+- [Add a Resource](/docs/getting-started/add-a-resource)
+- [Build a Client](/docs/getting-started/build-a-client)
+- [Prompts (Servers)](/docs/servers/prompts)
+- [The `mcp_prompt` Macro](/docs/macros/overview)
+- [Prompts (Clients)](/docs/clients/prompts)

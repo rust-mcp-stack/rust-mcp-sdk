@@ -1,112 +1,136 @@
 ---
 id: client-essentials
 title: Client Essentials
-description: Understand ClientHandler, connecting to servers, and calling capabilities
+description: Building MCP clients - ClientDetails, ClientHandler, client_runtime::create_client, request_discover and call_tool
 ---
 
 # Client Essentials
 
-An MCP client connects to a server, discovers its capabilities, and invokes them - the mirror image of the server.
+Clients mirror servers: identity, handler, transport, runtime. The same four blocks, pointed the other way. Because the protocol is symmetric, the discovery you write on the server side and the requests you write on the client side meet at exactly one contract: the typed schema objects both sides import from `rust_mcp_sdk::schema`.
 
-## The ClientHandler trait
+## 1. `ClientDetails` - who the client is
 
-Like `ServerHandler`, `ClientHandler` has default implementations for all methods. A minimal client needs **zero overrides**:
+Name, version, and capabilities. There is no `initialize` to send; the runtime stamps these onto every request's `params._meta` automatically (`io.modelcontextprotocol/clientInfo`, `io.modelcontextprotocol/clientCapabilities`, protocol version `2026-07-28`).
 
-```rust
-struct MyClient;
+## 2. `ClientHandler` - receiving side
+
+Override what you support: MRTR input requests (`handle_elicit_request`, `handle_list_roots_request`, `handle_create_message_request`), notifications (`handle_tool_list_changed_notification`, `handle_progress_notification`, `handle_logging_message_notification`, `handle_subscriptions_acknowledged_notification`, ...). All have defaults, so a do-nothing handler is legal.
+
+## 3. Runtime and requests
+
+`client_runtime::create_client(McpClientOptions::new(client_details, transport, handler.to_mcp_client_handler()))` yields an `Arc<ClientRuntime>`. After `start()`:
+
+- **`request_discover(params)`** - fetches capabilities, instructions, and `supported_versions` in one cacheable round-trip. **Call it before assuming a server supports anything** - capability checks are per-request, nothing is remembered between calls. Inspect `DiscoverResult.capabilities` for what the server offers.
+- `request_tool_list(cursor)`, `request_resource_list`, `request_prompt_list` - single pages; `list_all_tools()` etc. auto-follow `next_cursor`.
+- `request_tool_call(params)` - one shot. **`call_tool(params)`** is the MRTR-aware driver: if the server returns `InputRequiredResult`, your `ClientHandler` answers the embedded elicitation/roots/sampling requests and the same call is retried automatically (≤ 10 rounds), carrying `inputResponses` and the echoed `requestState`. Same for `get_prompt` / `read_resource`. If you need to drive that loop yourself, use the `_once` variants (`request_tool_call_once`) and match on the returned `ServerResult`.
+- `shut_down()` closes the conversation - there is nothing to tear down on the server beyond the transport.
+
+Two client-side niceties round this out. `McpClientOptions::with_response_cache(config)` (or `with_transport_options_and_cache`) enables a SEP-2549-aware cache so repeat list/read/discover calls within the server's advertised `ttlMs` are served locally - in practice only results the server marks `"public"` with a non-zero TTL hit, because private entries have no identity to be re-served to (see [Client Response Caching](/docs/clients/response-caching)). And a single `ClientRuntime` is safe to share across concurrent requests (`Arc` clone it), since nothing about a request depends on what another in-flight request is doing.
+
+## Full example (stdio)
+
+Derived from `crates/rust-mcp-sdk/examples/quick-start-client-stdio.rs` - it launches the reference test server and calls its `add` tool:
+
+```toml title="Cargo.toml"
+[dependencies]
+# default features cover client + stdio + streamable-http + sse
+rust-mcp-sdk = "2.0.0"
+async-trait = "0.1"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+```rust title="src/main.rs"
+use async_trait::async_trait;
+use rust_mcp_sdk::{
+    error::SdkResult,
+    mcp_client::{client_runtime, ClientHandler, McpClientOptions, ToMcpClientHandler},
+    schema::*,
+    *,
+};
+
+pub struct MyClientHandler;
 #[async_trait]
-impl ClientHandler for MyClient {}
+impl ClientHandler for MyClientHandler {}
+
+#[tokio::main]
+async fn main() -> SdkResult<()> {
+    let client_details = ClientDetails {
+        client_info: Implementation {
+            name: "simple-rust-mcp-client".into(),
+            version: "0.1.0".into(),
+            description: None,
+            icons: vec![],
+            title: None,
+            website_url: None,
+        },
+        capabilities: ClientCapabilities::default(),
+    };
+
+    // launch @modelcontextprotocol/server-everything over stdio
+    let transport = StdioTransport::create_with_server_launch(
+        "npx",
+        vec![
+            "-y".to_string(),
+            "@modelcontextprotocol/server-everything@latest".to_string(),
+        ],
+        None,
+        TransportOptions::default(),
+    )?;
+
+    let handler = MyClientHandler {};
+    let client = client_runtime::create_client(McpClientOptions::new(
+        client_details,
+        transport,
+        handler.to_mcp_client_handler(),
+    ));
+    client.clone().start().await?;
+
+    // discover returns capabilities, instructions and supported versions
+    let _ = client.request_discover(Default::default()).await?;
+
+    let tools = client.request_tool_list(None).await?.tools;
+    println!("Server capabilities discovered");
+    tools.iter().enumerate().for_each(|(i, tool)| {
+        println!("  {}. {} : {}", i + 1, tool.name, tool.description.clone().unwrap_or_default());
+    });
+
+    let params = serde_json::json!({"a": 100, "b": 28}).as_object().unwrap().clone();
+    let request = CallToolRequestParams {
+        name: "add".to_string(),
+        arguments: Some(params),
+        meta: RequestMetaObject::default(),
+        input_responses: None,
+        request_state: None,
+    };
+    let result = client.request_tool_call(request).await?;
+    println!("{}", result.content.first().unwrap().as_text_content()?.text);
+
+    client.shut_down().await?;
+    Ok(())
+}
 ```
 
-And a full-featured client can handle incoming requests from the server:
+## Connecting over HTTP
 
-| Method | What the server is asking |
-|--------|--------------------------|
-| `handle_create_message_request` | "Run an LLM completion for me" (sampling) |
-| `handle_list_roots_request` | "What filesystem roots do you have?" |
-| `handle_elicit_request` | "Ask the user for input" |
-| `handle_get_task_request` | "What's the status of this task?" |
-| `handle_progress_notification` | "Operation is at 50%" |
-| `handle_logging_message_notification` | "I logged something" |
-
-## The McpClient trait
-
-The `McpClient` object is what you call to interact with the server:
+For a remote server, `client_runtime::with_transport_options` takes `StreamableTransportOptions { mcp_url, request_options }` and a plain `ClientHandler` - no explicit `to_mcp_client_handler()` call needed (see `simple-mcp-client-streamable-http.rs`):
 
 ```rust
-client.request_tool_list(None).await?;          // Discover tools
-client.request_tool_call(params).await?;        // Execute a tool
-client.request_resource_list(None).await?;      // Discover resources
-client.request_resource_read(params).await?;    // Read a resource
-client.request_prompt_list(None).await?;        // Discover prompts
-client.request_prompt(params).await?;           // Get a prompt
-client.server_version().unwrap();               // Who is the server?
-client.shut_down().await?;                      // Graceful disconnect
-```
-
-## Connecting to a server
-
-```rust
-// Stdio - launch the server as a child process
-let transport = StdioTransport::create_with_server_launch(
-    "npx",
-    vec!["-y".into(), "@modelcontextprotocol/server-everything@2026.8.18".into()],
-    None,
-    TransportOptions::default(),
-)?;
-
-// Streamable HTTP - connect to a remote server (no transport object needed)
 let client = client_runtime::with_transport_options(
     client_details,
     StreamableTransportOptions {
         mcp_url: "http://127.0.0.1:8080/mcp".into(),
-        request_options: RequestOptions { ..Default::default() },
+        request_options: RequestOptions::default(),
     },
-    handler,
-    None, // task_store
-    None, // server_task_store
-    None, // message_observer
+    MyClientHandler {},
+    None,
 );
-client.clone().start().await?;
-
-// Stdio - create the client with an options struct
-let client = client_runtime::create_client(McpClientOptions {
-    client_details,
-    transport,
-    handler: handler.to_mcp_client_handler(),
-    task_store: None,
-    server_task_store: None,
-    message_observer: None,
-});
-client.clone().start().await?;
 ```
 
-## The discovery loop
+## Related pages
 
-```
-Client                            Server
-  │                                 │
-  │── initialize ──────────────────►│  "I'm a client that supports tools"
-  │◄── InitializeResult ────────────│  "I'm weather-mcp v1.0, I have tools + resources"
-  │                                 │
-  │── tools/list ──────────────────►│
-  │◄── ListToolsResult ─────────────│  2 tools: current_weather, forecast
-  │                                 │
-  │── resources/list ──────────────►│
-  │◄── ListResourcesResult ─────────│  1 resource: greeting.txt
-  │                                 │
-  │── tools/call ──────────────────►│  current_weather{city:"London"}
-  │◄── CallToolResult ──────────────│  "Current weather: 24°C, sunny"
-```
-
-## Standard vs Core handler
-
-- **ClientHandler** - per-message-type methods. Use this in 90% of cases.
-- **ClientHandlerCore** - three raw methods. Use for full message-level control.
-
-Use `client_runtime::create_client()` for standard, `client_runtime_core::create_client()` for core.
-
-## Next
-
-- [Build Your First MCP Client](/docs/tutorials/build-your-first-mcp-client) - scenario walkthrough
-- [Clients reference](/docs/clients/overview) - complete API docs
+- [Server Essentials](/docs/core-concepts/server-essentials)
+- [Handler Traits](/docs/core-concepts/handler-traits)
+- [Transports](/docs/core-concepts/transports) and [Client Transports](/docs/transports/client-transports)
+- [Build a Client](/docs/getting-started/build-a-client) and [Build Your First MCP Client](/docs/tutorials/build-your-first-mcp-client)
+- [Client MRTR Retry Loop](/docs/clients/mrtr-retry-loop) and [Response Caching (client)](/docs/clients/response-caching)

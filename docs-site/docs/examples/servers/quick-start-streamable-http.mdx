@@ -1,13 +1,21 @@
 ---
 id: quick-start-streamable-http
 title: Quick Start Server (Streamable HTTP)
-description: Server example with Axum backend
+description: Minimal Streamable HTTP MCP server example using the Axum backend
 ---
 
 Location: `crates/rust-mcp-sdk/examples/quick-start-streamable-http.rs`
 
-A Streamable HTTP server using `rust-mcp-axum` that matches the quick start guide.
+The same minimal `say_hello` tool as the stdio quick start, served over Streamable HTTP with `create_axum_server` from `rust-mcp-axum` (a dev-dependency of the example). It listens on `http://127.0.0.1:8080/mcp`; the legacy `/sse` stream endpoint stays enabled by default (`sse_support: true`).
 
 ```bash
 cargo run --example quick-start-streamable-http -p rust-mcp-sdk
 ```
+
+## Related pages
+
+- [Deploy Your Server Over HTTP](/docs/tutorials/deploy-your-server-over-http)
+- [Streamable HTTP Transport](/docs/transports/streamable-http)
+- [Axum Backend](/docs/http-backends/axum)
+- [Hello World Server (Streamable HTTP)](/docs/examples/servers/hello-world-server-streamable-http)
+- [Examples Overview](/docs/examples/overview)

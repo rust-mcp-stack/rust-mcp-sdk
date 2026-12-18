@@ -1,0 +1,191 @@
+---
+id: add-oauth-to-your-server
+title: Add OAuth to Your Server
+description: Turn a Streamable HTTP MCP server into an OAuth 2.0 protected resource with Keycloak - realm setup, RemoteAuthProvider wiring, what the middleware enforces, client-side PKCE flow, and a curl challenge test
+---
+
+# Add OAuth to Your Server
+
+An MCP server on the public internet must know *who* is calling. Protocol 2026-07-28 makes this natural: every request is a standalone POST, and MCP's authorization spec treats your server as a plain OAuth 2.0 **protected resource** - an external identity provider issues tokens, your server verifies them. In this tutorial the IdP is [Keycloak](https://www.keycloak.org/), wired through `RemoteAuthProvider` (SDK) with `KeycloakAuthProvider` (`rust-mcp-extra`) as the shortcut. Nothing about your `ServerHandler` changes; auth is a transport concern.
+
+:::info Prerequisites
+The server from [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http), Docker for Keycloak, and `rust-mcp-extra = "2.0.0"` (default features include `auth`) plus `rust-mcp-axum = "2.0.0"` in `Cargo.toml`.
+:::
+
+## Step 1 - The realm
+
+Start Keycloak (the admin password comes from your environment, never the repo):
+
+```bash
+export KEYCLOAK_ADMIN_PASSWORD='pick-a-strong-one'
+docker run -p 8081:8080 -e KEYCLOAK_ADMIN=admin \
+  -e KEYCLOAK_ADMIN_PASSWORD \
+  quay.io/keycloak/keycloak:26.0 start-dev
+```
+
+In the admin console (http://localhost:8081), then:
+
+1. Create a realm named `mcp` (skip import/export wizard).
+2. Create a client scope `mcp:tools` with a **audience mapper** adding `aud = http://localhost:3000` - your MCP server's public URL. The provider validates audience by default, so tokens must carry it ([RFC 8707 resource indicator](/docs/auth/server-auth/token-verification)).
+3. Create a **confidential** client `mcp-cli` for the test client: enable *Client authentication* **and** *Service accounts roles* (without the latter, `client_credentials` fails with `unauthorized_client`), set a valid redirect URI (`http://127.0.0.1:8000/callback` if you will run the browser flow), and attach the `mcp:tools` scope (default client scope is fine for a test).
+
+The realm's OIDC base URL - what the SDK discovers metadata from - is `http://localhost:8081/realms/mcp`.
+
+## Step 2 - Protect the server
+
+`KeycloakAuthProvider` pre-builds both OAuth metadata documents and the token verifier stack from realm URLs alone - the shortest path that still enforces everything. Secrets again come from the environment:
+
+```rust title="src/bin/auth-server.rs"
+use rust_mcp_axum::{create_axum_server, AxumServerOptions};
+use rust_mcp_extra::auth_provider::keycloak::{KeycloakAuthOptions, KeycloakAuthProvider};
+use rust_mcp_sdk::{
+    error::SdkResult, mcp_server::ServerHandler, schema::*, ToMcpServerHandler,
+};
+use std::{env, sync::Arc};
+
+struct HelloMcpHandler; // your tutorial handler
+#[async_trait::async_trait]
+impl ServerHandler for HelloMcpHandler {}
+
+#[tokio::main]
+async fn main() -> SdkResult<()> {
+    let auth_provider = KeycloakAuthProvider::new(KeycloakAuthOptions {
+        keycloak_base_url: env::var("AUTH_SERVER").expect("AUTH_SERVER"),  // http://localhost:8081/realms/mcp
+        mcp_server_url: "http://localhost:3000".into(),       // this server's public URL
+        required_scopes: Some(vec!["mcp:tools"]),
+        client_id: env::var("CLIENT_ID").ok(),                // both present ->
+        client_secret: env::var("CLIENT_SECRET").ok(),        //   introspection on
+        token_verifier: None,
+        resource_name: Some("Hello MCP (Keycloak-protected)".into()),
+        resource_documentation: None,
+        validate_audience: None,            // defaults to mcp_server_url
+        disable_audience_validation: false, // keep the replay guard ON
+    })?;
+
+    let server = create_axum_server(
+        server_details(), // same ServerDetails as the deploy tutorial
+        HelloMcpHandler.to_mcp_server_handler(),
+        AxumServerOptions {
+            host: "localhost".into(),
+            port: 3000,
+            auth: Some(Arc::new(auth_provider)), // <-- that's the whole "wiring"
+            health_endpoint: Some("/health".into()),
+            ..Default::default()
+        },
+    );
+    server.start().await
+}
+```
+
+Actix is identical: `auth: Some(Arc::new(auth_provider))` on `ActixServerOptions`. And when your IdP isn't Keycloak, swap the provider for the general `RemoteAuthProvider::new(auth_server_meta, protected_resource_meta, Box::new(GenericOauthTokenVerifier::new(...)?), Some(vec!["mcp:tools".into()]))` - same `auth` field ([RemoteAuthProvider](/docs/auth/server-auth/remote-auth-provider)).
+
+## Step 3 - What is actually enforced
+
+The SDK's `AuthMiddleware` sits in front of `POST /mcp` and checks, in order:
+
+- **Bearer token present.** Anything else → **401** with a `WWW-Authenticate: Bearer error="invalid_token", …, resource_metadata="…"` challenge - the URL in it is how OAuth-capable clients bootstrap discovery.
+- **Signature & issuer.** JWTs verified against the realm JWKS; `iss` must match the discovered issuer. For clients, discovery itself is strict-`iss` per SEP-2468: an authorization-server document whose issuer disagrees aborts ([Issuer Binding](/docs/auth/server-auth/issuer-binding)).
+- **Expiry.** `expires_at` must exist and be in the future - eternal tokens are rejected, deliberately.
+- **Audience.** Tokens must be minted for `mcp_server_url`; otherwise they are someone else's credentials being replayed (and without introspection credentials, a *revoked* JWT still passes until expiry - why `CLIENT_ID`/`CLIENT_SECRET` are recommended).
+- **Scopes.** Every `required_scopes` entry must appear, else **403** `insufficient_scope`. One caveat: the middleware only sees required scopes from providers that expose them - `RemoteAuthProvider` does, but `rust-mcp-extra`'s `KeycloakAuthProvider` advertises `required_scopes` in the metadata without passing them through, so on the Keycloak path a scope-less token is still accepted.
+
+On success, validated `AuthInfo` (user, scopes, expiry) is inserted into the HTTP request extensions - it is not surfaced in the handler's `RequestContext`, so per-user tool behavior keys off the token scopes you advertise. Your own `/.well-known` discovery routes are served automatically; the rest of the router is untouched.
+
+## Step 4 - Confirm the challenge with curl
+
+```bash
+curl -isS -X POST http://localhost:3000/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/list' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{
+        "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+Expect `HTTP/1.1 401 Unauthorized` and a `www-authenticate` header naming the `resource_metadata` URL - the full OAuth loop is live. An expired token gets the same 401 (`error_description="Token has expired"`); a token with the wrong audience fails verification earlier with **400** and `{"error":"token_verification_failed","error_description":"InvalidAudience"}` - no challenge header. A token missing `mcp:tools` yields `403` with `insufficient_scope` in the challenge, but only when the provider passes its required scopes through to the middleware (see the Step 3 caveat).
+
+## Step 5 - A client that logs in
+
+`McpAuthClient` (in `rust_mcp_sdk::auth`) owns the client half: it resolves authorization-server metadata (strict `iss` per SEP-2468 throughout, falling back to the 401 challenge's PRM pointer), then runs either flow. For a human, authorization-code + PKCE - the SDK builds the URL, you own the browser and redirect.
+
+:::caution Return type
+Every `McpAuthClient` method returns `ClientResult<T>` (error type `ClientError`), which does **not** convert to `McpSdkError`. The code below must live in a function returning `Result<(), Box<dyn std::error::Error>>` (not `SdkResult<()>`), otherwise the `?` operators will not compile. The SDK's own `mcp-client-with-oauth.rs` example uses this signature.
+:::
+
+```rust
+use rust_mcp_sdk::auth::{generate_pkce_params, McpAuthConfig};
+
+// This function returns Result<(), Box<dyn std::error::Error>> (see the note above).
+let auth = McpAuthConfig::builder()
+    .server_url("http://localhost:3000/mcp")
+    .client_id(env::var("CLIENT_ID")?)
+    .client_secret(env::var("CLIENT_SECRET")?) // confidential client: both flows need it
+    .scope("mcp:tools")
+    .resource("http://localhost:3000/mcp") // RFC 8707 indicator
+    .redirect_uri("http://127.0.0.1:8000/callback")
+    .build()?;
+
+let pkce = generate_pkce_params();
+let url = auth
+    .build_authorization_url(&pkce, Some("mcp:tools"), Some("state-123"))
+    .await?;
+// ... open `url`, capture `code` and `iss` at the redirect_uri ...
+
+// SEP-2468: validate the issuer BEFORE exchanging the code.
+auth.validate_authorization_response_iss(Some(&iss_from_redirect)).await?;
+let token = auth.complete_authorization_code_flow(code, &pkce.code_verifier).await?;
+println!("got a {}", token.token_type);
+```
+
+:::warning Seed the IdP's metadata
+`discover_metadata` probes the MCP server's own `/.well-known` URLs before the PRM hop, and `KeycloakAuthProvider` serves an authorization-server document there that declares the *realm's* issuer - strict `iss` matching then discards it with `ClientError::MetadataIssuerMismatch`. Fetch the IdP's own document and seed the builder (needs `reqwest = { version = "0.12", features = ["json"] }`):
+
+```rust
+use rust_mcp_sdk::auth::AuthorizationServerMetadata;
+
+let idp_meta: AuthorizationServerMetadata = reqwest::get(format!(
+    "{}/.well-known/openid-configuration",
+    env::var("AUTH_SERVER")?
+))
+.await?
+.json()
+.await?;
+// McpAuthConfig::builder() ... .metadata(idp_meta) ...
+```
+
+With that in place the whole loop runs: PKCE URL built, `iss` validated against the redirect, code exchanged, and `tools/list` answered with the token.
+:::
+
+For machine-to-machine (a CI bot), `auth.authenticate().await?` does a `client_credentials` exchange directly. Then hand the token to the Streamable HTTP transport - `get_auth_headers()` returns `Authorization: Bearer …` with auto-refresh:
+
+```rust
+use rust_mcp_sdk::mcp_client::client_runtime;
+use rust_mcp_sdk::{RequestOptions, StreamableTransportOptions};
+
+let transport_options = StreamableTransportOptions {
+    mcp_url: "http://localhost:3000/mcp".into(),
+    request_options: RequestOptions {
+        custom_headers: Some(auth.get_auth_headers().await?),
+        ..RequestOptions::default()
+    },
+};
+let client = client_runtime::with_transport_options(client_details, transport_options, DemoHandler {}, None);
+```
+
+`custom_headers` is computed once. For a client that outlives token expiry, use `RequestOptions::request_header_provider` - an `Arc<dyn Fn(&str) -> Option<HeaderMap> + Send + Sync>` asked per request, so a background refresh task can swap in fresh tokens ([Client Transports](/docs/transports/client-transports)).
+
+## What you learned
+
+- MCP OAuth is standard OAuth: your server is a protected resource; the SDK serves metadata and enforces Bearer tokens at the HTTP layer - not in your handler.
+- Audience validation and introspection credentials are the two knobs people skip - both close real replay/revocation holes.
+- Clients discover everything from the 401 challenge; strict `iss` validation is on by default in the SDK's OAuth stack.
+
+## Related pages
+
+- [RemoteAuthProvider](/docs/auth/server-auth/remote-auth-provider)
+- [Keycloak Provider](/docs/auth/providers/keycloak)
+- [Client OAuth Flow](/docs/auth/client-auth/oauth-flow)
+- [Issuer Binding & Strict `iss`](/docs/auth/server-auth/issuer-binding)
+- [Middleware](/docs/http-backends/middleware)
+- [Token Verification](/docs/auth/server-auth/token-verification)

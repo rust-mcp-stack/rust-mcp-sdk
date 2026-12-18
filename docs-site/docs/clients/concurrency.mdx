@@ -1,0 +1,134 @@
+---
+id: concurrency
+title: Client Concurrency
+description: Running many requests in flight on one MCP client, across transports and load-balanced servers
+---
+
+`create_client` and `with_transport_options` return an `Arc<ClientRuntime>`, built for concurrent use: `ClientRuntime` is `Send + Sync`, every request method takes `&self`, and request-id generation and response routing are fully synchronized. Cloning the Arc and driving it from many tasks is the normal way to run a client.
+
+On stdio, all traffic shares one pipe pair; the runtime assigns a unique JSON-RPC id per request and routes each response back to the awaiting caller, so concurrent calls interleave safely on one child process. On Streamable HTTP the model is simpler still: **every message is its own POST** — a fresh transport per request, correlated by response id. No multiplexing state survives between requests.
+
+```toml
+[dependencies]
+rust-mcp-sdk = { version = "2.0.0", default-features = false, features = ["client", "stdio", "streamable-http"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+async-trait = "0.1"
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+```
+
+```rust
+use async_trait::async_trait;
+use rust_mcp_sdk::{
+    error::SdkResult,
+    mcp_client::{client_runtime, ClientHandler, McpClientOptions, ToMcpClientHandler},
+    schema::*,
+    *,
+};
+use std::sync::Arc;
+use tokio::task::JoinSet;
+
+pub struct MyClientHandler;
+#[async_trait]
+impl ClientHandler for MyClientHandler {}
+
+#[tokio::main]
+async fn main() -> SdkResult<()> {
+    let client_details = ClientDetails {
+        client_info: Implementation {
+            name: "concurrent-client".into(),
+            version: "0.1.0".into(),
+            title: None,
+            description: None,
+            icons: vec![],
+            website_url: None,
+        },
+        capabilities: ClientCapabilities::default(),
+    };
+    let transport = StdioTransport::create_with_server_launch(
+        "npx",
+        vec!["-y".into(), "@modelcontextprotocol/server-everything@2026.8.18".into()],
+        None,
+        TransportOptions::default(),
+    )?;
+    let client = client_runtime::create_client(McpClientOptions::new(
+        client_details,
+        transport,
+        MyClientHandler {}.to_mcp_client_handler(),
+    ));
+    client.clone().start().await?;
+
+    let mut tasks = JoinSet::new();
+    for i in 0..20i64 {
+        let client = Arc::clone(&client);
+        tasks.spawn(async move {
+            let args = serde_json::json!({ "a": i, "b": 1 })
+                .as_object()
+                .unwrap()
+                .clone();
+            client
+                .call_tool(CallToolRequestParams {
+                    name: "add".into(),
+                    arguments: Some(args),
+                    meta: RequestMetaObject::default(),
+                    input_responses: None,
+                    request_state: None,
+                })
+                .await
+        });
+    }
+    while let Some(result) = tasks.join_next().await {
+        let call = result??;
+        println!("{}", call.content.first().unwrap().as_text_content()?.text);
+    }
+
+    client.shut_down().await
+}
+```
+
+:::note
+`StdioTransport::new` is the **server-side** constructor: it wires up the current process's own stdio, so a client cannot use it to reach a server. A client must launch the child with `create_with_server_launch(command, args, env, options)` (see [Clients Overview](/docs/clients/overview)).
+:::
+
+:::note
+MRTR auto-drivers serialize the rounds *within* one logical call (round N+1 needs round N's `requestState`), but different calls on the same client remain fully concurrent. Handlers are also shared — one `Box<dyn McpClientHandler>` serves every in-flight exchange, so keep handler state in mutexes or use `Arc`-based interior patterns.
+:::
+
+## Behind a round-robin load balancer
+
+Because requests carry everything they need in `_meta` and there is no session to pin, a round-robin load balancer can spread a single client's POSTs across any number of server instances — no affinity, no session header. The runtime also injects `mcp-protocol-version: 2026-07-28` on every HTTP POST automatically (override via `custom_headers` if your gateway inspects it).
+
+For per-request headers — rotating tokens, trace context, SEP-2243 `Mcp-Param-*` mirroring — use `RequestOptions::request_header_provider`:
+
+```rust
+use std::sync::Arc;
+use reqwest::header::HeaderMap;
+
+let provider: Arc<dyn Fn(&str) -> Option<HeaderMap> + Send + Sync> = Arc::new(|_payload| {
+    let mut headers = HeaderMap::new();
+    headers.insert("x-trace-id", "abc-123".parse().unwrap());
+    Some(headers)
+});
+
+let options = StreamableTransportOptions {
+    mcp_url: "http://lb.internal/mcp".into(),
+    request_options: RequestOptions {
+        request_header_provider: Some(provider),
+        ..RequestOptions::default()
+    },
+};
+```
+
+Your provider runs **after** the runtime's standard and parameter-mirroring headers, so yours wins on conflict. Static headers belong in `request_options.custom_headers`.
+
+## Timeouts and soak scale
+
+`RequestOptions::request_timeout` bounds each HTTP request; each MRTR round is independently capped at 30 seconds (10 rounds max). The SDK's own soak test (`tests/soak_concurrent.rs`) drives 8 concurrent tasks × 20 iterations (a `server/discover` plus a `tools/list` each) over a single stdio client on an 8-worker Tokio runtime with per-request 10-second guards — a good template for your own `#[tokio::test(flavor = "multi_thread", worker_threads = 8)] #[ignore]` harness.
+
+## Related pages
+
+- [Clients Overview](/docs/clients/overview)
+- [MRTR Retry Loop](/docs/clients/mrtr-retry-loop)
+- [Subscriptions](/docs/clients/subscriptions-listen)
+- [Streamable HTTP Transport](/docs/transports/streamable-http)
+- [Stateless vs Sessions](/docs/core-concepts/stateless-vs-sessions)

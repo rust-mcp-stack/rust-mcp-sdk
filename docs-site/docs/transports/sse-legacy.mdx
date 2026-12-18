@@ -1,0 +1,100 @@
+---
+id: sse-legacy
+title: Legacy SSE Transport
+description: The 2024/2025 HTTP+SSE transport in v2 — GET /sse still streams, POST /messages returns 410 Gone, and ClientSseTransport connects to old servers
+---
+
+# Legacy SSE Transport
+
+Before Streamable HTTP, MCP over HTTP meant two endpoints: a long-lived `GET /sse` stream carrying server→client events, and a `POST /messages?sessionId=…` endpoint carrying client→server messages. The 2026-07-28 spec dropped that pair — a session ID in a query string is exactly the kind of implicit connection state the stateless protocol removed.
+
+:::caution The legacy transport is not a working server transport
+The SDK still builds the legacy paths behind the `sse` feature (on by default), and still registers `GET /sse` and `POST /messages` on every mounted server — but **the receive half is a dead end**. `internal_handle_sse_message` returns `410 Gone` with the JSON-RPC error body `"SSE transport is no longer supported"`. So a legacy client *can* open a stream against a v2 server, will be handed its `/messages?sessionId=…` endpoint, and will then be rejected the moment it tries to send anything on it.
+:::
+
+Do not build a new server on this transport. Serve [Streamable HTTP](/docs/transports/streamable-http) instead.
+
+## What the code actually does today
+
+| Route | Behaviour in `rust-mcp-sdk` 2.0.0 |
+|---|---|
+| `GET /sse` | Live. Generates a session id, builds an `SseTransport` over an in-process duplex pair, starts a server runtime stream, and returns `text/event-stream`. The first event is `event: endpoint` with the messages URL, then one event per outgoing JSON-RPC message. |
+| `POST /messages` | **`410 Gone`**, always. Body is a serialized `SdkError` (internal error) saying SSE is no longer supported. |
+| `sse_support` option | Documented as enabling legacy compatibility, and it does control the startup banner, but note that both routes above are registered unconditionally by `mcp_routes()` / `mcp_scope()`. Setting it to `false` does not remove them. |
+
+The path is configurable via `custom_sse_endpoint` (`/sse`) and `custom_messages_endpoint` (`/messages`) on the server options, and via `McpMountOptions::sse_endpoint` / `sse_messages_endpoint` when mounting by hand. See [HTTP Mounting](/docs/http-backends/http-mounting).
+
+## Client side: connecting to *old* servers
+
+`ClientSseTransport` is fully functional and is the legitimate use of the `sse` feature: talking to a third-party server that still speaks the 2024/2025 transport. It opens `GET /sse`, reads the advertised endpoint from the `endpoint` event, and POSTs messages to it.
+
+```toml
+[dependencies]
+rust-mcp-sdk = { version = "2.0.0", features = ["client", "sse"] }
+tokio = { version = "1", features = ["full"] }
+async-trait = "0.1"
+```
+
+```rust
+use rust_mcp_sdk::{
+    error::SdkResult,
+    mcp_client::{client_runtime, ClientHandler, McpClientOptions},
+    schema::{ClientCapabilities, Implementation},
+    ClientDetails, ClientSseTransport, ClientSseTransportOptions, McpClient, ToMcpClientHandler,
+};
+
+#[derive(Default)]
+struct MyClientHandler;
+#[async_trait::async_trait]
+impl ClientHandler for MyClientHandler {}
+
+#[tokio::main]
+async fn main() -> SdkResult<()> {
+    let client_details = ClientDetails {
+        client_info: Implementation {
+            name: "legacy-sse-client".into(),
+            version: "0.1.0".into(),
+            title: None,
+            description: None,
+            icons: vec![],
+            website_url: None,
+        },
+        capabilities: ClientCapabilities::default(),
+    };
+
+    // Point at a server that still speaks HTTP+SSE.
+    let transport = ClientSseTransport::new(
+        "http://127.0.0.1:3001/sse",
+        ClientSseTransportOptions::default(),
+    )?;
+
+    let client = client_runtime::create_client(McpClientOptions::new(
+        client_details,
+        transport,
+        MyClientHandler {}.to_mcp_client_handler(),
+    ));
+
+    client.clone().start().await?;
+    let tools = client.request_tool_list(None).await?.tools;
+    println!("{} tools", tools.len());
+    client.shut_down().await?;
+    Ok(())
+}
+```
+
+`ClientSseTransportOptions` mirrors the streamable-HTTP options: `request_timeout`, `max_line_length`, `channel_capacity`, `retry_delay`, `max_retries`, `custom_headers`.
+
+:::note
+Requests sent over a legacy connection are still wrapped with the client's declared `_meta`, and responses still use the v2 message types. The transport is old; the protocol layer is not. A v2 client speaking to a genuinely v1 server will need matching protocol versions — see [Protocol Negotiation](/docs/core-concepts/protocol-negotiation).
+:::
+
+There is no resumability. The `Last-Event-ID` header name exists only as a constant used by these legacy client paths when retrying a stream; the server never reads it to replay events, and there is no `EventStore` to replay from.
+
+## Related pages
+
+- [Transport Overview](/docs/transports/overview)
+- [Streamable HTTP Transport](/docs/transports/streamable-http)
+- [Removed Features](/docs/migration/removed-features)
+- [Migrating from v1 to v2](/docs/migration/v1-to-v2)
+- [HTTP Mounting and Status Codes](/docs/http-backends/http-mounting)
+- [Client Transports](/docs/transports/client-transports)

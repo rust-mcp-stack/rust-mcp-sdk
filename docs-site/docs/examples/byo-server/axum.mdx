@@ -1,0 +1,22 @@
+---
+id: axum
+title: BYO Server (Axum)
+description: Mount MCP routes on an existing Axum application
+---
+
+Location: `crates/rust-mcp-axum/examples/byo-server.rs`
+
+Adds MCP to an app that already owns its Axum router: `mcp_routes()` plus `McpMountOptions` mount the Streamable HTTP handler alongside your own routes, sharing an `McpAppState` and `McpHttpHandler`. No `create_axum_server()` required.
+
+```bash
+cargo run --example byo-server -p rust-mcp-axum
+```
+
+The same crate also ships `hello-world-server` (`cargo run --example hello-world-server -p rust-mcp-axum`) using the all-in-one `create_axum_server()` builder.
+
+## Related pages
+
+- [BYO Server (Actix)](/docs/examples/byo-server/actix)
+- [BYO Server Guide](/docs/http-backends/byo-server)
+- [Axum Backend](/docs/http-backends/axum)
+- [Examples Overview](/docs/examples/overview)

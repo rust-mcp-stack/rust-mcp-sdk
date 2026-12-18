@@ -1,0 +1,262 @@
+---
+title: Quickstart
+description: Build and run your first stateless MCP server over stdio in about 10 minutes, and test it with the MCP Inspector
+---
+
+# Quickstart
+
+By the end of this page you will have a working, **stateless** MCP server exposing one tool - `say_hello` - speaking protocol **2026-07-28** over stdio. You will test it with the MCP Inspector and with a tiny Rust client. Every later page in this section adds to this same `hello-mcp` project.
+
+**Prerequisites:** [the SDK installed](/docs/getting-started/installation) (Rust 1.89+).
+
+## Step 1 - Create the project
+
+```bash
+cargo new hello-mcp && cd hello-mcp
+```
+
+Add the dependencies from the [Installation page](/docs/getting-started/installation) to `Cargo.toml`:
+
+```toml title="Cargo.toml"
+[package]
+name = "hello-mcp"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rust-mcp-sdk = "2.0.0"
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+## Step 2 - Write the server
+
+Replace `src/main.rs` with the complete program below. It mirrors [`quick-start-server-stdio.rs`](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-sdk/examples/quick-start-server-stdio.rs) in the repository:
+
+```rust title="src/main.rs"
+use async_trait::async_trait;
+use rust_mcp_sdk::{
+    error::SdkResult,
+    macros,
+    mcp_server::{server_runtime, McpServerOptions, ServerHandler},
+    schema::{
+        schema_utils::CallToolError, CallToolRequestParams, CallToolResult, Implementation,
+        ListToolsResult, ListToolsResultCacheScope, PaginatedRequestParams, RpcError,
+        ServerCapabilities, ServerCapabilitiesTools, ServerResult,
+    },
+    McpServer, RequestContext, ServerDetails, StdioTransport, ToMcpServerHandler, TransportOptions,
+};
+
+// An MCP tool with no arguments: the struct fields become the input schema.
+#[macros::mcp_tool(
+    name = "say_hello",
+    description = "returns \"Hello from Rust MCP SDK!\" message"
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, macros::JsonSchema)]
+pub struct SayHelloTool {}
+
+#[derive(Default)]
+struct HelloHandler {}
+
+#[async_trait]
+impl ServerHandler for HelloHandler {
+    // Advertise the tool when the client asks tools/list
+    async fn handle_list_tools_request(
+        &self,
+        _params: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: std::sync::Arc<dyn McpServer>,
+    ) -> std::result::Result<ListToolsResult, RpcError> {
+        Ok(ListToolsResult {
+            tools: vec![SayHelloTool::tool()],
+            // highlight-start
+            // v2 list results carry caching directives (SEP-2549):
+            cache_scope: ListToolsResultCacheScope::Private,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+            // highlight-end
+            meta: None,
+            next_cursor: None,
+        })
+    }
+
+    // Run the tool when the client calls tools/call
+    async fn handle_call_tool_request(
+        &self,
+        params: CallToolRequestParams,
+        _context: &RequestContext,
+        _runtime: std::sync::Arc<dyn McpServer>,
+    ) -> std::result::Result<ServerResult, CallToolError> {
+        if params.name == "say_hello" {
+            Ok(ServerResult::from(CallToolResult::text_content(vec![
+                "Hello from Rust MCP SDK!".into(),
+            ])))
+        } else {
+            Err(CallToolError::unknown_tool(params.name))
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> SdkResult<()> {
+    // highlight-start
+    // Who this server is: identity + capabilities. Note there is no
+    // protocol_version field and no initialize handshake - the server
+    // answers `server/discover` automatically from these details.
+    let server_details = ServerDetails {
+        server_info: Implementation {
+            name: "hello-rust-mcp".into(),
+            version: "0.1.0".into(),
+            title: Some("Hello World MCP Server".into()),
+            description: Some("A minimal Rust MCP server".into()),
+            icons: vec![],
+            website_url: Some("https://github.com/rust-mcp-stack/rust-mcp-sdk".into()),
+        },
+        capabilities: ServerCapabilities {
+            tools: Some(ServerCapabilitiesTools { list_changed: Some(true) }),
+            ..Default::default()
+        },
+        instructions: None,
+        meta: None,
+    };
+    // highlight-end
+
+    let transport = StdioTransport::new(TransportOptions::default())?;
+    let handler = HelloHandler {}.to_mcp_server_handler();
+
+    let server = server_runtime::create_server(McpServerOptions {
+        server_details,
+        transport,
+        handler,
+        message_observer: None,
+    });
+
+    server.start().await
+}
+```
+
+Three v2-specific things to notice:
+
+- **`ServerDetails`, not `InitializeResult`.** There is no `initialize`/`initialized` handshake in 2026-07-28 and `ServerDetails` has no `protocol_version` field - the protocol version is declared per-request in `_meta`.
+- **Handlers take `context: &RequestContext`.** Every handler receives the per-request metadata (client identity, capabilities, progress token) that the client stamped onto the request.
+- **`handle_call_tool_request` returns `Result<ServerResult, CallToolError>`.** `ServerResult` is the union that also carries MRTR's `InputRequiredResult` variant - more on that in [MRTR & Input Required](/docs/tutorials/mrtr-input-required).
+
+## Step 3 - Build
+
+```bash
+cargo build
+```
+
+## Step 4 - Test with the MCP Inspector
+
+The [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) is the official visual debugging client. Build the release binary and point the Inspector at it:
+
+```bash
+cargo build --release
+npx -y @modelcontextprotocol/inspector@latest ./target/release/hello-mcp
+```
+
+Open the Inspector UI, connect over **stdio**, then:
+
+1. **Discover** the server - you will see `hello-rust-mcp` v0.1.0 with the `tools` capability.
+2. **List Tools** - `say_hello` appears with its description.
+3. **Run Tool** - the response contains the text `Hello from Rust MCP SDK!`.
+
+![Hello World server in MCP Inspector](/img/examples/hello-world-mcp-server.gif)
+
+## Step 5 - Quick client check
+
+Prefer confirming from code? Add a second binary that launches your server over stdio and exercises it - the same pattern [Build a Client](/docs/getting-started/build-a-client) explores in depth:
+
+```rust title="src/bin/client-check.rs"
+use async_trait::async_trait;
+use rust_mcp_sdk::{
+    error::SdkResult,
+    mcp_client::{client_runtime, ClientHandler, McpClientOptions, ToMcpClientHandler},
+    schema::*,
+    ClientDetails, McpClient, StdioTransport, TransportOptions,
+};
+
+pub struct CheckHandler;
+#[async_trait]
+impl ClientHandler for CheckHandler {}
+
+#[tokio::main]
+async fn main() -> SdkResult<()> {
+    let client_details = ClientDetails {
+        client_info: Implementation {
+            name: "hello-mcp-check".into(),
+            version: "0.1.0".into(),
+            title: None,
+            description: None,
+            icons: vec![],
+            website_url: None,
+        },
+        capabilities: ClientCapabilities::default(),
+    };
+
+    // Launch the server binary we just built (run from the project root)
+    let transport = StdioTransport::create_with_server_launch(
+        "./target/debug/hello-mcp",
+        vec![],
+        None,
+        TransportOptions::default(),
+    )?;
+
+    let client = client_runtime::create_client(McpClientOptions::new(
+        client_details,
+        transport,
+        CheckHandler.to_mcp_client_handler(),
+    ));
+    client.clone().start().await?;
+
+    // No handshake: discover, then call. _meta is stamped automatically.
+    let discover = client.request_discover(Default::default()).await?;
+    println!("Supported versions: {:?}", discover.supported_versions);
+
+    let tools = client.request_tool_list(None).await?.tools;
+    for (i, tool) in tools.iter().enumerate() {
+        println!("  {}. {}", i + 1, tool.name);
+    }
+
+    let result = client
+        .call_tool(CallToolRequestParams::new(
+            "say_hello".to_string(),
+            RequestMetaObject::default(),
+        ))
+        .await?;
+    println!(
+        "{}",
+        result.content.first().unwrap().as_text_content()?.text
+    );
+
+    client.shut_down().await?;
+    Ok(())
+}
+```
+
+```bash
+cargo run --bin client-check
+```
+
+Expected output: the protocol version, `1. say_hello`, and `Hello from Rust MCP SDK!`.
+
+## Where to go next
+
+Your server works. Grow it, one step at a time:
+
+1. **[Add a Tool](/docs/getting-started/add-a-tool)** - typed parameters and annotations
+2. **[Add a Resource](/docs/getting-started/add-a-resource)** - expose readable data
+3. **[Add a Prompt](/docs/getting-started/add-a-prompt)** - reusable message templates
+4. **[Build a Client](/docs/getting-started/build-a-client)** - a full client, both transports
+
+## Related pages
+
+- [Installation](/docs/getting-started/installation)
+- [Add a Tool](/docs/getting-started/add-a-tool)
+- [Build a Client](/docs/getting-started/build-a-client)
+- [Server Essentials](/docs/core-concepts/server-essentials)
+- [Stdio Transport](/docs/transports/stdio)
+- [Run with MCP Inspector](/docs/deployment/mcp-inspector)

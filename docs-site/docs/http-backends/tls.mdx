@@ -1,51 +1,82 @@
 ---
 id: tls
-title: TLS/SSL
-description: Enabling TLS for HTTP MCP servers
+title: TLS
+description: Serving HTTPS from the MCP backends with the ssl feature and rustls, or terminating TLS at a reverse proxy
 ---
 
-TLS can be enabled via the `ssl` feature on `rust-mcp-axum` or `rust-mcp-actix`, or at the reverse proxy level.
+MCP over HTTP should run on TLS in production — and OAuth makes it mandatory: redirect URIs and issuer URLs must be `https` for anything but `localhost` (see [Auth Overview](/docs/auth/overview)). You have two options: serve TLS from the backend itself, or terminate it at a reverse proxy.
 
-## Using rust-mcp-axum with SSL
+## In-process TLS
+
+Both backends serve HTTPS directly through rustls. Enable the feature, then set three options:
 
 ```toml
-[dependencies]
-rust-mcp-axum = { version = "1.0", features = ["ssl"] }
+rust-mcp-axum = { version = "2.0.0", features = ["ssl"] }
+# or
+rust-mcp-actix = { version = "2.0.0", features = ["ssl"] }
 ```
 
 ```rust
-let server = create_axum_server(
-    server_info,
-    handler,
-    AxumServerOptions {
-        enable_ssl: true,
-        ssl_cert_path: Some("/path/to/cert.pem".into()),
-        ssl_key_path: Some("/path/to/key.pem".into()),
-        ..Default::default()
-    },
-);
-server.start().await?;
+AxumServerOptions {
+    enable_ssl: true,
+    ssl_cert_path: Some("/etc/certs/fullchain.pem".into()),
+    ssl_key_path: Some("/etc/certs/privkey.pem".into()),
+    ..Default::default()
+}
 ```
 
-The same fields (`enable_ssl`, `ssl_cert_path`, `ssl_key_path`) exist on `ActixServerOptions`. Both cert and key paths are required when `enable_ssl` is `true`.
+`ssl_cert_path` and `ssl_key_path` are required when `enable_ssl` is `true` — the axum backend validates that both files exist at startup, while the actix backend only checks that both paths are set and opens the PEM chain into a `rustls::ServerConfig` (no client auth) when the listener starts, so a missing or malformed file surfaces as a start error rather than a config error. What differs:
 
-## Using a Reverse Proxy
+| | `rust-mcp-axum` | `rust-mcp-actix` |
+|---|---|---|
+| `ssl` feature | `axum-server` rustls binding; auto-installs the `aws_lc_rs` crypto provider | `actix-web/rustls-0_23` + `rustls`; also auto-installs `aws_lc_rs` |
+| `tls-no-provider` | feature exists — links `axum-server` without auto-installing a crypto provider; it does not unlock `enable_ssl`, which still needs `ssl` | not available |
+| `enable_ssl: true` **without** the feature | **panics at startup** — fails loud | silently binds plain HTTP — double-check your features |
 
-For production, it's recommended to terminate TLS at a reverse proxy (NGINX, Caddy, Cloudflare) and forward plain HTTP to the MCP server:
+TLS is transport-only for the route map and request gates: mounting, status codes, and the middleware chain are the same whether you serve plain HTTP or HTTPS. One thing does change, though — both backends negotiate HTTP/2 through ALPN, and an h2 request carries its authority in the `:authority` pseudo-header instead of `Host`, which the [DNS-rebinding guard](/docs/http-backends/dns-rebinding) reads. Result: every `POST /mcp` is rejected with `403` and `{"code":-32015,"message":"Invalid Host header: [unknown] "}`, while `/health` keeps passing because it bypasses that check. Smoke-test TLS with `curl --http1.1`, or turn the guard off (`dns_rebinding_protection: false`) for a server you front with a proxy. For local experiments a self-signed certificate is enough (e.g. `mkcert mcp.localhost`); real deployments should use ACME or your cloud provider's certificate manager — which is exactly what the proxy option below automates for you.
+
+## Reverse proxy (recommended for the public internet)
+
+Certificate issuance, renewal, cipher policy, and HTTP/2 are usually better solved by nginx/Caddy/your cloud LB than by your binary. Keep the MCP server on plain HTTP bound to `127.0.0.1`, and let the proxy speak HTTPS to the world.
+
+Caddy (automatic ACME certificates):
+
+```caddy
+mcp.example.com {
+    reverse_proxy /mcp* 127.0.0.1:8080
+    reverse_proxy /health 127.0.0.1:8080
+}
+```
+
+nginx:
 
 ```nginx
 server {
-    listen 443 ssl;
+    listen 443 ssl http2;
     server_name mcp.example.com;
-
-    ssl_certificate /etc/letsencrypt/live/mcp.example.com/fullchain.pem;
+    ssl_certificate     /etc/letsencrypt/live/mcp.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/mcp.example.com/privkey.pem;
 
-    location / {
+    location /mcp {
         proxy_pass http://127.0.0.1:8080;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;
+        proxy_buffering off;          # SSE replies must stream
+        proxy_read_timeout 3600s;     # long subscriptions/listen streams
+        client_max_body_size 4m;      # match max_request_body_size
+        proxy_set_header Host $host;  # keep DNS-rebinding checks meaningful
     }
 }
 ```
+
+Two backend-side consequences: forward the original `Host` header (or add the public name to `allowed_hosts` — see [DNS Rebinding](/docs/http-backends/dns-rebinding)), and leave `enable_ssl` off so the ports don't double-encrypt.
+
+Whichever route you pick, the [Production Checklist](/docs/deployment/production-checklist) covers the remaining hardening steps.
+
+## Related pages
+
+- [Axum Backend](/docs/http-backends/axum)
+- [Actix Backend](/docs/http-backends/actix)
+- [DNS Rebinding Protection](/docs/http-backends/dns-rebinding)
+- [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http)
+- [Production Checklist](/docs/deployment/production-checklist)
+- [Auth Overview](/docs/auth/overview)

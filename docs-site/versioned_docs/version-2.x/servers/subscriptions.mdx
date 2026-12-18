@@ -1,0 +1,66 @@
+---
+id: subscriptions
+title: Subscriptions & Notifications
+description: The v2 subscriptions/listen model — opt-in notification filters, acknowledge, delivery routing, and the notify_* helpers on McpServer.
+---
+
+In a stateless protocol the only way to receive a server-initiated notification is to ask for one.
+There is no always-open push channel: the entire subscription surface is a single request,
+**`subscriptions/listen`**. A client that never sends it receives only the
+request-scoped notifications (progress, cancellation) that can ride along with the response to its
+own in-flight request.
+
+## The subscription filter
+
+`subscriptions/listen` carries a `SubscriptionsListenRequestParams { notifications, .. }` whose
+`notifications: SubscriptionFilter` has four opt-in fields:
+
+```rust
+use rust_mcp_sdk::schema::{SubscriptionFilter, SubscriptionsListenRequestParams};
+
+let params = SubscriptionsListenRequestParams {
+    meta: context_meta, // RequestMetaObject built per request by the client
+    notifications: SubscriptionFilter {
+        tools_list_changed: Some(true),
+        prompts_list_changed: Some(true),
+        resources_list_changed: Some(true),
+        resource_subscriptions: vec!["file:///notes/meeting.md".to_string()],
+    },
+};
+```
+
+The runtime stores the filter (`runtime.store_subscription(filter)`) and gates every subsequent
+notification: `notify_tool_list_changed`, `notify_prompt_list_changed`, `notify_resource_list_changed`
+and `notify_resource_updated` (which matches the requested URI by prefix) are dropped unless the
+client opted in. `ServerHandler::handle_subscriptions_listen_request` has a default implementation
+that stores the filter and returns a `SubscriptionsListenResult` whose `_meta` carries the server
+info and a `subscription_id` (the request id); the runtime then sends a
+`notifications/subscriptions/acknowledged` echo. Override the handler for custom behavior.
+
+## Delivery model
+
+- **Stdio** — one shared process stream: all notifications flow over stdout as they occur.
+- **Streamable HTTP** — request-scoped notifications (`notifications/progress`,
+  `notifications/cancelled`, log messages) are attached to the originating POST response;
+  subscription-scoped notifications require an active listen stream. The runtime tracks per-stream
+  activity (`stream_started` / `stream_ended` / `is_stream_active`) and a subscription-id registry.
+- Subscription count is capped (`DEFAULT_MAX_SUBSCRIPTIONS = 256`); exceeding the cap fails the
+  listen request before your handler runs.
+
+Keep long-running work honest: after a change, call the notify helpers and let the runtime route —
+
+```rust
+runtime.notify_tool_list_changed(None).await?;
+runtime.notify_resource_updated(ResourceUpdatedNotificationParams { uri: "file:///notes/meeting.md".into(), meta: None }).await?;
+```
+
+List-change notifications should be paired with advertising `list_changed: Some(true)` on the
+matching capability in `ServerDetails` ([Discovery](/docs/servers/discovery)).
+
+## Related pages
+
+- [Progress Notifications](/docs/servers/progress)
+- [Logging](/docs/servers/logging)
+- [Discovery](/docs/servers/discovery)
+- [ServerHandler Trait](/docs/servers/server-handler)
+- [Servers Overview](/docs/servers/overview)

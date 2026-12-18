@@ -1,0 +1,100 @@
+---
+id: cancellation
+title: Cancellation
+description: Cancel in-flight MCP requests with the notifications/cancelled notification in protocol 2026-07-28.
+---
+
+The `notifications/cancelled` notification survives in protocol version 2026-07-28, but its scope is strictly per-request: it names one `request_id` and either side may send it. There is no session to cancel "within" and no request batching — each JSON-RPC request rides its own POST (or stdio frame). A cancellation therefore targets exactly one request id, and it is advisory: the spec says the result "will be unused", so processing *should* cease but nothing is forcibly aborted for you.
+
+## The notification
+
+```rust
+pub struct CancelledNotificationParams {
+    pub meta: Option<NotificationMetaObject>,
+    pub reason: Option<String>,   // human-readable explanation
+    pub request_id: RequestId,    // the request being cancelled
+}
+```
+
+Either side sends it with `notify_cancellation`, a default method on both `McpClient` and `McpServer`:
+
+```rust
+use rust_mcp_schema::{CancelledNotificationParams, RequestId};
+
+client
+    .notify_cancellation(CancelledNotificationParams {
+        request_id: RequestId::Integer(42),
+        reason: Some("user aborted the dialog".to_string()),
+        meta: None,
+    })
+    .await?;
+```
+
+The client runtime generates every request id itself: passing one to `send()` for a request trips an internal assertion. So to cancel one of your own in-flight requests, capture its generated id with a client-side `McpObserver` (the working pattern is [Build Your First MCP Client, Step 5](/docs/tutorials/build-your-first-mcp-client)).
+
+On the HTTP server runtime, `McpHttpServer::notify_cancellation(session_id, params)` additionally routes the notification onto a specific connection's open stream — the way a server pushes a cancellation toward a particular client.
+
+## Handling cancellation on the server
+
+The default `ServerHandler::handle_cancelled_notification` is a no-op; long-running work will not stop by itself. Override it, look the request up in your own registry, and signal its `CancellationToken`:
+
+```rust
+use async_trait::async_trait;
+use std::collections::HashMap;
+use std::sync::Arc;
+use rust_mcp_sdk::{
+    McpServer, RequestContext,
+    mcp_server::ServerHandler,
+    schema::{
+        schema_utils::CallToolError, CallToolRequestParams, CancelledNotificationParams,
+        RequestId, RpcError, ServerResult,
+    },
+};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Default)]
+struct MyHandler {
+    inflight: tokio::sync::Mutex<HashMap<i64, CancellationToken>>,
+}
+
+#[async_trait]
+impl ServerHandler for MyHandler {
+    async fn handle_call_tool_request(
+        &self,
+        params: CallToolRequestParams,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> std::result::Result<ServerResult, CallToolError> {
+        // Run the work, checking `token.is_cancelled()` between steps;
+        // return the tool result when it completes.
+        Err(CallToolError::unknown_tool(params.name))
+    }
+
+    async fn handle_cancelled_notification(
+        &self,
+        params: CancelledNotificationParams,
+        _runtime: Arc<dyn McpServer>,
+    ) -> std::result::Result<(), RpcError> {
+        if let RequestId::Integer(id) = params.request_id {
+            if let Some(token) = self.inflight.lock().await.remove(&id) {
+                token.cancel();
+            }
+        }
+        Ok(())
+    }
+}
+```
+
+:::caution Where do I get the request id?
+The high-level handler methods receive `CallToolRequestParams`, not the wire envelope, so the integer id is not handed to `handle_call_tool_request` directly. Populate your registry at a layer that does see ids: implement `McpObserver<ClientMessage, ServerMessage>` (the `message_observer` field on `McpAppState` and both server option structs) — `on_receive` fires synchronously for every incoming message, where you can read the id and associate it with the work the handler spawns. Alternatively correlate by the request's progress token (`context.progress_token`), which the cancellation's `reason` or your own `_meta` convention can carry.
+:::
+
+The mirror image on the client side is overriding `ClientHandler::handle_cancelled_notification` (it receives `&dyn McpClient`) to react when the server cancels a request the server issued toward the client, such as an elicitation round-trip.
+
+## Related pages
+
+- [Transports overview](/docs/transports/overview)
+- [Streamable HTTP](/docs/transports/streamable-http)
+- [Stdio transport](/docs/transports/stdio)
+- [Client transports](/docs/transports/client-transports)
+- [HTTP mounting](/docs/http-backends/http-mounting)

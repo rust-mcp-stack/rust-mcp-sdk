@@ -1,0 +1,309 @@
+---
+id: embed-mcp-byo
+title: Embed MCP in Your Existing App
+description: Mount v2 MCP routes into an existing Axum or Actix-web app alongside your REST and health endpoints - shared state, middleware layering, and the POST-only /mcp contract
+---
+
+# Embed MCP in Your Existing App <span className="badge--secondary">BYO - Bring Your Own Server</span>
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+You already run an Axum or Actix-web service: REST routes, health checks, auth middleware, one port. Adding MCP should not mean a second process. The v2 **BYO-server** pattern mounts the MCP endpoint directly into your existing router - `mcp_routes()` for Axum, `mcp_scope()` for Actix - with your handler serving `server/discover`, `tools/list`, and the rest of [protocol 2026-07-28](/docs/core-concepts/v2-protocol-overview).
+
+**What you'll build:** one app answering `GET /api/hello`, `GET /health`, and MCP on `POST /mcp` - same process, same port.
+
+:::note[Beyond Axum and Actix]
+The BYO core (`McpAppState`, `McpHttpHandler`) is framework-agnostic and speaks only `http`-crate types; the two adapters below are thin. Any other Rust server can wire the same pieces by hand.
+:::
+
+## Step 1 - The handler is transport-independent
+
+MCP business logic lives in your `ServerHandler` and does not change between a standalone server and a BYO mount. One echo tool, one file:
+
+```rust title="src/handler.rs"
+use async_trait::async_trait;
+use rust_mcp_sdk::{
+    macros::{self, JsonSchema},
+    mcp_server::ServerHandler,
+    schema::{
+        schema_utils::CallToolError, CallToolRequestParams, CallToolResult, ListToolsResult,
+        ListToolsResultCacheScope, PaginatedRequestParams, RpcError, ServerResult,
+    },
+    McpServer, RequestContext,
+};
+use std::sync::Arc;
+
+#[macros::mcp_tool(name = "echo", description = "Returns the message it was given")]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct EchoTool {
+    pub message: String,
+}
+
+pub struct EchoHandler;
+
+#[async_trait]
+impl ServerHandler for EchoHandler {
+    async fn handle_list_tools_request(
+        &self,
+        _params: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ListToolsResult, RpcError> {
+        Ok(ListToolsResult {
+            tools: vec![EchoTool::tool()],
+            cache_scope: ListToolsResultCacheScope::Private,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+            meta: None,
+            next_cursor: None,
+        })
+    }
+
+    async fn handle_call_tool_request(
+        &self,
+        params: CallToolRequestParams,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ServerResult, CallToolError> {
+        match params.name.as_str() {
+            "echo" => {
+                let args: EchoTool = serde_json::from_value(
+                    params.arguments.clone().unwrap_or_default().into(),
+                )
+                .map_err(CallToolError::new)?;
+                Ok(CallToolResult::text_content(vec![args.message.into()]).into())
+            }
+            other => Err(CallToolError::unknown_tool(other.to_string())),
+        }
+    }
+}
+```
+
+Note the v2 signatures: `tools/list` answers a plain `ListToolsResult` (with the SEP-2549 cache fields), and a tool call answers `Result<ServerResult, CallToolError>` - `CallToolError` always becomes an `isError` result, never a JSON-RPC error.
+
+## Step 2 - The three mount pieces (same on both frameworks)
+
+1. **`McpAppState`** - the shared state every MCP route needs: server identity, your boxed handler, id generators, and subscription tracking. There is no session, event, or task store to construct - nothing to resume or tear down.
+2. **`McpHttpHandler::new(auth, middlewares, health_handler)`** - auth provider, SDK-level middlewares, and an optional custom `/health` responder.
+3. **`McpMountOptions`** (`rust_mcp_sdk::mcp_http`) - the endpoint paths: `streamable_http_endpoint` (`/mcp`), `sse_endpoint` (`/sse`) and `sse_messages_endpoint` (`/messages`) for legacy SSE clients, optional `health_endpoint`, and `max_request_body_size` (default 4 MiB; larger POSTs get `413`).
+
+<Tabs groupId="backend">
+<TabItem value="axum" label="Axum" default>
+
+```toml title="Cargo.toml"
+[dependencies]
+rust-mcp-sdk = { version = "2.0.0", features = ["server", "streamable-http", "macros"] }
+rust-mcp-axum = "2.0.0"
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+```
+
+```rust title="src/main.rs"
+use axum::{routing::get, Router};
+use rust_mcp_axum::{mcp_routes, McpMountOptions};
+use rust_mcp_sdk::{
+    id_generator::{FastIdGenerator, UuidGenerator},
+    mcp_http::{McpAppState, McpHttpHandler, DEFAULT_MAX_LISTEN_STREAMS},
+    schema::{Implementation, ServerCapabilities, ServerCapabilitiesTools},
+    ServerDetails, ToMcpServerHandler,
+};
+use std::sync::Arc;
+
+mod handler;
+use handler::EchoHandler;
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    tracing_subscriber::fmt::init();
+
+    // 1. Shared MCP application state
+    let state = Arc::new(McpAppState {
+        id_generator: Arc::new(UuidGenerator {}),
+        stream_id_gen: Arc::new(FastIdGenerator::new(Some("s_"))),
+        server_details: Arc::new(ServerDetails {
+            server_info: Implementation {
+                name: "my-app-mcp".into(),
+                version: "1.0.0".into(),
+                title: None,
+                description: None,
+                icons: vec![],
+                website_url: None,
+            },
+            capabilities: ServerCapabilities {
+                tools: Some(ServerCapabilitiesTools { list_changed: None }),
+                ..Default::default()
+            },
+            instructions: None,
+            meta: None,
+        }),
+        handler: EchoHandler.to_mcp_server_handler(),
+        ping_interval: std::time::Duration::from_secs(12),
+        transport_options: Default::default(),
+        enable_json_response: false,
+        message_observer: None,
+        extensions: Arc::new(tokio::sync::RwLock::new(None)),
+        active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+        max_listen_streams: DEFAULT_MAX_LISTEN_STREAMS,
+    });
+
+    // 2. HTTP handler: no auth provider, no SDK middlewares, default health
+    let http_handler = McpHttpHandler::new(None, vec![], None);
+
+    // 3. Mount paths
+    let mount_opts = McpMountOptions {
+        streamable_http_endpoint: "/mcp".into(),
+        health_endpoint: Some("/health".into()),
+        ..Default::default()
+    };
+
+    // 4. Merge MCP routes into YOUR router
+    let app = Router::new()
+        .route("/api/hello", get(|| async { "Hello from my custom API!" }))
+        .merge(mcp_routes(state, &mount_opts, http_handler));
+
+    // 5. Serve
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:8080").await?;
+    println!("REST: /api/hello  |  MCP: POST /mcp  |  health: /health");
+    axum::serve(listener, app).await
+}
+```
+
+`mcp_routes(state, &mount_options, http_handler)` - note the order: state, **mount options second**, handler **by value** last. It returns a ready `Router` (state already attached), so `.merge()` is all you need.
+
+</TabItem>
+<TabItem value="actix" label="Actix-web">
+
+```toml title="Cargo.toml"
+[dependencies]
+rust-mcp-sdk = { version = "2.0.0", features = ["server", "streamable-http", "macros"] }
+rust-mcp-actix = "2.0.0"
+actix-web = "4"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+actix-cors = "0.7"
+```
+
+```rust title="src/main.rs"
+use actix_web::{web, App, HttpServer};
+use rust_mcp_actix::{mcp_scope, McpMountOptions};
+use rust_mcp_sdk::{
+    id_generator::{FastIdGenerator, UuidGenerator},
+    mcp_http::{McpAppState, McpHttpHandler, DEFAULT_MAX_LISTEN_STREAMS},
+    schema::{Implementation, ServerCapabilities, ServerCapabilitiesTools},
+    ServerDetails, ToMcpServerHandler,
+};
+use std::sync::Arc;
+
+mod handler;
+use handler::EchoHandler;
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    tracing_subscriber::fmt::init();
+
+    // 1. Shared MCP application state - same fields as the Axum tab
+    let state = Arc::new(McpAppState {
+        id_generator: Arc::new(UuidGenerator {}),
+        stream_id_gen: Arc::new(FastIdGenerator::new(Some("s_"))),
+        server_details: Arc::new(ServerDetails {
+            server_info: Implementation {
+                name: "my-app-mcp".into(),
+                version: "1.0.0".into(),
+                title: None,
+                description: None,
+                icons: vec![],
+                website_url: None,
+            },
+            capabilities: ServerCapabilities {
+                tools: Some(ServerCapabilitiesTools { list_changed: None }),
+                ..Default::default()
+            },
+            instructions: None,
+            meta: None,
+        }),
+        handler: EchoHandler.to_mcp_server_handler(),
+        ping_interval: std::time::Duration::from_secs(12),
+        transport_options: Default::default(),
+        enable_json_response: false,
+        message_observer: None,
+        extensions: Arc::new(tokio::sync::RwLock::new(None)),
+        active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+        max_listen_streams: DEFAULT_MAX_LISTEN_STREAMS,
+    });
+
+    // 2. HTTP handler - Actix takes it as an Arc
+    let http_handler = Arc::new(McpHttpHandler::new(None, vec![], None));
+
+    // 3. Mount paths
+    let mount_opts = McpMountOptions {
+        streamable_http_endpoint: "/mcp".into(),
+        health_endpoint: Some("/health".into()),
+        ..Default::default()
+    };
+
+    // 4. MCP as a Scope inside YOUR app
+    HttpServer::new(move || {
+        App::new()
+            .route("/api/hello", web::get().to(|| async { "Hello from my custom API!" }))
+            .service(mcp_scope(state.clone(), http_handler.clone(), &mount_opts))
+    })
+    .bind("127.0.0.1:8080")?
+    .run()
+    .await
+}
+```
+
+`mcp_scope(state, http_handler, &opts)` - the **opposite** argument order from Axum: handler second, mount options **last**. It returns an Actix `Scope`, so it nests like any other service; `state.clone()` is cheap (`Arc`).
+
+</TabItem>
+</Tabs>
+
+:::warning The argument orders differ
+Axum: `mcp_routes(state, &mount_opts, http_handler)` with `McpHttpHandler` by value. Actix: `mcp_scope(state.clone(), http_handler.clone(), &mount_opts)` with `Arc<McpHttpHandler>`. Copy-pasting a mount line between frameworks without swapping the last two arguments will not compile - and that is the one real footgun of this page.
+:::
+
+## Step 3 - Middleware, auth, shared state
+
+You own the server, so you choose where interception happens:
+
+- **Framework layers wrap everything, MCP included.** Add `.layer(CorsLayer::permissive()).layer(TraceLayer::new_for_http())` after the `.merge(...)` in Axum, or `.wrap(Cors::permissive())` on the Actix `App` - your REST and MCP routes share them. See [Middleware](/docs/http-backends/middleware).
+- **SDK middlewares hit only MCP routes.** `McpHttpHandler::new(auth, middlewares, health_handler)` takes `Option<Arc<dyn AuthProvider>>` (remote OAuth - [Auth overview](/docs/auth/overview)), a `Vec<Arc<dyn Middleware>>` composed around the MCP request pipeline, and an optional custom `HealthHandler`. A JWT check that must *not* gate `/api/hello` belongs here, not in a framework layer.
+- **State sharing is plain `Arc`.** `McpAppState` is handed to every MCP route; your own domain state (DB pool, caches) travels however your framework does (`Extension`/`app_data`) and is reachable from your `ServerHandler` because the handler struct is yours - hold an `Arc` in it.
+
+## Step 4 - Behavior of the mount, and testing it
+
+```bash
+cargo run
+# another terminal:
+curl http://127.0.0.1:8080/api/hello   # -> your REST handler
+curl http://127.0.0.1:8080/health      # -> the mounted health endpoint
+curl -X GET http://127.0.0.1:8080/mcp  # -> 405: GET is not supported in this protocol version
+```
+
+That last line is the v2 contract: **`/mcp` is POST-only**. Every request is a self-contained POST; `GET` and `DELETE` answer `405 Method Not Allowed` - there is no session-id to tear down and no GET event stream to sit on ([Stateless vs. Sessions](/docs/core-concepts/stateless-vs-sessions)). Out-of-band notifications ride an open `subscriptions/listen` POST instead ([Caching & Subscriptions](/docs/tutorials/caching-and-subscriptions)). The `/sse` + `/messages` endpoints that `mcp_routes`/`mcp_scope` also mount exist solely for legacy SSE clients and will disappear with them.
+
+Point a real client at it - the [MCP Inspector](/docs/deployment/mcp-inspector) against `http://localhost:8080/mcp` runs `server/discover`, lists `echo`, and calls it, exactly as against a [standalone HTTP server](/docs/tutorials/deploy-your-server-over-http). Same port, same process:
+
+| | Standalone (`create_axum_server`) | BYO (`mcp_routes` / `mcp_scope`) |
+|---|---|---|
+| Lifecycle | SDK owns the server | you own it |
+| Port | its own | shared with your app |
+| Middleware | SDK-level only | full framework stack + SDK-level |
+| Best for | MCP-only services | existing apps adding MCP |
+
+## Related pages
+
+- [HTTP Backends Overview](/docs/http-backends/overview)
+- [Middleware](/docs/http-backends/middleware)
+- [Health Checks](/docs/http-backends/health-checks)
+- [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http)
+- [Stateless vs. Sessions](/docs/core-concepts/stateless-vs-sessions)

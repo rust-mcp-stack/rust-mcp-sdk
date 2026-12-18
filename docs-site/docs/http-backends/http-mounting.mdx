@@ -1,0 +1,71 @@
+---
+id: http-mounting
+title: HTTP Mounting and Status Codes
+description: Complete route map for the MCP HTTP backends — every method, every status code, the POST /mcp gate order, and how mount paths are configured
+---
+
+Every HTTP backend — Axum, Actix, or your own — ends up in the same router built by `mcp_routes()` / `mcp_scope()`. This page is the complete contract of that router on protocol 2026-07-28: which paths exist and exactly which status each request gets.
+
+## Route map
+
+| Route | Status | Notes |
+|---|---|---|
+| `POST /mcp` | see flow below | the only real MCP endpoint |
+| `GET /mcp`, `DELETE /mcp` | `405` | *"GET/DELETE is not supported in this protocol version"* — the SDK handler answers with a JSON-RPC error body |
+| any other method on `/mcp` | `405` | the router itself rejects it: empty body plus an `Allow` header (`GET,HEAD,POST,DELETE` on Axum, `GET, POST, DELETE` on Actix) |
+| `GET /sse` | `200` stream | legacy SSE handshake — still mounted and live; see [Legacy SSE](/docs/transports/sse-legacy) |
+| `POST /messages` | `410 Gone` | legacy receive half is retired: *"SSE transport is no longer supported"* |
+| `GET /health` | `200` | only when `health_endpoint` is set; bypasses auth/DNS middleware |
+| `/.well-known/*` | provider | OAuth metadata/token routes, only when `auth` is configured |
+| everything else | `404` | fallback: `"The requested uri does not exist"` |
+| `OPTIONS` preflight | `204` | only if you installed `CorsMiddleware` or a framework CORS layer — otherwise `404`/`405` |
+
+## Mount path configuration
+
+| Backend | Streamable HTTP | SSE | messages | health |
+|---|---|---|---|---|
+| turnkey options | `custom_streamable_http_endpoint` | `custom_sse_endpoint` | `custom_messages_endpoint` | `health_endpoint` |
+| BYO `McpMountOptions` | `streamable_http_endpoint` | `sse_endpoint` | `sse_messages_endpoint` | `health_endpoint` |
+
+Defaults are `/mcp`, `/sse`, `/messages`, and disabled. The legacy paths are always registered by the router regardless of `sse_support` (that flag only affects the startup banner).
+
+## POST /mcp — the gate order
+
+Checks run in a fixed sequence; the first failure wins:
+
+| # | Gate | Failure response |
+|---|---|---|
+| 0 | body must be valid UTF-8; body ≤ `max_request_body_size` | `400` text; `413` (axum: body-limit layer) |
+| 1 | `Accept` lists both `application/json` **and** `text/event-stream` | `406 Not Acceptable` |
+| 2 | `Content-Type` starts with `application/json` | `415 Unsupported Media Type` |
+| 3 | `MCP-Protocol-Version` header — absent is fine; present must be printable ASCII | `400` |
+| 4 | SEP-2575 `params._meta`: `protocolVersion` + `clientCapabilities` present, agree with header (else `-32020`), version supported (else `-32022`) | `400` JSON-RPC error |
+| 5 | SEP-2243 `Mcp-Method` / `Mcp-Name` headers match the body | `400`, `-32020` |
+| 6 | SEP-2243 `Mcp-Param-*` headers match annotated tool args | `400`, `-32020` |
+| 7 | dispatch — `subscriptions/listen` over `max_listen_streams` | `429` with `-32603` |
+
+Gates 4–6 echo the rejected request's `id` in a JSON-RPC error envelope. Notifications (no `id`) skip them and get `202 Accepted`.
+
+## RPC error → HTTP status
+
+Outgoing JSON-RPC errors are mapped to statuses before the response leaves (`http_utils.rs`):
+
+| Error code | HTTP |
+|---|---|
+| `-32601` method not found | `404` |
+| `-32602` invalid params | `400` |
+| `-32020` header mismatch | `400` |
+| `-32021` missing required client capability | `400` |
+| `-32022` unsupported protocol version | `400` |
+| any other error | `200` (client parses the envelope) |
+
+In `enable_json_response` mode the reply is a single JSON body and an empty response stream answers `422 Unprocessable Entity`. In the default SSE shape the status is instead taken from the first event's JSON-RPC error code, so `-32601` still arrives as `404` with an SSE-framed body. Transport failures inside the handler surface as `500`, and actix maps internal transport errors to `502`.
+
+## Related pages
+
+- [Streamable HTTP Transport](/docs/transports/streamable-http)
+- [Header Validation](/docs/servers/header-validation)
+- [Error Codes](/docs/core-concepts/error-codes)
+- [BYO Server](/docs/http-backends/byo-server)
+- [Middleware](/docs/http-backends/middleware)
+- [Legacy SSE Transport](/docs/transports/sse-legacy)

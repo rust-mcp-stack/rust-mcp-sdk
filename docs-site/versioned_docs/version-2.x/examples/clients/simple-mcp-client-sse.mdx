@@ -1,0 +1,25 @@
+---
+id: simple-mcp-client-sse
+title: Simple Client (SSE Legacy)
+description: MCP client using the legacy SSE transport
+---
+
+Location: `crates/rust-mcp-sdk/examples/simple-mcp-client-sse.rs`
+
+Connects with `ClientSseTransport` to a server-everything instance started with the `sse` argument at `http://127.0.0.1:3001/sse`, then runs the same capability/tool walkthrough via `ClientHandler`.
+
+```bash
+npx @modelcontextprotocol/server-everything sse
+cargo run --example simple-mcp-client-sse -p rust-mcp-sdk
+```
+
+:::caution Legacy transport
+SSE is the deprecated 2024/2025-era HTTP transport, kept only for compatibility. Servers built with rust-mcp-sdk v2 accept the `GET /sse` stream but answer `POST /messages` with `410 Gone`. Prefer [Streamable HTTP](/docs/transports/streamable-http).
+:::
+
+## Related pages
+
+- [Simple Client (SSE Legacy Core)](/docs/examples/clients/simple-mcp-client-sse-core)
+- [SSE Legacy Transport](/docs/transports/sse-legacy)
+- [Deprecated Features](/docs/migration/deprecated-features)
+- [Examples Overview](/docs/examples/overview)

@@ -1,0 +1,55 @@
+---
+id: overview
+title: Authentication Overview
+description: How rust-mcp-sdk 2.0 implements the MCP 2026-07-28 authorization requirements for servers and clients
+---
+
+The MCP `2026-07-28` specification makes authorization an OAuth 2.1 concern: an MCP server is a **protected resource**, an external identity provider is the **authorization server**, and the MCP client is an **OAuth client**. The SDK implements both sides of that contract.
+
+## What the protocol requires
+
+- **OAuth 2.1** with PKCE for public clients; no implicit or password grants.
+- **Resource indicators (RFC 8707)**: tokens are minted for one explicit resource URL, so a token stolen from one MCP server cannot be replayed against another.
+- **Protected Resource Metadata (RFC 9728)** and **Authorization Server Metadata (RFC 8414)** discovery documents served under `/.well-known/`.
+- **Issuer identification (RFC 9207)**: authorization responses carry an `iss` parameter that clients must validate (MCP SEP-2468), and credentials must stay bound to the issuer that minted them (SEP-2352).
+- **HTTPS-only** endpoints in production (localhost exempt).
+
+## What the SDK enforces
+
+The claims below are verified against the `2.0.0` sources in `crates/rust-mcp-sdk/src/auth/` and `crates/rust-mcp-extra/src/`.
+
+### Server side
+
+- `AuthMiddleware` (installed when you set `auth` on `AxumServerOptions` / `ActixServerOptions`) rejects requests without a `Bearer` token, rejects expired tokens, and rejects tokens that carry **no expiration time at all**. On failure it returns `401` with a `WWW-Authenticate` challenge containing `error` and `resource_metadata`; missing scopes produce `403 insufficient_scope`.
+- `JsonWebKeySet::verify` pins signatures to an allowlist of **asymmetric algorithms only** (`RS*`, `PS*`, `ES*`, `EdDSA` via `default_jwks_algorithms()`), blocking the RS256→HS256 confusion attack, and treats `aud` and `iss` as required claims whenever validation is configured.
+- `GenericOauthTokenVerifier` (in `rust-mcp-extra`) validates the `aud` and `iss` claims against your configured resource identifier and issuer for both JWKS and introspection paths.
+
+### Client side
+
+- Discovery **discards metadata documents whose `issuer` does not match the URL that produced them** and rejects Protected Resource Metadata whose `resource` doesn't identify the server you connected to (`client_auth/discovery.rs` — the confused-deputy guard, SEP-2468).
+- `validate_authorization_response_iss` enforces RFC 9207 with simple string comparison — and is strict: a missing `iss` is an error when the server advertises `authorization_response_iss_parameter_supported: true`.
+- The `TokenStore` trait is **issuer-bound by design (SEP-2352)**: every method takes the issuer, and the default store keys tokens per issuer, so tokens never cross authorization servers.
+- PKCE (`generate_pkce_params`, S256 only), scope selection per SEP-835, and automatic token refresh are built into `McpAuthClient`.
+
+## Honest gaps
+
+:::caution
+The SDK does **not** enforce HTTPS at runtime — servers happily bind to plain HTTP for local development. You must terminate TLS yourself (see [TLS](/docs/http-backends/tls)) and treat HTTPS-only as a deployment requirement.
+:::
+
+- **DPoP and mTLS-bound tokens**: represented as fields in the metadata structs, but no runtime enforcement.
+- **Server-side DCR endpoints**: the SDK serves discovery metadata pointing at your IdP's registration endpoint; it does not act as an authorization server itself.
+- **CIMD (Client ID Metadata Documents)** is implemented on the client side (use `client_metadata_url` when the authorization server advertises support). Dynamic Client Registration still works but is marked `#[deprecated]` in `2.0.0` — prefer CIMD or pre-registered clients.
+
+## Where to go next
+
+Protecting a server? Read [Choosing an Auth Approach](/docs/auth/choosing), then [RemoteAuthProvider](/docs/auth/server-auth/remote-auth-provider). Writing a client? Start with [Client OAuth Flow](/docs/auth/client-auth/oauth-flow).
+
+## Related pages
+
+- [Choosing an Auth Approach](/docs/auth/choosing)
+- [RemoteAuthProvider](/docs/auth/server-auth/remote-auth-provider)
+- [Token Verification](/docs/auth/server-auth/token-verification)
+- [Issuer Binding & Strict `iss` Validation](/docs/auth/server-auth/issuer-binding)
+- [Client OAuth Flow](/docs/auth/client-auth/oauth-flow)
+- [V2 Protocol Overview](/docs/core-concepts/v2-protocol-overview)

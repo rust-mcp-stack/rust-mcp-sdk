@@ -1,0 +1,62 @@
+---
+id: error-codes
+title: Error Codes
+description: JSON-RPC and MCP 2026-07-28 error codes, their HTTP status mapping, and the SDK error types
+---
+
+# Error Codes
+
+MCP rides on JSON-RPC 2.0, so errors are `{ code, message, data? }` objects. The 2026-07-28 protocol renumbered and formalized the MCP-specific range (SEP-2106) and - because the transport is stateless HTTP - tied each code to a prescribed HTTP status (SEP-2575).
+
+## Standard JSON-RPC codes
+
+| Code | Name | When |
+|---|---|---|
+| `-32700` | Parse error | body is not valid JSON |
+| `-32600` | Invalid request | malformed JSON-RPC envelope |
+| `-32601` | Method not found | server doesn't implement the method (the default for unimplemented `ServerHandler` methods) |
+| `-32602` | Invalid params | params fail validation - including `_meta` missing `protocolVersion` / `clientCapabilities` |
+| `-32603` | Internal error | everything else, e.g. subscription-stream ceiling on `subscriptions/listen` |
+
+## MCP 2026-07-28 codes
+
+Defined as constants in `rust_mcp_sdk::schema` and raised by the validation gates in `crates/rust-mcp-sdk/src/mcp_http/http_utils.rs`:
+
+| Code | Constant | Raised when |
+|---|---|---|
+| `-32020` | `HEADER_MISMATCH` | `MCP-Protocol-Version` header ≠ `_meta` version, or `Mcp-Method`/`Mcp-Name`/`Mcp-Param-*` header doesn't match the body (SEP-2243) |
+| `-32021` | `MISSING_REQUIRED_CLIENT_CAPABILITY` | client didn't declare a capability the handler requires via `required_capabilities_for_method` / `required_capabilities_for_tool_call` |
+| `-32022` | `UNSUPPORTED_PROTOCOL_VERSION` | `_meta` declares a version the server doesn't support; `data` carries `{ supported: [...], requested: "..." }` so the client can negotiate down and retry |
+
+## HTTP status mapping
+
+Because validation can reject a request *before* any handler runs, the HTTP layer must mirror JSON-RPC semantics. `status_for_rpc_error_code` in `http_utils.rs` prescribes:
+
+| JSON-RPC code | HTTP status |
+|---|---|
+| `-32601` | `404 Not Found` |
+| `-32602`, `-32020`, `-32021`, `-32022` | `400 Bad Request` |
+| everything else (incl. `-32603`, tool errors) | `200 OK` |
+
+Tool-level failures are *not* errors in this sense: `CallToolError` becomes a normal `CallToolResult` with `isError: true`. Transport rejections (bad Accept/Content-Type, wrong method) use plain HTTP statuses - `406`, `415`, `405` - without a JSON-RPC body.
+
+## The Rust types
+
+```rust
+use rust_mcp_sdk::{
+    error::{McpSdkError, SdkResult},
+    schema::{RpcError, schema_utils::CallToolError},
+};
+```
+
+- **`SdkResult<T> = Result<T, McpSdkError>`** - the SDK-wide alias for fallible operations. `McpSdkError` wraps `TransportError`, `std::io::Error`, `RpcError`, `JoinError`, auth errors, protocol errors (`ProtocolErrorKind::IncompatibleVersion`), and internal errors.
+- **`RpcError`** (from the schema crate) is the JSON-RPC error value handlers return - construct with `RpcError::method_not_found()`, `RpcError::invalid_params()`, etc.
+- **`CallToolError`** is specific to `handle_call_tool_request`: anything that isn't an `RpcError` (including deserialization failures via `CallToolError::new`) is converted into an `isError: true` `CallToolResult`.
+
+## Related pages
+
+- [Request Lifecycle](/docs/core-concepts/request-lifecycle) - where each gate fires
+- [Protocol Negotiation](/docs/core-concepts/protocol-negotiation) - handling `-32022`
+- [Header Validation](/docs/servers/header-validation)
+- [Tool Errors](/docs/servers/tools) and [Completions](/docs/servers/completions)
+- [V2 Protocol Overview](/docs/core-concepts/v2-protocol-overview)

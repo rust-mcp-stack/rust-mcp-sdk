@@ -1,0 +1,152 @@
+---
+id: overview
+title: Servers Overview
+description: Build MCP servers with rust-mcp-sdk 2.0 — McpServerOptions, create_server, and the stateless request model of protocol 2026-07-28.
+---
+
+The `rust-mcp-sdk` server runtime implements the **2026-07-28** Model Context Protocol, which is
+fully stateless: there is no `initialize` handshake, no `Mcp-Session-Id`, no request batching, and
+no long-lived sessions. Every request carries its own context in `_meta`, the server answers it,
+and the exchange is over. Servers built with this SDK follow the same shape.
+
+## Assembling a server
+
+A server is created from a single options struct, `McpServerOptions`:
+
+| Field | Type | Purpose |
+| --- | --- | --- |
+| `server_details` | `ServerDetails` | Server `Implementation` info, advertised `ServerCapabilities`, optional `instructions` and `_meta`. |
+| `transport` | `T: TransportReceiveUtils<...>` | The transport instance (stdio, streamable HTTP, …). |
+| `handler` | `Arc<dyn McpServerHandler>` | Your request logic, produced by calling `.to_mcp_server_handler()` on a `ServerHandler` or `ServerHandlerCore` implementation. |
+| `message_observer` | `Option<Arc<dyn McpObserver<...>>>` | Optional read-only hook that sees every inbound and outbound message. |
+
+`server_runtime::create_server(options)` wires these together and returns an `Arc<ServerRuntime>`.
+Calling `server.start().await` runs the message loop until the transport closes.
+
+```rust title="src/main.rs"
+use async_trait::async_trait;
+use rust_mcp_sdk::{
+    error::SdkResult,
+    macros,
+    mcp_server::{server_runtime, McpServerOptions, ServerHandler},
+    schema::{
+        schema_utils::CallToolError, CallToolRequestParams, CallToolResult, Implementation,
+        ListToolsResult, ListToolsResultCacheScope, PaginatedRequestParams, RpcError,
+        ServerCapabilities, ServerCapabilitiesTools, ServerResult,
+    },
+    McpServer, RequestContext, ServerDetails, StdioTransport, ToMcpServerHandler, TransportOptions,
+};
+
+#[macros::mcp_tool(name = "say_hello", description = "Returns a greeting")]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, macros::JsonSchema)]
+pub struct SayHelloTool {}
+
+#[derive(Default)]
+struct HelloHandler {}
+
+#[async_trait]
+impl ServerHandler for HelloHandler {
+    async fn handle_list_tools_request(
+        &self,
+        _params: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: std::sync::Arc<dyn McpServer>,
+    ) -> std::result::Result<ListToolsResult, RpcError> {
+        Ok(ListToolsResult {
+            tools: vec![SayHelloTool::tool()],
+            cache_scope: ListToolsResultCacheScope::Private,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+            meta: None,
+            next_cursor: None,
+        })
+    }
+
+    async fn handle_call_tool_request(
+        &self,
+        params: CallToolRequestParams,
+        _context: &RequestContext,
+        _runtime: std::sync::Arc<dyn McpServer>,
+    ) -> std::result::Result<ServerResult, CallToolError> {
+        if params.name == "say_hello" {
+            Ok(ServerResult::from(CallToolResult::text_content(vec![
+                "Hello from Rust MCP SDK!".into(),
+            ])))
+        } else {
+            Err(CallToolError::unknown_tool(params.name))
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> SdkResult<()> {
+    let server_details = ServerDetails {
+        server_info: Implementation {
+            name: "hello-rust-mcp".into(),
+            version: "0.1.0".into(),
+            ..Default::default()
+        },
+        capabilities: ServerCapabilities {
+            tools: Some(ServerCapabilitiesTools {
+                list_changed: Some(true),
+            }),
+            ..Default::default()
+        },
+        instructions: None,
+        meta: None,
+    };
+
+    let transport = StdioTransport::new(TransportOptions::default())?;
+    let server = server_runtime::create_server(McpServerOptions {
+        server_details,
+        transport,
+        handler: HelloHandler {}.to_mcp_server_handler(),
+        message_observer: None,
+    });
+    server.start().await
+}
+```
+
+```toml title="Cargo.toml"
+[dependencies]
+rust-mcp-sdk = { version = "2.0.0", default-features = false, features = ["server", "stdio", "macros"] }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+## Request flow
+
+For each incoming message the runtime:
+
+1. Parses the JSON-RPC envelope (a `ServerRequest`/`ClientNotification` — never a client-to-server
+   *response*; servers do not send requests back in the same turn).
+2. Builds a [`RequestContext`](/docs/servers/request-context) from the required `_meta` fields
+   (`protocolVersion`, `clientCapabilities`, `clientInfo`, and optional `progressToken`/`logLevel`).
+   An unsupported protocol version is rejected with `-32022`.
+3. Checks the capabilities your handler declares as required (`-32021` if missing).
+4. Dispatches to the matching `ServerHandler` method and writes the response back on the same
+   transport.
+
+## Notifications
+
+Because requests are one-shot, server-initiated notifications (list changes, resource updates,
+progress) require the client to open a subscription first with `subscriptions/listen`. The runtime
+tracks the subscription filter per stream and drops subscription-scoped notifications that were
+never requested. See [Subscriptions](/docs/servers/subscriptions) and
+[Progress](/docs/servers/progress).
+
+:::tip
+The complete compiled version of this example lives in
+`crates/rust-mcp-sdk/examples/quick-start-server-stdio.rs` — see
+[Examples](/docs/examples/overview).
+:::
+
+## Related pages
+
+- [ServerHandler Trait](/docs/servers/server-handler)
+- [ServerHandlerCore](/docs/servers/server-handler-core)
+- [Discovery](/docs/servers/discovery)
+- [Request Context](/docs/servers/request-context)
+- [Subscriptions](/docs/servers/subscriptions)
+- [Message Observer](/docs/servers/message-observer)

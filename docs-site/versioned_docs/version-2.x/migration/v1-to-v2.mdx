@@ -1,0 +1,236 @@
+---
+id: v1-to-v2
+title: v1.x to v2.0.0 Migration Guide
+description: Breaking changes from MCP 2025-11-25 (v1) to 2026-07-28 stateless (v2) and how to migrate
+---
+
+v2.0.0 moves `rust-mcp-sdk` from MCP **2025-11-25** to **2026-07-28** (stateless protocol). This page covers every breaking change and its replacement. For "what simply vanished", see [Removed Features](/docs/migration/removed-features); for features that still work but should not be used in new designs, see [Deprecated Features](/docs/migration/deprecated-features).
+
+The 2026-07-28 protocol removes the `initialize` handshake, the task system, `ping`, `setLevel`, `subscribe`/`unsubscribe`, and server→client RPCs. Everything becomes per-request via `_meta`. A new mid-request turn-around (MRTR) mechanism replaces server→client input requests. There is no backwards compatibility with 1.x.
+
+## Upgrade order (decision first)
+
+Work through these steps in order; each one is mechanical once the previous is done:
+
+1. **Bump versions** to `2.0.0` for all SDK crates and add `rust-mcp-schema 2.0.0` (now a separate crate). Delete all `event_store` / `session_store` / `task_store` wiring — the options fields no longer exist.
+2. **Replace identity types**: `InitializeResult` → `ServerDetails`, `InitializeRequestParams` → `ClientDetails`. Servers advertise themselves via `server/discover`, not `initialize`.
+3. **Fix handler signatures**: add `context: &RequestContext` to every `ServerHandler` method; change tool/resource/prompt return types to `ServerResult`.
+4. **Add caching fields** (`cache_scope`, `result_type`, `ttl_ms`) to every list/read result you construct.
+5. **Convert server→client requests to MRTR**: `request_elicitation` etc. → return `ServerResult::InputRequiredResult`; switch call sites to the auto-retrying `call_tool` / `get_prompt` / `read_resource`.
+6. **Delete ping/batching/task code** — there is no replacement; use `server/discover` for liveness.
+7. **Handle the new error codes** (-32020/-32021/-32022) and import `McpHttpServer` for the HTTP runtime notification helpers.
+8. **Re-test**: MCP Inspector plus the [conformance suite](/docs/contributing) against `--spec-version 2026-07-28`.
+
+## Mechanical renames
+
+| 1.x (2025-11-25) | 2.0 (2026-07-28) |
+|---|---|
+| `InitializeResult` | `ServerDetails` |
+| `InitializeRequestParams` | `ClientDetails` |
+| `ResultFromServer` | `ServerResult` |
+| `ElicitFormSchema` | `ElicitRequestFormParamsRequestedSchema` |
+| `ClientRoots` | `Option<serde_json::Map<String, Value>>` |
+
+## Envelope restructuring
+
+The JSON-RPC envelope enums no longer have one variant per request/notification. Standard requests and notifications are grouped under a `Standard` wrapper, with `Custom` reserved for unknown methods:
+
+- `ClientJsonrpcRequest`: flat variants → `Standard(ClientRequest)` | `Custom(JsonrpcRequest)`
+- `ServerJsonrpcNotification`: flat variants → `Standard(ServerNotification)` | `Custom(JsonrpcNotification)`
+- `ClientJsonrpcNotification`: dropped `InitializedNotification`, `ProgressNotification`, `TaskStatusNotification`, `RootsListChangedNotification`; remains `CancelledNotification` | `CustomNotification`
+- `ServerJsonrpcRequest`: dropped `PingRequest`, `GetTaskRequest`, `GetTaskPayloadRequest`, `CancelTaskRequest`, `ListTasksRequest`
+
+## Removed APIs
+
+| API | Replacement |
+|---|---|
+| `McpServer::server_info()` | `McpServer::server_details()` |
+| `McpServer::set_client_details()` | _removed — per-request via `RequestContext`_ |
+| `McpServer::wait_for_initialization()` | _removed — no init handshake_ |
+| `McpServer::is_initialized()` | _removed_ |
+| `McpClient::server_info()` | `McpClient::request_discover()` |
+| `McpClient::server_version()` | `McpClient::request_discover()` |
+| `McpClient::ping()` | _removed_ |
+| `McpServer::ping()` | _removed_ |
+| `McpClient::server_has_tools()` | `request_discover()` + check capabilities |
+| `McpClient::server_has_prompts()` | `request_discover()` + check capabilities |
+| `McpClient::server_has_resources()` | `request_discover()` + check capabilities |
+| `McpClient::server_supports_logging()` | `request_discover()` + check capabilities |
+| `McpClient::notify_progress()` | _removed (server→client only)_ |
+| `McpServer::request_get_task()` | _removed — no task system_ |
+| `McpServer::request_get_task_payload()` | _removed_ |
+| `McpServer::request_task_cancellation()` | _removed_ |
+| `McpServer::request_elicitation_task()` | _removed_ |
+| `McpServer::notify_task_status()` | _removed_ |
+| `McpServer::notify_elicitation_completed()` | _removed_ |
+| `McpServer::poll_task_status()` | _removed_ |
+| `ServerHandler::handle_set_level_request()` | _removed_ |
+| `ServerHandler::handle_subscribe_request()` | _removed_ |
+| `ServerHandler::handle_unsubscribe_request()` | _removed_ |
+| `ServerHandler::handle_ping_request()` | _removed_ |
+| `ServerHandler::handle_initialize_request()` | _removed_ |
+| `ClientHandler::handle_ping_request()` | _removed_ |
+| `#[mcp_tool]` `execution` attribute | _removed — no task system_ |
+| `McpServerOptions.task_store` | _removed_ |
+| `McpServerOptions.client_task_store` | _removed_ |
+| `AxumServerOptions.task_store` / `.client_task_store` | _removed_ |
+| `ActixServerOptions.task_store` / `.client_task_store` | _removed_ |
+| `AxumRuntime.ping()` | _removed_ |
+| `AxumRuntime.client_info()` | _removed_ |
+| `AxumRuntime.task_store()` / `.client_task_store()` | _removed_ |
+| `McpDispatch::send_batch()` | _removed — no replacement_ |
+| `McpClient::send_batch()` | _removed_ |
+| `McpServer::send_batch()` | _removed_ |
+| `McpServer::request_elicitation()` | MRTR via `ServerResult::InputRequiredResult` |
+| `McpServer::request_root_list()` | MRTR |
+| `McpServer::create_message()` | _removed — MRTR (deprecated, see SEP-2577)_ |
+| `event_store` / `session_store` options fields | _removed — no resumability_ |
+| `McpClient::terminate_session()` | _removed_ |
+| SSE reconnect / `Last-Event-ID` | _removed_ |
+| `McpServerOptions::initialize_result` | renamed to `server_details` (type `ServerDetails`) |
+
+Removed types and fields: `PingRequest`, `SetLevelRequestParams`, `SubscribeRequestParams`, `UnsubscribeRequestParams`, `ElicitCompleteParams`, `TaskStatusNotificationParams`, all `*Task*` result/param types, the `McpMetaEx` trait, `Tool.execution`, `CallToolRequestParams.task`, and `ElicitResult.meta`. `CallToolRequestParams.meta` changed from `Option<RequestMetaObject>` to a required `RequestMetaObject`. `Icon.theme` still exists but its `From<&str>` impl was removed — use the `mcp_icon!` macro (unrecognized themes now default to `None`).
+
+## Handler signature changes
+
+Every `ServerHandler` method now receives `context: &RequestContext` as the third parameter (before `runtime`), and three handlers return the `ServerResult` envelope instead of their specific result type:
+
+```rust
+// 1.x
+fn handle_call_tool_request(
+    &self,
+    params: CallToolRequestParams,
+    runtime: Arc<dyn McpServer>,
+) -> Result<CallToolResult, CallToolError>;
+
+// 2.0
+fn handle_call_tool_request(
+    &self,
+    params: CallToolRequestParams,
+    context: &RequestContext,   // <-- NEW
+    runtime: Arc<dyn McpServer>,
+) -> Result<ServerResult, CallToolError>;  // <-- ServerResult
+```
+
+| Method | 1.x return | 2.0 return |
+|---|---|---|
+| `handle_call_tool_request` | `CallToolResult` | `ServerResult` |
+| `handle_read_resource_request` | `ReadResourceResult` | `ServerResult` |
+| `handle_get_prompt_request` | `GetPromptResult` | `ServerResult` |
+
+Wrap existing returns with `.map(|r| r.into())`, or return `ServerResult::InputRequiredResult(...)` directly for MRTR:
+
+```rust
+// 1.x
+t.call_tool(&runtime).await
+
+// 2.0
+t.call_tool(&runtime).await.map(|r| r.into())
+```
+
+## Per-request metadata and RequestContext
+
+Every request carries `_meta` (a `RequestMetaObject`) with the client's protocol version, capabilities, and identity. The server receives it as a validated `RequestContext` — servers must not infer anything from prior requests:
+
+```rust
+struct RequestContext {
+    pub protocol_version: ProtocolVersion,
+    pub client_capabilities: ClientCapabilities,
+    pub client_info: Option<Implementation>,
+    pub progress_token: Option<ProgressToken>,
+    pub log_level: Option<LoggingLevel>,
+}
+```
+
+On the client side, `McpClient::request` stamps `_meta` automatically from `ClientDetails`:
+
+```rust
+// 1.x
+let init_params = InitializeRequestParams { ... };
+
+// 2.0
+let details = ClientDetails {
+    client_info: Implementation { name: "my-client".into(), version: "1.0".into(), .. },
+    capabilities: ClientCapabilities::default(),
+};
+let client = client_runtime::with_transport_options(details, transport_opts, handler, None);
+```
+
+Servers build a `ServerDetails` (no `protocol_version` field — it is declared per-request) and the SDK stamps `io.modelcontextprotocol/serverInfo` on every response's `_meta`. Clients fetch it with `request_discover()` (`server/discover`).
+
+## Caching fields on results
+
+All list and read results carry caching directives (SEP-2549):
+
+```rust
+// 2.0
+ListToolsResult {
+    tools: ...,
+    cache_scope: ListToolsResultCacheScope::Private,
+    result_type: "complete".to_string(),
+    ttl_ms: 0,
+    meta: None,
+    next_cursor: None,
+}
+```
+
+## MRTR (Mid-Request Turn-Around)
+
+When the server needs input from the client, instead of a separate `input/request` RPC it returns `InputRequiredResult`, and the client retries the **same request** with answers in `inputResponses`:
+
+```rust
+return Ok(ServerResult::InputRequiredResult(InputRequiredResult {
+    input_requests: Some(InputRequests(BTreeMap::from([...])))  ,
+    request_state: None,
+}));
+```
+
+The recommended path is the auto-driver: `client.call_tool(params)`, `client.get_prompt(params)` and `client.read_resource(params)` retry automatically (up to 10 rounds). Manual control uses the `_once` variants plus `.with_input_responses(...)`. The `requestState` blob is **untrusted** (echoed by the client verbatim); sign it with `RequestStateCodec` (HMAC, with max-age) if you need integrity. See [MRTR](/docs/servers/mrtr) and the [MRTR tutorial](/docs/tutorials/mrtr-input-required).
+
+## Subscriptions
+
+`subscriptions/listen` replaces `subscribe`/`unsubscribe`: the client sends one `SubscriptionsListenRequestParams` filter (`tools_list_changed`, `prompts_list_changed`, `resource_subscriptions`, `resources_list_changed`) and receives matching notifications on a long-lived stream. Per-request capability checks are declared via `required_capabilities_for_method` on the handler and enforced with error `-32021`.
+
+## Error codes
+
+| Error | Code | Used for |
+|---|---|---|
+| `HEADER_MISMATCH` | -32020 | HTTP `MCP-Protocol-Version` header ≠ `_meta` version |
+| `MISSING_REQUIRED_CLIENT_CAPABILITY` | -32021 | Client didn't declare a required capability |
+| `UNSUPPORTED_PROTOCOL_VERSION` | -32022 | Unknown/unsupported protocol version |
+
+## Transport and web framework changes
+
+HTTP is **POST-only**: `GET /mcp` and `DELETE /mcp` return `405 Method Not Allowed`. The `Mcp-Session-Id` header, event/session stores, and `Last-Event-ID` resumability are gone from `AxumServerOptions`, `ActixServerOptions` and `McpAppState`. `AxumRuntime` / `ActixRuntime` proxy methods are now default implementations of the `McpHttpServer` trait — import it and call `send_notification` plus all `notify_*` methods (`notify_log_message`, `notify_tool_list_changed`, `notify_resource_list_changed`, `notify_prompt_list_changed`, `notify_resource_updated`, `notify_cancellation`, `notify_progress`, `notify_custom`) without duplicating them:
+
+```rust
+use rust_mcp_sdk::McpHttpServer;
+runtime.notify_tool_list_changed(&session_id, None).await?;
+```
+
+The legacy SSE endpoint survives only partially: `GET /sse` still opens a stream, but `POST /messages` returns `410 Gone` ("SSE transport is no longer supported") — see [SSE Legacy](/docs/transports/sse-legacy).
+
+## Resource and elicitation construction
+
+```rust
+// 1.x
+ContentBlock::embedded_text_resource(uri, mime_type, text)
+
+// 2.0
+ContentBlock::embedded_resource(
+    EmbeddedResourceResource::TextResourceContents(
+        TextResourceContents::new(text, uri).with_mime_type(mime_type.to_string())
+    )
+)
+```
+
+`ReadResourceResult` gains `cache_scope`/`result_type`/`ttl_ms`. Elicitation constructors dropped their trailing two options: `ElicitRequestFormParams::new(message, schema)` and `ElicitRequestUrlParams::new(message, url)` (the URL variant's `id` parameter is gone).
+
+## Related pages
+
+- [Migration Overview](/docs/migration/overview)
+- [Removed Features](/docs/migration/removed-features)
+- [Deprecated Features](/docs/migration/deprecated-features)
+- [What's New in v2.0.0](/docs/migration/whats-new)
+- [1.x LTS Policy](/docs/migration/lts-1x-policy)
+- [V2 Protocol Overview](/docs/core-concepts/v2-protocol-overview)

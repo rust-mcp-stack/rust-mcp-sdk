@@ -1,45 +1,89 @@
 ---
 id: mcp-resource
-title: mcp_resource
-description: Define static resources
+title: mcp_resource & mcp_resource_template
+description: Declare static resources and URI-template resource families from structs
 ---
 
-The `mcp_resource` macro generates utility methods for static resource definitions.
+Two sibling macros declare resources at compile time. `#[mcp_resource]` produces a
+`schema::Resource` for one fixed URI; `#[mcp_resource_template]` produces a `ResourceTemplate` for
+a family of URIs like `pokemon://{pokemon-id}`. Both annotate an (usually empty) marker struct —
+in v2 the struct carries **declaration metadata only**.
+
+## #[mcp_resource]
 
 ```rust
-#[macros::mcp_resource(
-    uri = "hello.txt",
-    name = "Hello Text",
-    description = "A plain text greeting",
-    mime_type = "text/plain",
+use rust_mcp_sdk::macros::mcp_resource;
+
+#[mcp_resource(
+    name = "company-logo",
+    uri = "https://example.com/assets/logo.png",
+    description = "The official company logo",
+    title = "Company Logo",
+    mime_type = "image/png",
+    size = 102400,
+    audience = ["user", "assistant"],
+    meta = r#"{"license": "proprietary"}"#,
+    icons = [(src = "logo.png", mime_type = "image/png", sizes = ["512x512"])],
 )]
-#[derive(Debug, macros::JsonSchema)]
-pub struct HelloResource;
+struct CompanyLogo {}
 ```
 
-Generated methods:
-- `HelloResource::resource()` - creates a `Resource` instance
-- `HelloResource::resource_uri()` - returns the URI string
-- `HelloResource::RESOURCE_URI` - the URI as a constant, usable in `match` patterns
+`name` and `uri` are required and non-empty; everything else is optional. Generated API:
+`RESOURCE_URI` (a `&'static str` const usable in `match` patterns), `resource_uri()`,
+`resource_name()`, `resource_mime_type()`, and `resource()` returning the full `Resource`.
 
-The macro only generates metadata helpers - it does not read or produce resource content. Load the content yourself (e.g., with `tokio::fs::read_to_string`) in your `read_resource` handler and build a `ReadResourceResult` manually.
+## #[mcp_resource_template]
 
-## With Custom Logic
+Same shape with `uri_template` instead of `uri`. Template variables in the URI (`{slug}`) are
+**not parsed into typed fields** — the macro generates `RESOURCE_URI_TEMPLATE`,
+`resource_template_uri()`, `resource_template_name()`, `resource_template_mime_type()`, and
+`resource_template()` for `resources/templates/list`. You match and extract the URI yourself —
+note that reads arrive with *expanded* URIs, never the template string itself:
 
 ```rust
-async fn handle_read_resource_request(
-    &self, params: ReadResourceRequestParams, _runtime: Arc<dyn McpServer>,
-) -> Result<ReadResourceResult, RpcError> {
-    if params.uri == HelloResource::resource_uri() {
-        let text = tokio::fs::read_to_string("hello.txt").await?;
-        Ok(ReadResourceResult {
-            contents: vec![TextResourceContents::new(text, HelloResource::resource_uri())
-                .with_mime_type(HelloResource::resource_mime_type().unwrap_or("text/plain"))
-                .into()],
-            meta: None,
-        })
-    } else {
-        Err(RpcError::invalid_params())
-    }
-}
+// Actual reads come in as concrete URIs:
+if let Some(id) = uri.strip_prefix("pokemon://") { /* parse the id */ }
 ```
+
+## Reading resources: `resources/read`
+
+`handle_read_resource_request` returns `Result<ServerResult, RpcError>`, so wrap your
+`ReadResourceResult` (`.map(ServerResult::from)` or `.into()`). v2 results carry cache fields
+alongside the content: `result_type` (`"complete"`), `ttl_ms`, and `cache_scope`
+(`ReadResourceResultCacheScope::Public` / `Private`):
+
+```rust
+use rust_mcp_sdk::schema::{ReadResourceResult, ReadResourceResultCacheScope, ServerResult, TextResourceContents};
+
+let result = ReadResourceResult {
+    contents: vec![TextResourceContents {
+        text: "I'm gonna need a bigger boat".to_string(),
+        uri: CompanyQuote::resource_uri().to_string(),
+        mime_type: Some("text/plain".to_string()),
+        meta: None,
+    }
+    .into()],
+    result_type: "complete".to_string(),
+    ttl_ms: 0,
+    cache_scope: ReadResourceResultCacheScope::Private,
+    meta: None,
+};
+Ok(ServerResult::from(result))
+```
+
+Blob content works the same way via `BlobResourceContents` (base64 `blob` field) — see
+`crates/rust-mcp-sdk/examples/common/resources.rs`, which also serves a template-based Pokémon
+sprite resource end to end.
+
+:::caution
+Dispatch reads on the URI string, not on the marker struct: static URIs match exactly, template
+families need prefix/segment parsing. The template macro generates no field parsing — that's on
+you (or a crate like `matchit`/`regex`).
+:::
+
+## Related pages
+
+- [Resources (server side)](/docs/servers/resources)
+- [Response Caching](/docs/servers/response-caching)
+- [mcp_tool](/docs/macros/mcp-tool)
+- [Macros Overview](/docs/macros/overview)

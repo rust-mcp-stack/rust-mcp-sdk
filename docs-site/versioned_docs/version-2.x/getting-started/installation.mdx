@@ -1,0 +1,107 @@
+---
+title: Installation
+description: Add rust-mcp-sdk 2.x to your Cargo project, choose the right feature flags, and pick an HTTP backend
+---
+
+# Installation
+
+**Requirements:** Rust **1.80.0 or newer** (the SDK's MSRV) and a Tokio runtime. Check your toolchain with `rustc --version`; install or update via [rustup](https://rustup.rs).
+
+## Add the SDK
+
+Create a project (or add the dependency to an existing one):
+
+```bash
+cargo new hello-mcp && cd hello-mcp
+```
+
+```toml title="Cargo.toml"
+[dependencies]
+rust-mcp-sdk = "2.0.0"
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+`rust-mcp-sdk` is built on the type-safe schemas in [rust-mcp-schema](https://crates.io/crates/rust-mcp-schema) and re-exports them under `rust_mcp_sdk::schema`, so you do not add it directly. The `macros`, `serde` and `async-trait` dependencies power the handler traits and `#[mcp_tool]`-style attributes used throughout these docs. `tokio`'s `macros` and `rt-multi-thread` features are what `#[tokio::main]` needs.
+
+:::note
+All examples in this documentation assume the default feature set below. If you trimmed `default-features`, add the features your example uses.
+:::
+
+## Feature flags
+
+Everything is enabled by default:
+
+```toml
+[dependencies]
+# default features: client, server, auth, macros, stdio, sse, streamable-http
+rust-mcp-sdk = "2.0.0"
+```
+
+| Feature | Activates |
+|---|---|
+| `server` | MCP server runtime and `ServerHandler` traits |
+| `client` | MCP client runtime and `ClientHandler` traits |
+| `macros` | `#[mcp_tool]`, `tool_box!`, `#[mcp_resource]`, `#[mcp_prompt]`, `JsonSchema` (from `rust-mcp-macros`) |
+| `stdio` | Stdio transport |
+| `streamable-http` | Streamable HTTP transport (client and server sides) |
+| `sse` | Legacy SSE transport (backward compatibility only) |
+| `auth` | OAuth authentication support |
+
+A server-only stdio binary can slim its tree down:
+
+```toml
+[dependencies]
+rust-mcp-sdk = { version = "2.0.0", default-features = false, features = ["server", "macros", "stdio"] }
+```
+
+## HTTP backends (optional)
+
+The core crate is transport-agnostic; the Streamable HTTP *server host* lives in one of two thin backend crates. Pick either - both expose the MCP endpoint at `http://127.0.0.1:8080/mcp` by default:
+
+```toml
+# Axum backend
+rust-mcp-axum = "2.0.0"
+
+# ...or Actix-web backend
+rust-mcp-actix = "2.0.0"
+```
+
+Both are pure additions - no features need to be toggled in `rust-mcp-sdk` itself. `rust-mcp-axum` additionally offers `ssl` and `tls-no-provider` features for TLS termination; `rust-mcp-actix` offers `ssl`. See [HTTP Backends](/docs/http-backends/overview) and [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http).
+
+## Macros crate (optional)
+
+The macros ship through the SDK's `macros` feature (`rust_mcp_sdk::macros`). To use them in a library crate that does not depend on the SDK runtime, add the proc-macro crate directly:
+
+```toml
+[dependencies]
+rust-mcp-macros = "2.0.0"
+```
+
+## Verify the setup
+
+Paste the [Quickstart](/docs/getting-started/quickstart) server into `src/main.rs`, then:
+
+```bash
+cargo build
+```
+
+A clean build confirms the SDK, its schema objects, and your chosen transports are wired up. The result should compile with no errors on stable Rust ≥ 1.89.0.
+
+:::tip[Version check]
+`cargo tree | grep rust-mcp` should show `rust-mcp-sdk v2.x` pulling in `rust-mcp-schema`, `rust-mcp-transport`, and `rust-mcp-macros`. If you see a 1.x crate resolved in, another dependency in your workspace is pinning the old protocol line - the 2.x and 1.x lines cannot share runtimes.
+:::
+
+## Next step
+
+👉 Continue to the [Quickstart](/docs/getting-started/quickstart) - the rest of this section builds one demo server project, step by step.
+
+## Related pages
+
+- [Welcome](/docs/getting-started/welcome)
+- [Quickstart](/docs/getting-started/quickstart)
+- [Cargo Features](/docs/deployment/cargo-features)
+- [Transports Overview](/docs/transports/overview)
+- [HTTP Backends](/docs/http-backends/overview)

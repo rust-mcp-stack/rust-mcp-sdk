@@ -16,6 +16,20 @@ The available macros are:
 
 These macros rely on [rust_mcp_schema](https://crates.io/crates/rust-mcp-schema) and serde_json for schema handling.
 
+Add to your `Cargo.toml`:
+
+<!-- x-release-please-start-version -->
+
+```toml
+[dependencies]
+# usually consumed through rust-mcp-sdk's `macros` feature:
+rust-mcp-sdk = { version = "2.0.0", features = ["macros"] }
+# or directly:
+rust-mcp-macros = "2.0.0"
+```
+
+<!-- x-release-please-end -->
+
 
 ## ➡️ mcp_tool Macro
 A procedural macro to generate a [rust_mcp_schema::Tool](https://docs.rs/rust-mcp-schema/latest/rust_mcp_schema/struct.Tool.html) instance from a struct. The struct must derive **JsonSchema**.
@@ -33,14 +47,14 @@ A procedural macro to generate a [rust_mcp_schema::Tool](https://docs.rs/rust-mc
 - `name`: Required, non-empty string for the tool's name.
 - `description`: Required, a full and detailed description of the tool’s functionality.
 - `title`: Optional human readable title for the tools.
-- `description` - A description of the tool (required, non-empty string).
 - `meta` - An optional JSON string that provides additional metadata for the tool.
-- `execution`: Optional, controls task support. Accepted values are "required", "optional", and "forbidden".
 - `icons`: Optional array of icons with src (required), mime_type, sizes (array of strings), theme ("light" or "dark").
 - `destructive_hint` – Optional boolean, indicates whether the tool may make destructive changes to its environment.
 - `idempotent_hint` – Optional boolean, indicates whether repeated calls with the same input have the same effect.
 - `open_world_hint` – Optional boolean, indicates whether the tool can interact with external or unknown entities.
 - `read_only_hint` – Optional boolean, indicates whether the tool makes no modifications to its environment.
+
+> **Note:** The `execution` attribute from v1.x is gone in 2.0 — MCP 2026-07-28 has no task system.
 
 
 ### Usage Example
@@ -56,7 +70,6 @@ use rust_mcp_schema::Tool;
     idempotent_hint = false,
     open_world_hint = false,
     read_only_hint = false,
-    execution(task_support = "optional"),
     icons = [
         (src = "https:/mywebsite.com/write.png", mime_type = "image/png", sizes = ["128x128"], theme = "light"),
         (src = "https:/mywebsite.com/write_dark.svg", mime_type = "image/svg+xml", sizes = ["64x64","128x128"], theme = "dark")
@@ -78,21 +91,25 @@ WriteFileTool::request_params().with_arguments(
         .clone(),
 )
 
-// send a call_tool request:
-let result = client.request_tool_call( WriteFileTool::request_params().with_arguments(
+// send a call_tool request (auto-retries on MRTR input requests):
+let result = client.request_tool_call(WriteFileTool::request_params().with_arguments(
     json!({"path":"./test.txt","content":"hello tool"}).as_object().unwrap().clone(),
-))?;
+)).await?;
 
 // Handle ListToolsRequest, return list of available tools as ListToolsResult
 async fn handle_list_tools_request(
     &self,
     request: Option<PaginatedRequestParams>,
+    context: &RequestContext,
     runtime: Arc<dyn McpServer>,
 ) -> std::result::Result<ListToolsResult, RpcError> {
     Ok(ListToolsResult {
         meta: None,
         next_cursor: None,
         tools: vec![WriteFileTool::tool()],
+        cache_scope: ListToolsResultCacheScope::Private,
+        result_type: "complete".to_string(),
+        ttl_ms: 0,
     })
 }
 
@@ -103,18 +120,25 @@ async fn handle_list_tools_request(
 
 The `mcp_elicit` macro generates implementations for eliciting user input based on the struct's schema. The struct must derive **JsonSchema**. It supports two modes: **form** (default) for schema-based forms and **url** for redirecting the user to an external URL to collect input.
 
+In MCP 2026-07-28 there is no standalone server→client elicitation RPC: the server embeds the generated params in an MRTR `InputRequiredResult` and the client retries the original request with the collected answers (see the usage examples below).
+
 
 ### Generated methods:
 
 - `message()`: Returns the elicitation message.
-- `elicit_request_params(elicitation_id)`: Returns [ElicitRequestParams](https://docs.rs/rust-mcp-schema/latest/rust_mcp_schema/struct.ElicitRequestUrlParams.html) (FormParams or UrlParams based on mode).
+- `elicit_mode()`: Returns the declared mode (`"form"` or `"url"`).
+- `requested_schema()`: *(form mode)* Returns the generated `ElicitRequestFormParamsRequestedSchema`.
+- `url()`: *(url mode)* Returns the declared redirect URL.
+- `elicit_form_params()`: *(form mode)* Returns [ElicitRequestFormParams](https://docs.rs/rust-mcp-schema/latest/rust_mcp_schema/struct.ElicitRequestFormParams.html).
+- `elicit_url_params(elicitation_id)`: *(url mode)* Returns [ElicitRequestUrlParams](https://docs.rs/rust-mcp-schema/latest/rust_mcp_schema/struct.ElicitRequestUrlParams.html).
+- `elicit_request_params()` / `elicit_request_params(elicitation_id)`: Returns [ElicitRequestParams](https://docs.rs/rust-mcp-schema/latest/rust_mcp_schema/enum.ElicitRequestParams.html) (Form or Url variant based on mode; the url mode takes an `elicitation_id`).
 - `from_elicit_result_content(content)`: Parses user input back into the struct.
 
 
 ### Attributes
 
 - `message` : Optional string (or concat!(...)), defaults to empty.
-- `mode`: Optional, elicitation mode ("form"|"URL), defaults to form.
+- `mode`: Optional, elicitation mode (`form`|`url`), defaults to form.
 - `url` = "https://example.com/form": Required if mode = url.
 
 ### Supported Field Types
@@ -143,15 +167,25 @@ The `mcp_elicit` macro generates implementations for eliciting user input based 
         pub tags: Vec<String>,
     }
 
-    // Sends a request to the client asking the user to provide input
-    let result: ElicitResult = server.request_elicitation(UserInfo::elicit_request_params()).await?;
+    // In a server handler, ask the client for input mid-request (MRTR):
+    return Ok(ServerResult::InputRequiredResult(InputRequiredResult {
+        input_requests: Some(InputRequests(BTreeMap::from([(
+            "user_info".to_string(),
+            InputRequest::ElicitRequest(ElicitRequest::new(UserInfo::elicit_request_params())),
+        )]))),
+        meta: None,
+        request_state: None,
+        result_type: "input_required".to_string(),
+    }));
 
-    // Convert result.content into a UserInfo instance
-    let user_info = UserInfo::from_elicit_result_content(result.content)?; 
-    
+    // On the client side, `client.call_tool(params)` collects the answers and
+    // retries the request automatically. The server then reads the response from
+    // the retried request's input_responses and converts it into a UserInfo instance:
+    let user_info = UserInfo::from_elicit_result_content(result.content)?;
+
     println!("name: {}", user_info.name);
     println!("age: {}", user_info.age);
-    println!("email: {}",user.email.clone().unwrap_or("not provider".into()));
+    println!("email: {}", user_info.email.clone().unwrap_or("not provider".into()));
     println!("tags: {}", user_info.tags.join(","));    
 
 ```
@@ -174,11 +208,11 @@ The `mcp_elicit` macro generates implementations for eliciting user input based 
     }
 
     let elicit_url = UserInfo::elicit_url_params("elicit_10".into());
-    
-    // Sends a request to the client asking the user to provide input
-    let result: ElicitResult = server.request_elicitation(UserInfo::elicit_request_params()).await?;
 
-    // Convert result.content into a UserInfo instance
+    // Embed it in an MRTR InputRequiredResult the same way as in form mode:
+    // InputRequest::ElicitRequest(ElicitRequest::new(UserInfo::elicit_request_params("elicit_10".into())))
+
+    // Convert the client's response content into a UserInfo instance
     let user_info = UserInfo::from_elicit_result_content(result.content)?; 
     
     println!("name: {}", user_info.name);
@@ -240,14 +274,19 @@ use rust_mcp_macros::mcp_resource;
 pub struct CompanyLogo{};
 
 // In your server handler:
-async fn handle_list_resources(
+async fn handle_list_resources_request(
     &self,
     _request: Option<PaginatedRequestParams>,
+    _context: &RequestContext,
+    _runtime: Arc<dyn McpServer>,
 ) -> Result<ListResourcesResult, RpcError> {
     Ok(ListResourcesResult {
         meta: None,
         next_cursor: None,
         resources: vec![CompanyLogo::resource()],
+        cache_scope: ListResourcesResultCacheScope::Private,
+        result_type: "complete".to_string(),
+        ttl_ms: 0,
     })
 }
 
@@ -362,9 +401,12 @@ assert_eq!(FriendlyGreeting::prompt_arguments().len(), 1);
 let params = rust_mcp_schema::GetPromptRequestParams {
     name: "friendly-greeting".into(),
     arguments: None,
-    meta: None,
+    meta: rust_mcp_schema::RequestMetaObject::default(),
+    input_responses: None,
+    request_state: None,
 };
 let result = FriendlyGreeting::from_arguments(params.arguments.as_ref())?.render();
+assert_eq!(result.messages.len(), 1);
 # Ok::<(), rust_mcp_schema::RpcError>(())
 ```
 

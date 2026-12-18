@@ -1,15 +1,21 @@
 ---
 id: server-oauth-remote
-title: Server OAuth (Remote)
-description: MCP server with RemoteAuthProvider
+title: Server OAuth (Remote Auth Provider)
+description: MCP server protected by OAuth 2.0/OIDC via RemoteAuthProvider
 ---
 
 Location: `crates/rust-mcp-sdk/examples/mcp-server-oauth-remote.rs`
 
-Demonstrates a server with OAuth authentication using `RemoteAuthProvider` and a DCR-capable identity provider.
+A Streamable HTTP server (port 3000) protected by `RemoteAuthProvider` pointing at a local Keycloak with DCR. It verifies bearer tokens via both JWKS and introspection (`GenericOauthTokenVerifier` from `rust-mcp-extra`) and exposes one `show_auth_info` tool returning the caller's claims.
 
 ```bash
+export OAUTH_CLIENT_ID=test-server OAUTH_CLIENT_SECRET=XYZ
 cargo run --example mcp-server-oauth-remote -p rust-mcp-sdk
 ```
 
-The server authenticates clients via an external OAuth provider, handling DCR, token issuance, and verification automatically.
+## Related pages
+
+- [Client OAuth](/docs/examples/auth/client-oauth)
+- [RemoteAuthProvider](/docs/auth/server-auth/remote-auth-provider)
+- [Add OAuth to Your Server](/docs/tutorials/add-oauth-to-your-server)
+- [Examples Overview](/docs/examples/overview)

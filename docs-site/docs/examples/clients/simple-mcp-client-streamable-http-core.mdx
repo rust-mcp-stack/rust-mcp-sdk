@@ -1,13 +1,20 @@
 ---
 id: simple-mcp-client-streamable-http-core
 title: Simple Client (Streamable HTTP Core)
-description: MCP client with Streamable HTTP and ClientHandlerCore
+description: Streamable HTTP client using ClientHandlerCore raw dispatch
 ---
 
 Location: `crates/rust-mcp-sdk/examples/simple-mcp-client-streamable-http-core.rs`
 
-Streamable HTTP client using `ClientHandlerCore`.
+The Streamable HTTP client on `client_runtime_core` with `ClientHandlerCore`: raw request/notification/error dispatch against a server at `http://127.0.0.1:3001/mcp`, with the same tool-call and pagination walkthrough via `InquiryUtils`.
 
 ```bash
 cargo run --example simple-mcp-client-streamable-http-core -p rust-mcp-sdk
 ```
+
+## Related pages
+
+- [Simple Client (Streamable HTTP)](/docs/examples/clients/simple-mcp-client-streamable-http)
+- [Hello World Server (Streamable HTTP Core)](/docs/examples/servers/hello-world-server-streamable-http-core)
+- [ClientHandlerCore](/docs/clients/client-handler-core)
+- [Examples Overview](/docs/examples/overview)

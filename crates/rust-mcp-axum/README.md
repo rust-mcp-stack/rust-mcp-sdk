@@ -18,14 +18,13 @@ Provides a lightweight, production-ready Axum-based HTTP layer for MCP servers s
 - **Turnkey server** — `create_axum_server().start().await`
 - **BYO-server** — `mcp_routes()` + `McpMountOptions` to mount MCP endpoints on any existing Axum router
 - **Streamable HTTP** + **SSE** transports (SSE enabled by default for backward compatibility)
-- **Multi-client concurrency** with internal session management
-- **Resumability** via pluggable `EventStore` (built-in `InMemoryEventStore`)
-- **MCP Tasks** support via pluggable `TaskStore` (built-in `InMemoryTaskStore`)
+- **Stateless MCP 2026-07-28** — no `initialize` handshake and no session headers; the `/mcp` endpoint is POST-only (GET and DELETE return `405 Method Not Allowed`)
+- **Multi-client concurrency**
 - **OAuth authentication** via `AuthProvider`
 - **DNS rebinding protection** (enabled by default)
 - **HTTP health check** endpoint (optional)
 - **TLS/SSL** support (via `ssl` cargo feature)
-- **Custom session ID generators** and **session stores**
+- **Custom session ID generators**
 - **Message observer** hook for telemetry & monitoring
 
 ---
@@ -36,8 +35,8 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-rust-mcp-sdk = "1.0.0"
-rust-mcp-axum = "1.0.0"
+rust-mcp-sdk = "2.0.0"
+rust-mcp-axum = "2.0.0"
 tokio = { version = "1", features = ["full"] }
 async-trait = "0.1"
 ```
@@ -45,40 +44,75 @@ async-trait = "0.1"
 ### Turnkey Server
 
 ```rust
+use async_trait::async_trait;
 use rust_mcp_axum::{create_axum_server, AxumServerOptions};
 use rust_mcp_sdk::{
     error::SdkResult,
-    event_store::InMemoryEventStore,
     mcp_server::{ServerHandler, ToMcpServerHandler},
     schema::*,
+    McpServer, RequestContext, ServerDetails,
 };
-use std::sync::Arc;
 
-// Implement your handler ...
-struct MyHandler;
-#[async_trait::async_trait]
-impl ServerHandler for MyHandler {}
+/// A minimal MCP handler
+#[derive(Default)]
+struct HelloHandler;
+
+#[async_trait]
+impl ServerHandler for HelloHandler {
+    async fn handle_list_tools_request(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: std::sync::Arc<dyn McpServer>,
+    ) -> std::result::Result<ListToolsResult, RpcError> {
+        Ok(ListToolsResult {
+            tools: vec![],
+            meta: None,
+            next_cursor: None,
+            cache_scope: ListToolsResultCacheScope::Private,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+        })
+    }
+}
 
 #[tokio::main]
 async fn main() -> SdkResult<()> {
-    let server_details = InitializeResult { /* ... */ };
+    // Server identity & capabilities — no initialize handshake in 2026-07-28
+    let server_details = ServerDetails {
+        server_info: Implementation {
+            name: "Hello World MCP Server (Axum)".into(),
+            version: "0.1.0".into(),
+            title: None,
+            description: None,
+            icons: vec![],
+            website_url: None,
+        },
+        capabilities: ServerCapabilities {
+            tools: Some(ServerCapabilitiesTools { list_changed: None }),
+            ..Default::default()
+        },
+        meta: None,
+        instructions: None,
+    };
 
     let server = create_axum_server(
         server_details,
-        MyHandler.to_mcp_server_handler(),
+        HelloHandler.to_mcp_server_handler(),
         AxumServerOptions {
-            host: "127.0.0.1".to_string(),
-            event_store: Some(Arc::new(InMemoryEventStore::default())), // enable resumability
+            host: "127.0.0.1".into(),
+            health_endpoint: Some("/health".into()), // optional health check
             ..Default::default()
         },
     );
+
     server.start().await?;
     Ok(())
 }
 ```
 
 Once running, the server exposes:
-- **Streamable HTTP** at `http://127.0.0.1:8080/mcp`
+- **Streamable HTTP** at `http://127.0.0.1:8080/mcp` (POST only — the protocol is stateless)
 - **SSE** at `http://127.0.0.1:8080/sse` (for backward-compatible clients)
 
 Test with [MCP Inspector](https://github.com/modelcontextprotocol/inspector):
@@ -94,24 +128,41 @@ npx -y @modelcontextprotocol/inspector@latest
 Use `mcp_routes()` with `McpMountOptions` to add MCP endpoints to any existing Axum application without giving up control of the server lifecycle:
 
 ```rust
-use axum::{Router, routing::get};
+use axum::{routing::get, Router};
 use rust_mcp_axum::{mcp_routes, McpMountOptions};
-use rust_mcp_sdk::mcp_http::{McpAppState, McpHttpHandler};
-use rust_mcp_sdk::session_store::InMemorySessionStore;
-use rust_mcp_sdk::id_generator::UuidGenerator;
+use rust_mcp_sdk::{
+    id_generator::{FastIdGenerator, UuidGenerator},
+    mcp_http::{McpAppState, McpHttpHandler, DEFAULT_MAX_LISTEN_STREAMS},
+    mcp_server::ServerHandler,
+    schema::{Implementation, ServerCapabilities, ServerCapabilitiesTools},
+    ServerDetails, ToMcpServerHandler,
+};
 use std::sync::Arc;
 
-// Build the shared MCP state
+// Implement your handler ...
+struct HelloHandler;
+#[async_trait::async_trait]
+impl ServerHandler for HelloHandler {}
+
+// STEP 1: Build the shared MCP application state
 let state = Arc::new(McpAppState {
-    session_store: Arc::new(InMemorySessionStore::new()),
     id_generator: Arc::new(UuidGenerator {}),
-    server_details: Arc::new(server_details),
-    handler: my_handler.to_mcp_server_handler(),
-    // ... other fields with defaults
+    stream_id_gen: Arc::new(FastIdGenerator::new(Some("s_"))),
+    server_details: Arc::new(ServerDetails { /* ... */ }),
+    handler: HelloHandler.to_mcp_server_handler(),
+    ping_interval: std::time::Duration::from_secs(12),
+    transport_options: Default::default(),
+    enable_json_response: false,
+    message_observer: None,
+    extensions: Arc::new(tokio::sync::RwLock::new(None)),
+    active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+    max_listen_streams: DEFAULT_MAX_LISTEN_STREAMS,
 });
 
+// STEP 2: Create the HTTP handler (handles auth, middlewares, health)
 let http_handler = McpHttpHandler::new(None, vec![], None);
 
+// STEP 3: Define MCP endpoint mount paths
 let mount = McpMountOptions {
     streamable_http_endpoint: "/mcp".into(),
     sse_endpoint: "/sse".into(),
@@ -120,12 +171,12 @@ let mount = McpMountOptions {
     ..Default::default()
 };
 
-// Merge MCP routes into your existing Axum router
+// STEP 4: Merge MCP routes into your existing Axum router
 let app = Router::new()
     .route("/api/custom", get(my_custom_handler))
     .merge(mcp_routes(state, &mount, http_handler));
 
-// Bind and serve as usual
+// STEP 5: Bind and serve as usual
 axum_server::bind("127.0.0.1:8080".parse()?)
     .serve(app.into_make_service())
     .await?;
@@ -137,26 +188,23 @@ axum_server::bind("127.0.0.1:8080".parse()?)
 
 ## `AxumServerOptions` Reference
 
-All fields are optional except `host` and `port` (which have defaults). Use `..Default::default()` for any fields you don't need.
+All fields have sensible defaults. Use `..Default::default()` for any fields you don't need.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `host` | `String` | `"127.0.0.1"` | Bind address |
 | `port` | `u16` | `8080` | TCP port |
 | `sse_support` | `bool` | `true` | Enable SSE transport for backward compat |
-| `event_store` | `Option<Arc<dyn EventStore>>` | `None` | Enables resumability |
-| `task_store` | `Option<Arc<ServerTaskStore>>` | `None` | Handles server-side MCP tasks |
-| `client_task_store` | `Option<Arc<ClientTaskStore>>` | `None` | Tracks client-side MCP tasks |
-| `session_store` | `Option<Arc<dyn SessionStore>>` | `None` (bounded in-memory) | Custom session backend |
-| `session_id_generator` | `Option<Arc<dyn IdGenerator<SessionId>>>` | `None` (UUID) | Custom session ID strategy |
+| `session_id_generator` | `Option<Arc<dyn IdGenerator<SessionId>>>` | `None` (UUID) | Custom ID generation strategy |
 | `auth` | `Option<Arc<dyn AuthProvider>>` | `None` | OAuth authentication provider |
 | `health_endpoint` | `Option<String>` | `None` (disabled) | Path for health check, e.g. `"/health"` |
 | `health_handler` | `Option<Arc<dyn HealthHandler>>` | `None` (200 OK) | Custom health response handler |
 | `message_observer` | `Option<Arc<dyn McpObserver<...>>>` | `None` | Telemetry / monitoring hook |
 | `dns_rebinding` | `DnsRebindingOptions` | enabled | DNS rebinding protection config |
-| `ping_interval` | `Duration` | 12 seconds | Keep-alive ping frequency |
+| `ping_interval` | `Duration` | 12 seconds | Interval between automatic client pings (disconnect detection) |
 | `enable_json_response` | `Option<bool>` | `false` | Return JSON instead of SSE stream |
 | `max_request_body_size` | `Option<usize>` | 4 MiB | Maximum request body size |
+| `max_listen_streams` | `usize` | `1024` | Max concurrently-open `subscriptions/listen` streams |
 | `enable_ssl` | `bool` | `false` | Enable TLS (requires `ssl` feature) |
 | `ssl_cert_path` | `Option<String>` | `None` | Path to PEM certificate file |
 | `ssl_key_path` | `Option<String>` | `None` | Path to PEM private key file |
@@ -169,10 +217,6 @@ All fields are optional except `host` and `port` (which have defaults). Use `..D
 
 ```rust
 use rust_mcp_axum::{create_axum_server, AxumServerOptions};
-use rust_mcp_sdk::{
-    event_store::InMemoryEventStore,
-    task_store::InMemoryTaskStore,
-};
 use std::sync::Arc;
 
 let server = create_axum_server(
@@ -181,12 +225,12 @@ let server = create_axum_server(
     AxumServerOptions {
         host: "127.0.0.1".to_string(),
         port: 8080,
-        event_store: Some(Arc::new(InMemoryEventStore::default())), // resumability
-        task_store: Some(Arc::new(InMemoryTaskStore::new(None))),   // server tasks
-        client_task_store: Some(Arc::new(InMemoryTaskStore::new(None))), // client tasks
         auth: Some(Arc::new(my_auth_provider)),                     // OAuth
         health_endpoint: Some("/health".into()),                    // health check
         sse_support: false,                                         // disable SSE if not needed
+        enable_json_response: Some(true),                           // JSON responses instead of SSE streams
+        max_request_body_size: Some(1024 * 1024),                   // 1 MiB request body limit
+        custom_streamable_http_endpoint: Some("/api/mcp".into()),   // custom mount path
         ..Default::default()
     },
 );
@@ -228,11 +272,13 @@ When using Streamable HTTP transport, follow these best practices:
 | [`hello-world-server.rs`](examples/hello-world-server.rs) | Minimal turnkey Axum MCP server |
 | [`byo-server.rs`](examples/byo-server.rs) | Mount MCP on an existing Axum router via `mcp_routes()` |
 
-Also see the more complete examples in [`crates/rust-mcp-sdk/examples/`](../rust-mcp-sdk/examples/):
-- `quick-start-streamable-http.rs` — minimal turnkey Streamable HTTP server
-- `hello-world-server-streamable-http.rs` — full hello-world with resources and observers
-- `hello-world-server-streamable-http-core.rs` — same using `ServerHandlerCore`
-- `streamable_http_healthcheck.rs` — custom health check handler
+Run them with:
+```bash
+cargo run -p rust-mcp-axum --example hello-world-server
+cargo run -p rust-mcp-axum --example byo-server
+```
+
+Also see the more complete examples in [`crates/rust-mcp-sdk/examples/`](../rust-mcp-sdk/examples/).
 
 ---
 

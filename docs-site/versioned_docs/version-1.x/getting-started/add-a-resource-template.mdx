@@ -6,7 +6,7 @@ description: Expose parameterized resources that the LLM can read
 
 # Add a Resource Template
 
-**Prerequisites:** completed the [Add a Resource](/docs/getting-started/add-a-resource).
+**Prerequisites:** completed the [Add a Resource](/docs/1.x/getting-started/add-a-resource).
 
 ## What is a resource template?
 
@@ -42,7 +42,7 @@ Alice Johnson
 
 ## What we are going to build
 
-In the [Add a Resource](/docs/getting-started/add-a-resource) tutorial we added
+In the [Add a Resource](/docs/1.x/getting-started/add-a-resource) tutorial we added
 two **static** resources to `src/resources.rs`:
 
 1. `PlainTextResource` → a **text** resource (`TextResourceContents`)
@@ -201,7 +201,7 @@ impl UserProfileResource {
 ## Step 3 - update `HelloMcpHandler` to handle resource templates and completion calls
 
 Update `handle_list_resource_templates_request()` in `src/handler.rs` so the template
-is discoverable by clients. In the [Add a Resource](/docs/getting-started/add-a-resource)
+is discoverable by clients. In the [Add a Resource](/docs/1.x/getting-started/add-a-resource)
 tutorial it returned an empty list, now we populate it with
 `UserProfileResource::resource_template()`:
 
@@ -316,4 +316,4 @@ Ali Hashemi
 ![Hello World server in MCP Inspector](/img/examples/rust-mcp-resource-template.gif)
 
 
-**Next:** [Add a Prompt](/docs/getting-started/add-a-prompt) →
+**Next:** [Add a Prompt](/docs/1.x/getting-started/add-a-prompt) →

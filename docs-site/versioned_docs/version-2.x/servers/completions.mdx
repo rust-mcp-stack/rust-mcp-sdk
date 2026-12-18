@@ -1,0 +1,81 @@
+---
+id: completions
+title: Autocomplete & Completions
+description: Answer completion/complete requests in v2 — prompt and resource-template references, argument values, and CompleteResultCompletion.
+---
+
+Completions power client-side autocompletion of arguments: as a user fills in a prompt argument or
+a resource-template variable, the client sends `completion/complete` with the partially-typed value
+and the server replies with candidate strings.
+
+## The request shape
+
+`CompleteRequestParams` carries:
+
+- `ref_` (serialized as `"ref"`) — a `CompleteRequestRef` that identifies *what* is being completed:
+  `CompleteRequestRef::PromptReference(PromptReference::new(name, title))` (`type: "ref/prompt"`) or
+  `CompleteRequestRef::ResourceTemplateReference(ResourceTemplateReference::new(uri))`
+  (`type: "ref/resource"`, where `uri` is the **resolved** URI, e.g. `pokemon://2`).
+- `argument: CompleteRequestArgument { name, value }` — the argument being completed and its current
+  partial value.
+- `context: Option<CompleteRequestContext>` — previously-resolved variables of the same template or
+  prompt, useful when one argument's candidates depend on another.
+
+## Responding
+
+Implement `handle_complete_request` on [`ServerHandler`](/docs/servers/server-handler):
+
+```rust
+use rust_mcp_sdk::schema::{CompleteResult, CompleteRequestParams, RpcError};
+
+async fn handle_complete_request(
+    &self,
+    params: CompleteRequestParams,
+    _context: &RequestContext,
+    _runtime: std::sync::Arc<dyn McpServer>,
+) -> std::result::Result<CompleteResult, RpcError> {
+    if params.argument.name.eq("pokemon-id") {
+        let values: Vec<String> = (1..=1050)
+            .map(|i| i.to_string())
+            .filter(|id| id.starts_with(&params.argument.value))
+            .collect();
+        let total = values.len() as i64;
+        return Ok(CompleteResult {
+            completion: CompleteResultCompletion {
+                has_more: (values.len() > 100).then_some(true),
+                total: (total > 0).then_some(total),
+                values: values.into_iter().take(100).collect(),
+            },
+            result_type: "complete".to_string(),
+            meta: None,
+        });
+    }
+    Err(RpcError::method_not_found()
+        .with_message(format!("No completion for '{}'.", params.argument.name)))
+}
+```
+
+`CompleteResultCompletion` is a flat candidate list: plain
+`values: Vec<String>` plus optional `total` / `has_more` for truncation-aware clients. There is no
+separate candidate-object type - values are strings.
+
+Dispatch on the reference when you complete several targets:
+
+```rust
+match params.ref_ {
+    CompleteRequestRef::ResourceTemplateReference(r) if r.uri.starts_with("pokemon://") => { /* … */ }
+    CompleteRequestRef::PromptReference(r) if r.name == "friendly-greeting" => { /* … */ }
+    _ => Err(RpcError::invalid_params())?,
+}
+```
+
+Advertise `capabilities.completions = Some(JsonObject(BTreeMap::new()))` in `ServerDetails`. If you
+don't implement the handler, the runtime answers `-32601` method-not-found by default. The compiled
+example lives in `examples/common/example_server_handler.rs` (the Pokémon sprite template).
+
+## Related pages
+
+- [Resources](/docs/servers/resources)
+- [Prompts](/docs/servers/prompts)
+- [ServerHandler Trait](/docs/servers/server-handler)
+- [Discovery](/docs/servers/discovery)

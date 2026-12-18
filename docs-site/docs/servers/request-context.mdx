@@ -1,0 +1,81 @@
+---
+id: request-context
+title: Request Context
+description: The per-request RequestContext built from _meta in v2 — protocol version, client capabilities and info, progress token, and capability gating errors -32021/-32022.
+---
+
+With the `initialize` handshake gone, every v2 request must carry its own context. Clients put it
+in the required `_meta` object of each request's params; the server runtime parses it into a
+`RequestContext` **before** your handler sees the request, and passes it as `&RequestContext` to
+every [`ServerHandler`](/docs/servers/server-handler) method.
+
+## The struct
+
+```rust
+pub struct RequestContext {
+    pub protocol_version: ProtocolVersion,        // validated against supported versions
+    pub client_capabilities: ClientCapabilities,  // from _meta.clientCapabilities
+    pub client_info: Option<Implementation>,      // from _meta.clientInfo
+    pub progress_token: Option<ProgressToken>,    // from _meta.progressToken
+    pub log_level: Option<LoggingLevel>,          // deprecated by SEP-2577
+}
+```
+
+Field mapping (the `_meta` keys are namespaced):
+
+| `_meta` key | `RequestContext` field |
+| --- | --- |
+| `io.modelcontextprotocol/protocolVersion` | `protocol_version` |
+| `io.modelcontextprotocol/clientCapabilities` | `client_capabilities` |
+| `io.modelcontextprotocol/clientInfo` | `client_info` |
+| `progressToken` | `progress_token` |
+| `logLevel` | `log_level` |
+
+`RequestContext::from_request_meta(&RequestMetaObject)` performs the parse; a protocol version the
+SDK doesn't speak fails the whole request with **`-32022 UNSUPPORTED_PROTOCOL_VERSION`**, with a
+data object of `{ supported: [...], requested: "..." }`. The SDK currently supports exactly
+`2026-07-28`.
+
+## Capability gating
+
+Handlers declare what they need by overriding:
+
+```rust
+fn required_capabilities_for_method(&self, method: &str) -> Vec<RequiredClientCapability> {
+    match method {
+        "tools/call" => vec![RequiredClientCapability::Elicitation],
+        _ => Vec::new(),
+    }
+}
+```
+
+`RequiredClientCapability` covers `Sampling`, `Elicitation`, `Roots`, and
+`Extension(&'static str)`. The runtime calls `RequestContext::ensure_capabilities` pre-dispatch and
+rejects with **`-32021 MISSING_REQUIRED_CLIENT_CAPABILITY`** — whose data lists exactly the missing
+capabilities in `ClientCapabilities` shape — so handler code can assume what it asked for.
+Per-tool gating uses `required_capabilities_for_tool_call(tool_name)` on `tools/call`; enforcement is
+per request, because each request carries its own capabilities in `_meta`.
+
+## Using the context
+
+Typical reads inside a handler:
+
+```rust
+// only elicit when the client can answer (belt-and-braces with the gate above)
+let wants_sampling = context.client_capabilities.sampling.is_some();
+
+// report progress against the client's token — see the Progress page
+runtime.report_progress(context.progress_token.clone(), 0.5, Some(1.0), None).await?;
+```
+
+The same context flows into `handle_call_tool_request_mrtr(params, context, runtime)`, MRTR
+retries, and `subscriptions/listen` handling; on the [_core handler_](/docs/servers/server-handler-core)
+you receive it in the single `handle_request` entry point.
+
+## Related pages
+
+- [Servers Overview](/docs/servers/overview)
+- [Discovery](/docs/servers/discovery)
+- [Mid-Request Turn-Around](/docs/servers/mrtr)
+- [Progress Notifications](/docs/servers/progress)
+- [Header Validation](/docs/servers/header-validation)

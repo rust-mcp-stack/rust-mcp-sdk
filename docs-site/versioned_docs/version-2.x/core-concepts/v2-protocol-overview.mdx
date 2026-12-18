@@ -1,0 +1,79 @@
+---
+id: v2-protocol-overview
+title: "V2 Protocol Overview: MCP 2026-07-28"
+description: What the 2026-07-28 specification changed, and the complete coverage matrix for rust-mcp-sdk 2.0.0
+---
+
+# V2 Protocol Overview
+
+`rust-mcp-sdk` 2.0 targets one protocol revision: **MCP `2026-07-28`** (`ProtocolVersion::V2026_07_28`). This page is the map - what the spec changed from the previous revision, and exactly where each piece lands in the SDK.
+
+## What changed vs. 2025-11-25
+
+The headline is **statelessness** (SEP-2575, SEP-2567). The `initialize`/`initialized` handshake, `ping`, request batching, sessions (`Mcp-Session-Id`), SSE resumability (`Last-Event-ID`), and the experimental tasks system were all **removed** from the specification. In their place:
+
+1. **Per-request `_meta`.** Every request now carries `io.modelcontextprotocol/protocolVersion`, `io.modelcontextprotocol/clientCapabilities`, and (optionally) `io.modelcontextprotocol/clientInfo` in `params._meta`. Capabilities are declared per request, not negotiated once - a server must not infer anything from prior requests.
+2. **`server/discover`.** A single lightweight RPC that returns the server's capabilities, instructions, and `supportedVersions`. It replaces everything `initialize` used to provide, and its result is cacheable.
+3. **MRTR - Mid-Request Turn-Around (SEP-2322).** Servers no longer send standalone requests to clients (`elicitation/create`, `sampling/createMessage`, `roots/list` as server→client RPCs are gone). Instead a `tools/call`, `prompts/get`, or `resources/read` may return an `InputRequiredResult` containing `inputRequests` and an optional `requestState`; the client answers and **retries the same request** with `inputResponses`.
+4. **Header discipline (SEP-2243).** Streamable HTTP requests must mirror their body in `Mcp-Method` and `Mcp-Name` headers, so proxies and load balancers can route without parsing JSON. Tools can also bind arguments to `Mcp-Param-*` headers.
+5. **Caching and pagination (SEP-2549).** List/read/discover results carry `resultType`, `ttlMs`, and `cacheScope`, and paginate with plain cursors - no session needed.
+6. **`subscriptions/listen`.** One long-poll-style RPC with a notification filter replaces `subscribe`/`unsubscribe` and `logging/setLevel`; the server confirms with `notifications/subscriptions/acknowledged`.
+7. **Deprecations (SEP-2577).** Sampling, roots, and logging are deprecated by the spec but remain in the schema and are fully functional here - now delivered through MRTR input requests rather than standalone RPCs.
+8. **Error-code renumbering (SEP-2106).** Three new server-defined codes: `-32020`, `-32021`, `-32022` (see [Error Codes](/docs/core-concepts/error-codes)).
+
+## Spec coverage matrix
+
+Every "Implemented" row below was verified against the 2.0.0 source tree (`crates/rust-mcp-sdk/src`, `crates/rust-mcp-transport/src`) and the `rust-mcp-schema` 2.0.0 types. Conformance: 110/110 server and 440/440 client scenarios pass on 2026-07-28.
+
+| MCP 2026-07-28 feature / method | Status in rust-mcp-sdk 2.0.0 | Docs page |
+|---|---|---|
+| `server/discover` | Implemented - `handle_discover_request` default, `request_discover()` | [Discovery](/docs/servers/discovery) |
+| Per-request `_meta` (version, capabilities, clientInfo) | Implemented - `RequestMetaObject` / `RequestContext` | [Stateless vs. Sessions](/docs/core-concepts/stateless-vs-sessions) |
+| `MCP-Protocol-Version` HTTP header | Implemented - `validate_stateless_request` | [Protocol Negotiation](/docs/core-concepts/protocol-negotiation) |
+| `Mcp-Method` / `Mcp-Name` headers (SEP-2243) | Implemented - `validate_standard_headers`, incl. `Mcp-Param-*` custom headers | [Header Validation](/docs/servers/header-validation) |
+| POST-only Streamable HTTP (GET/DELETE → 405) | Implemented - `internal_handle_streamable_http` | [Streamable HTTP](/docs/transports/streamable-http) |
+| MRTR `InputRequiredResult` (SEP-2322) | Implemented - server returns it; client `call_tool`/`get_prompt`/`read_resource` auto-retry | [Server MRTR](/docs/servers/mrtr) |
+| `requestState` + `RequestStateCodec` (HMAC-signed) | Implemented | [MRTR Input Required](/docs/tutorials/mrtr-input-required) |
+| `subscriptions/listen` + `notifications/subscriptions/acknowledged` | Implemented - filter store, ack, listen-stream tracking | [Subscriptions](/docs/servers/subscriptions) |
+| Response caching `ttlMs` / `cacheScope` / `resultType` + cursor pagination (SEP-2549) | Implemented - on all list/read results; client-side `ResponseCache` + `list_all_*` auto-pagination | [Response Caching](/docs/servers/response-caching) |
+| Tools (`tools/list`, `tools/call`, `structuredContent`) + annotations | Implemented | [Tools](/docs/servers/tools) |
+| Resources + resource templates | Implemented | [Resources](/docs/servers/resources) |
+| Prompts | Implemented | [Prompts](/docs/servers/prompts) |
+| Completion (`completion/complete`) | Implemented - `handle_complete_request`, `request_completion` | [Completions](/docs/servers/completions) |
+| Elicitation - form and URL modes | Implemented - delivered as MRTR `inputRequests`; client `handle_elicit_request` | [Elicitation](/docs/clients/elicitation) |
+| Progress (`progressToken`, `notifications/progress`) | Implemented | [Progress](/docs/servers/progress) |
+| Cancellation (`notifications/cancelled`) | Implemented on both sides | [Cancellation](/docs/transports/cancellation) |
+| Sampling (`sampling/createMessage`) - deprecated (SEP-2577) | Functional via MRTR input requests; client `handle_create_message_request` | [Sampling](/docs/clients/sampling) |
+| Roots (`roots/list`) - deprecated (SEP-2577) | Functional via MRTR input requests; client `handle_list_roots_request` | [Roots](/docs/clients/roots) |
+| Logging (`notifications/message`) - deprecated (SEP-2577) | Functional; per-request `_meta.io.modelcontextprotocol/logLevel` | [Logging](/docs/clients/logging) |
+| Icons (`Implementation.icons`, resources, tools) | Implemented - `mcp_icon!` macro | [mcp_icon](/docs/macros/mcp-icon) |
+| SSE legacy transport | Backward-compat only - `GET /sse` works; the legacy `POST /messages` endpoint replies `410 Gone` | [SSE Legacy](/docs/transports/sse-legacy) |
+| OAuth: RFC 9207 `iss` validation (SEP-2468) | Implemented - strict issuer binding in token verification | [Issuer Binding](/docs/auth/server-auth/issuer-binding) |
+| OAuth: issuer-bound credentials + CIMD (SEP-2352) | Implemented - client-ID metadata documents, per-issuer credential store | [Client Config](/docs/auth/client-auth/client-config) |
+| OAuth: PKCE | Implemented | [PKCE](/docs/auth/client-auth/pkce) |
+| OAuth: Dynamic Client Registration | Implemented | [DCR](/docs/auth/client-auth/dcr) |
+| OAuth: 401 `WWW-Authenticate` discovery | Implemented | [WWW-Authenticate](/docs/auth/client-auth/www-authenticate) |
+| Error codes `-32020` / `-32021` / `-32022` (SEP-2106) | Implemented | [Error Codes](/docs/core-concepts/error-codes) |
+| `initialize` / `initialized` handshake | **Removed from the spec** - no equivalent in 2.0 | [Removed Features](/docs/migration/removed-features) |
+| `ping` | **Removed from the spec** | [Removed Features](/docs/migration/removed-features) |
+| Request batching (JSON arrays) | **Removed from the spec** - `send_batch` deleted, no replacement | [Removed Features](/docs/migration/removed-features) |
+| Sessions / `Mcp-Session-Id` / resumability | **Removed from the spec** | [V1 to V2](/docs/migration/v1-to-v2) |
+| Tasks extension (SEP-2663) | **Not implemented** - the 1.x task system was removed and the new Tasks extension is not supported; no `tasks/*` methods exist in the 2.0.0 schema or runtime | closest: [Removed Features](/docs/migration/removed-features) |
+| JSON Schema 2020-12 tool dialect (SEP-1613) | **Not implemented** - tracked on the project roadmap | [Tools](/docs/servers/tools) |
+
+## How to read the matrix
+
+**Implemented** means the feature exists in the 2.0.0 types *and* the runtime path, exercised by the shipped examples and conformance runs. **Functional (deprecated)** rows are features the spec marks on notice (SEP-2577) but which the schema and SDK keep working; expect them to disappear in a future protocol revision, so avoid building new integrations on them. **Removed from the spec** rows are not gaps in this SDK - there is nothing to implement; if you need the old behavior, the `release-1.x` LTS line still serves MCP 2025-11-25. **Not implemented** rows are honest gaps: the Tasks extension and the JSON Schema 2020-12 tool dialect are outside the core conformance profile this release targets, and neither has any surface in the 2.0.0 code.
+
+## Where to go from here
+
+Start with [How It Works](/docs/core-concepts/how-it-works) for the architecture, read [Request Lifecycle](/docs/core-concepts/request-lifecycle) to see these pieces move, and jump to [Migration Overview](/docs/migration/overview) if you are coming from 1.x. If you just want the fastest path to running code, go straight to the [Quickstart](/docs/getting-started/quickstart) - every snippet there is written against the API surface in this table.
+
+## Related pages
+
+- [How It Works](/docs/core-concepts/how-it-works)
+- [Stateless vs. Sessions](/docs/core-concepts/stateless-vs-sessions)
+- [Request Lifecycle](/docs/core-concepts/request-lifecycle)
+- [Migration Overview](/docs/migration/overview)
+- [Deprecated Features](/docs/migration/deprecated-features)
+- [What's New](/docs/migration/whats-new)

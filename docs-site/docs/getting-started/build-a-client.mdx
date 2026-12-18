@@ -1,7 +1,6 @@
 ---
-id: build-a-client
 title: Build a Client
-description: Connect to your server programmatically - step 4 of the guided path
+description: Write a programmatic MCP client in Rust - launch a stdio server or connect over Streamable HTTP, discover, list, and call with MRTR auto-retry
 ---
 
 import Tabs from '@theme/Tabs';
@@ -9,275 +8,189 @@ import TabItem from '@theme/TabItem';
 
 # Build a Client
 
-Final step: write an MCP **client** that connects to your own server, discovers its capabilities, and calls the `say_hello` tool - all from Rust code.
+The last three pages grew the `hello-mcp` **server**. This page writes its counterpart: an MCP **client** in Rust that connects, discovers what the server can do, and calls its tools - the same job the Inspector did, but in code. Clients in `rust-mcp-sdk` are as stateless as servers: there is no handshake to complete before the first real request, and no session to tear down afterwards.
 
-**Prerequisites:** completed the [Quickstart](/docs/getting-started/quickstart).
+Derived from the repository's [`quick-start-client-stdio.rs`](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-sdk/examples/quick-start-client-stdio.rs) and [`simple-mcp-client-streamable-http.rs`](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-sdk/examples/simple-mcp-client-streamable-http.rs).
 
-:::tip[Any MCP server works]
-This client isn't tied to `hello-mcp`. It speaks standard MCP, so point it at **any** MCP server out there: launch an npm-based one over stdio with `StdioTransport::create_with_server_launch("npx", ...)`, or swap in a remote `mcp_url` - tool discovery and calls work exactly the same.
-:::
+## Client identity: `ClientDetails`
 
-The client speaks whatever transport your server uses - pick the tab that matches how you built the `hello-mcp` server in the [Quickstart](/docs/getting-started/quickstart):
+`ClientDetails` is a value you construct once and hand to the runtime:
 
-<Tabs groupId="transport">
-  <TabItem value="stdio" label="Stdio" default>
+```rust
+use rust_mcp_sdk::schema::{ClientCapabilities, Implementation};
+use rust_mcp_sdk::ClientDetails;
 
-If you selected **Stdio** in the previous step, your client launches the `hello-mcp` binary itself and talks to it over stdin/stdout - no separate server process to manage.
-
-  </TabItem>
-  <TabItem value="http" label="Streamable HTTP">
-
-If you selected **Streamable HTTP** (Axum or Actix) in the previous step, your client connects to the running server at `http://127.0.0.1:8080/mcp`.
-
-  </TabItem>
-</Tabs>
-
-## Step 1 - Create the client project
-
-```bash
-cargo new hello-client && cd hello-client
-cargo add rust-mcp-sdk@1 async-trait serde_json tokio
-```
-
-## Step 2 - Write the client
-
-<Tabs groupId="transport">
-<TabItem value="stdio" label="Stdio" default>
-
-First, make sure the server binary exists:
-
-```bash
-cd /path/to/hello-mcp && cargo build --release
-```
-
-Then write the client. Replace the binary path below with the **absolute path** of your own `hello-mcp` build:
-
-```rust title="src/main.rs"
-use async_trait::async_trait;
-use rust_mcp_sdk::{
-    error::SdkResult,
-    mcp_client::{client_runtime, ClientHandler, McpClientOptions},
-    schema::{
-        CallToolRequestParams, ClientCapabilities, ContentBlock, Implementation,
-        InitializeRequestParams, ProtocolVersion,
+let client_details = ClientDetails {
+    client_info: Implementation {
+        name: "simple-rust-mcp-client".into(),
+        version: "0.1.0".into(),
+        title: None,
+        description: None,
+        icons: vec![],
+        website_url: None,
     },
-    McpClient, StdioTransport, ToMcpClientHandler, TransportOptions,
+    capabilities: ClientCapabilities::default(),
 };
+```
 
-// Clients need a handler too - defaults are fine for now
-struct MyClientHandler;
+There is no `protocol_version` field - versioning is negotiated per request. From this point on you never touch `_meta` by hand: every outgoing request is automatically stamped with your identity, capabilities, and protocol version taken from `ClientDetails`, and every response carries the server's `io.modelcontextprotocol/serverInfo` in its `_meta`, stamped by the SDK on the server side.
 
+## The handler
+
+A client can receive things too - elicitation requests, input requests from an MRTR turn-around, notifications. All of it has default implementations in `ClientHandler`, so an empty impl is a valid starting point:
+
+```rust title="src/bin/mcp-client.rs"
+use async_trait::async_trait;
+use rust_mcp_sdk::mcp_client::ClientHandler;
+
+pub struct MyClientHandler;
 #[async_trait]
-impl ClientHandler for MyClientHandler {}
+impl ClientHandler for MyClientHandler {
+    // Override only what you need, e.g.:
+    // - handle_elicit_request / handle_list_roots_request / handle_create_message_request
+    // - notification handlers (tool list changed, resource updated, log message, ...)
+}
+```
+
+## Step 1 - Choose a transport
+
+<Tabs groupId="transport">
+<TabItem value="stdio" label="Stdio (launch a server)" default>
+
+A stdio client owns the server process: it launches the binary, speaks JSON-RPC over its stdin/stdout, and shuts it down when done. `create_with_server_launch` takes the command, arguments, an optional environment map, and transport options:
+
+```rust
+use rust_mcp_sdk::{error::SdkResult, mcp_client::McpClientOptions, StdioTransport, TransportOptions, McpClient};
+use rust_mcp_sdk::mcp_client::client_runtime;
 
 #[tokio::main]
 async fn main() -> SdkResult<()> {
-    // client name, version and capabilities
-    let client_details = InitializeRequestParams {
-        capabilities: ClientCapabilities::default(),
-        client_info: Implementation {
-            name: "hello-client".into(),
-            version: "0.1.0".into(),
-            description: Some("My first MCP client".into()),
-            icons: vec![],
-            website_url: None,
-            title: Some("Hello MCP Client!".into()),
-        },
-        protocol_version: ProtocolVersion::V2025_11_25.into(),
-        meta: None,
-    };
-
-    // Launch our hello-mcp server and connect to it over stdio.
-    // Use the absolute path of the binary built in the Quickstart.
+    // Launches our demo server from the previous pages - run from the project root
     let transport = StdioTransport::create_with_server_launch(
-        "/hello-mcp/target/release/hello-mcp",
+        "./target/debug/hello-mcp",
         vec![],
         None,
         TransportOptions::default(),
     )?;
 
-    // create the MCP client
-    let client = client_runtime::create_client(McpClientOptions {
+    let client = client_runtime::create_client(McpClientOptions::new(
         client_details,
         transport,
-        handler: MyClientHandler {}.to_mcp_client_handler(),
-        task_store: None,
-        server_task_store: None,
-        message_observer: None,
-    });
-
-    // start the client
-    client.clone().start().await?;
-
-    // Discover what the server offers
-    let info = client.server_version().unwrap();
-    println!("Connected to {}@{}", info.name, info.version);
-
-    let tools = client.request_tool_list(None).await?;
-    println!(
-        "Tools: {:?}",
-        tools.tools.iter().map(|t| &t.name).collect::<Vec<_>>()
-    );
-
-    // Call the say_hello tool
-    let result = client
-        .request_tool_call(CallToolRequestParams {
-            name: "say_hello".into(),
-            arguments: Some(
-                serde_json::json!({ "name": "from my client" })
-                    .as_object()
-                    .unwrap()
-                    .clone(),
-            ),
-            meta: None,
-            task: None,
-        })
-        .await?;
-
-    if let Some(ContentBlock::TextContent(text)) = result.content.first() {
-        println!("Server says: {}", text.text);
-    }
-
-    client.shut_down().await?;
-    Ok(())
+        MyClientHandler.to_mcp_client_handler(),
+    ));
+    // ... shared Step 2 code goes here ...
 }
 ```
+
+Swap in any stdio server the same way, e.g. `("npx", vec!["-y".into(), "@modelcontextprotocol/server-everything@latest".into()])`.
 
 </TabItem>
 <TabItem value="http" label="Streamable HTTP">
 
-Keep the `hello-mcp` server running in another terminal (`cargo run` inside the `hello-mcp` project), then write the client:
+For a remote server, skip the transport object entirely and hand `with_transport_options` a `StreamableTransportOptions` with the endpoint URL (here, a server deployed via [rust-mcp-axum](/docs/http-backends/axum) on the default port):
 
-```rust title="src/main.rs"
-use async_trait::async_trait;
+```rust
 use rust_mcp_sdk::{
-    error::SdkResult,
-    mcp_client::{client_runtime, ClientHandler},
-    schema::{
-        CallToolRequestParams, ClientCapabilities, ContentBlock, Implementation,
-        InitializeRequestParams, ProtocolVersion,
-    },
-    McpClient, RequestOptions, StreamableTransportOptions,
+    error::SdkResult, mcp_client::client_runtime, ClientDetails, McpClient,
+    RequestOptions, StreamableTransportOptions,
 };
-
-// Clients need a handler too - defaults are fine for now
-struct MyClientHandler;
-
-#[async_trait]
-impl ClientHandler for MyClientHandler {}
 
 #[tokio::main]
 async fn main() -> SdkResult<()> {
-    // client name, version and capabilities
-    let client_details = InitializeRequestParams {
-        capabilities: ClientCapabilities::default(),
-        client_info: Implementation {
-            name: "hello-client".into(),
-            version: "0.1.0".into(),
-            description: Some("My first MCP client".into()),
-            icons: vec![],
-            website_url: None,
-            title: Some("Hello MCP Client!".into()),
-        },
-        protocol_version: ProtocolVersion::V2025_11_25.into(),
-        meta: None,
-    };
-
-    // Connect to the running hello-mcp server over Streamable HTTP
     let transport_options = StreamableTransportOptions {
         mcp_url: "http://127.0.0.1:8080/mcp".into(),
         request_options: RequestOptions {
-            ..Default::default()
+            ..RequestOptions::default()
         },
     };
 
-    // create the MCP client
     let client = client_runtime::with_transport_options(
         client_details,
         transport_options,
         MyClientHandler {},
-        None,
-        None,
-        None,
+        None, // optional message observer for telemetry
     );
-
-    // start the client
-    client.clone().start().await?;
-
-    // Discover what the server offers
-    let info = client.server_version().unwrap();
-    println!("Connected to {}@{}", info.name, info.version);
-
-    let tools = client.request_tool_list(None).await?;
-    println!(
-        "Tools: {:?}",
-        tools.tools.iter().map(|t| &t.name).collect::<Vec<_>>()
-    );
-
-    // Call the say_hello tool
-    let result = client
-        .request_tool_call(CallToolRequestParams {
-            name: "say_hello".into(),
-            arguments: Some(
-                serde_json::json!({ "name": "from my client" })
-                    .as_object()
-                    .unwrap()
-                    .clone(),
-            ),
-            meta: None,
-            task: None,
-        })
-        .await?;
-
-    if let Some(ContentBlock::TextContent(text)) = result.content.first() {
-        println!("Server says: {}", text.text);
-    }
-
-    client.shut_down().await?;
-    Ok(())
+    // ... shared Step 2 code goes here ...
 }
 ```
 
-</TabItem>
-</Tabs>
-
-## Step 3 - Run it
-
-<Tabs groupId="transport">
-<TabItem value="stdio" label="Stdio" default>
-
-Nothing else to run - the client spawns the server process itself:
-
-```bash
-cargo run
-```
-
-</TabItem>
-<TabItem value="http" label="Streamable HTTP">
-
-Make sure your HTTP server is still running, then:
-
-```bash
-cargo run
-```
+One endpoint, any number of concurrent clients - there is nothing to "connect" or "join"; each POST is a complete exchange.
 
 </TabItem>
 </Tabs>
 
-```text
-Connected to hello-mcp@0.1.0
-Tools: ["say_hello"]
-Server says: Hello, from my client! 👋
+## Step 2 - Discover, list, call
+
+Both transports converge on the same runtime API. Start the background pump, then issue requests whenever you like:
+
+```rust
+// continued from Step 1:
+use rust_mcp_sdk::schema::*;
+use rust_mcp_sdk::mcp_client::ToMcpClientHandler;
+
+client.clone().start().await?;
+
+// 1. Discovery - who is this server, and what does it speak?
+let discover = client.request_discover(Default::default()).await?;
+println!("Supported protocol versions: {:?}", discover.supported_versions);
+println!("Server capabilities: {:?}", discover.capabilities.tools.map(|t| t.list_changed));
+
+// 2. Lists - plain requests, cursor-paginated when needed
+let tools = client.request_tool_list(None).await?.tools;
+for (i, tool) in tools.iter().enumerate() {
+    println!("  {}. {} : {}", i + 1, tool.name, tool.description.clone().unwrap_or_default());
+}
+let prompts = client.request_prompt_list(None).await?.prompts;
+let resources = client.request_resource_list(None).await?.resources;
+
+// 3. A tool call - arguments is a serde_json map
+let result = client
+    .call_tool(CallToolRequestParams {
+        name: "sum".to_string(),
+        arguments: Some(serde_json::json!({ "a": 100, "b": 28 }).as_object().unwrap().clone()),
+        input_responses: None,
+        request_state: None,
+        meta: RequestMetaObject::default(),
+    })
+    .await?;
+
+println!("Result: {}", result.content.first().unwrap().as_text_content()?.text);
+
+client.shut_down().await?;
+Ok(())
 ```
 
-## You did it 🎉
+There is a one-liner for every list/read/get shape: `request_tool_list`, `request_prompt_list`, `request_resource_list`, `request_tool_call`, `request_prompt`, `read_resource` (plus `*_once` variants that return the raw `ServerResult`).
 
-You've built a full MCP loop: **server → tool/resource/prompt → programmatic client**.
+## MRTR auto-retry
 
-And since the client only speaks standard MCP, it can connect to *any* MCP server out there - swap the transport (or URL) and it will discover that server's tools, resources, and prompts just the same.
+`call_tool`, `get_prompt`, and `read_resource` are the **MRTR-aware** entry points. If the server answers `input_required` - it needs a confirmation, a missing field, an elicitation - the runtime routes the embedded input requests to your `ClientHandler`, packages the answers into `input_responses`, and **automatically re-issues the same request** with the server's `request_state` echoed back. It retries up to 10 rounds and then errors out. Your call site stays a single `await` and you still get a plain `CallToolResult`:
 
-**Where next?**
+```rust
+// Same call as above - but works even if hello-mcp asks mid-request:
+let result = client.call_tool(params).await?;
+```
 
-- 🧠 Understand what you built → [Core Concepts](/docs/core-concepts/how-it-works)
-- 🎓 Real-world scenarios → [Tutorials](/docs/tutorials/build-your-first-mcp-server)
-- 🔐 Add authentication → [Add OAuth to Your Server](/docs/tutorials/add-oauth-to-your-server)
+Use `request_tool_call` instead when you want to observe `InputRequiredResult` yourself and drive the loop manually - see [The MRTR Retry Loop](/docs/clients/mrtr-retry-loop).
+
+Notifications the server pushes to you (tool-list-changed, resource-updated, log messages) land on the same `ClientHandler` you registered at construction; a single long-lived request stream is all that is needed, so there is no separate listener to start.
+
+## Run it
+
+```bash
+cargo build                      # hello-mcp server binary
+cargo run --bin mcp-client       # prints versions, tools, and "128"
+```
+
+:::tip
+Want a CLI instead of a client crate? The SDK authors ship [MCP Discovery](https://github.com/rust-mcp-stack/mcp-discovery), a command-line tool built on this same runtime, for probing any server's capabilities.
+:::
+
+## Related pages
+
+- [Quickstart](/docs/getting-started/quickstart)
+- [Add a Tool](/docs/getting-started/add-a-tool)
+- [Client Essentials](/docs/core-concepts/client-essentials)
+- [Clients Overview](/docs/clients/overview)
+- [Client Transports](/docs/transports/client-transports)
+- [Build Your First MCP Client](/docs/tutorials/build-your-first-mcp-client)

@@ -1,33 +1,80 @@
 ---
 id: json-schema
-title: JsonSchema
-description: Derive JSON Schema for MCP types
+title: JsonSchema Derive
+description: The JsonSchema derive macro — field-to-schema mapping, json_schema attributes, and serde interplay
 ---
 
-The `JsonSchema` derive macro generates JSON Schema for your struct fields, used by `mcp_tool`, `mcp_resource`, and `mcp_elicit`.
+`#[derive(JsonSchema)]` (from `rust_mcp_sdk::macros`) generates a `json_schema()` method returning
+a `serde_json::Map` describing the type as a JSON Schema object. It is the schema engine behind
+[`#[mcp_tool]`](/docs/macros/mcp-tool) input schemas and [`#[mcp_elicit]`](/docs/macros/mcp-elicit)
+form fields, and works on structs with named fields and on enums.
 
 ```rust
-#[derive(macros::JsonSchema)]
-pub struct MyTool {
-    pub name: String,
-    #[json_schema(title = "Age", minimum = 0, maximum = 150)]
-    pub age: u32,
-    #[json_schema(title = "Tags", max_length = 10)]
-    pub tags: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub optional_field: Option<String>,
+use rust_mcp_sdk::macros::JsonSchema;
+
+#[derive(serde::Deserialize, serde::Serialize, JsonSchema)]
+pub struct User {
+    /// Fallback description from the doc comment.
+    pub id: i32,
+
+    #[json_schema(title = "User Email", format = "email")]
+    pub email: Option<String>,
+}
+
+let schema = User::json_schema(); // {"type":"object","properties":{...},"required":["id"]}
+```
+
+## Type mapping
+
+| Rust | JSON Schema |
+|------|-------------|
+| `String` | `"type": "string"` (supports `format`, `min_length`/`max_length`) |
+| `i8..u128` | `"type": "integer"` (supports `minimum`/`maximum`) |
+| `f32`/`f64` | `"type": "number"` |
+| `bool` | `"type": "boolean"` |
+| `Vec<T>` | `"type": "array"` with `items` (`min_length`/`max_length` become `minItems`/`maxItems`) |
+| `Option<T>` | type union `"type": ["X", "null"]` - the JSON-Schema-canonical encoding. For schemas without a plain `type` (derived enums), the inner schema is wrapped in `anyOf: [inner, {"type":"null"}]` |
+| struct (must also derive `JsonSchema`) | inlined `"type": "object"` with `properties`/`required` |
+| `serde_json::Value` / unrecognised types | empty schema `{}` (accepts anything) |
+
+Fields not wrapped in `Option` are listed in the schema's `required` array. Enums derive a `oneOf`
+list: unit variants become `{"enum": ["VariantName"]}`, newtype variants take the inner type's
+schema, tuple variants become fixed arrays, and struct variants become objects.
+
+## Field attributes
+
+Inside `#[json_schema(...)]`: `title`, `description`, `format`, `min_length`, `max_length`,
+`minimum`, `maximum`, `default` (string/integer/float/bool literal), and `x_mcp_header` — the last
+adds `"x-mcp-header": "<Name>"` to the property so the value can also travel as a request header
+(SEP-2243, see [Header Validation](/docs/servers/header-validation)). A doc comment is used as the
+`description` unless the attribute overrides it.
+
+## Relationship to serde
+
+The derive reads exactly one serde attribute — `#[serde(rename = "...")]`, for struct fields and
+enum variants — and otherwise ignores serde. Deserialization stays serde's job, so a params struct
+normally carries both:
+
+```rust
+#[derive(Debug, serde::Deserialize, serde::Serialize, JsonSchema)]
+pub struct EditOperation {
+    /// Text to search for — must match exactly.
+    #[serde(rename = "oldText")]
+    pub old_text: String,
 }
 ```
 
-## Supported Attributes
+:::caution
+Serde features the derive does not see — `rename_all`, `alias`, `flatten`, custom `deserialize_with`
+— are not reflected in the generated schema. Keep the wire names aligned manually if you use them.
+For full-featured schema generation (refs, unions with data, validation) the docs point to
+[`schemars`](https://crates.io/crates/schemars); this derive intentionally covers the common MCP
+needs.
+:::
 
-| Attribute | Type | Description |
-|-----------|------|-------------|
-| `title` | string | Human-readable field name |
-| `description` | string | Field description |
-| `minimum` / `maximum` | number | Numeric range |
-| `min_length` / `max_length` | integer | String length (`minLength`/`maxLength`) or array size (`minItems`/`maxItems`) for `Vec<T>` fields |
-| `format` | string | Format hint (e.g., `"email"`, `"uri"`, `"date-time"`) |
-| `default` | any | Default value |
+## Related pages
 
-Required/repeated `#[json_schema(...)]` attributes can be stacked on a single field.
+- [mcp_tool](/docs/macros/mcp-tool)
+- [mcp_elicit](/docs/macros/mcp-elicit)
+- [Tools (server side)](/docs/servers/tools)
+- [Macros Overview](/docs/macros/overview)

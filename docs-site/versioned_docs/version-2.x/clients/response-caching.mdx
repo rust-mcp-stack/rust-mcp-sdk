@@ -1,0 +1,73 @@
+---
+id: response-caching
+title: Client Response Caching
+description: SEP-2549 client-side caching of list, read, and discover results with TTL and invalidation
+---
+
+Servers annotate cacheable results (`tools/list`, `prompts/list`, `resources/list`, `resources/templates/list`, `resources/read`, `server/discover`) with two fields per SEP-2549:
+
+- `ttlMs` — how long the response may be reused; `0` means immediately stale
+- `cacheScope` — `"public"` or `"private"`
+
+A client cache is **opt-in**: without configuration the runtime performs no caching at all.
+
+## Enabling it
+
+```rust
+use rust_mcp_sdk::mcp_client::{client_runtime, McpClientOptions, ResponseCacheConfig};
+
+let options = McpClientOptions::new(client_details, transport, handler.to_mcp_client_handler())
+    .with_response_cache(ResponseCacheConfig {
+        max_entries: 1024,
+        ..Default::default()
+    });
+let client = client_runtime::create_client(options);
+```
+
+For Streamable HTTP there is a matching constructor:
+
+```rust
+let client = client_runtime::with_transport_options_and_cache(
+    client_details,
+    transport_options,
+    MyClientHandler {},
+    None,
+    ResponseCacheConfig::default(),
+);
+```
+
+`ResponseCacheConfig::default()` is `{ max_entries: 512, max_ttl_ms: 86_400_000 (24 h), .. }`. TTLs above `max_ttl_ms` are clamped. (`default_ttl_ms` exists on the struct but the runtime never applies it — a response with `ttlMs: 0` is never cached, there is no client-side fallback TTL.)
+
+:::caution Build the cached client before entering the runtime
+Both cache constructors take a lock at creation time and panic on a Tokio worker thread - so a plain `#[tokio::main] async fn main` will abort. Create the client in a synchronous `fn main` and enter the runtime afterwards (see the [Caching & Subscriptions tutorial](/docs/tutorials/caching-and-subscriptions)).
+:::
+
+## Keying and lookups
+
+Entries are keyed by `(method, params-key)`: list methods key on the pagination cursor (empty string for the first page), `resources/read` on the URI, `server/discover` on a constant. A cache hit is returned as the fully typed result without touching the network; requests that carry MRTR state (`inputResponses` or `requestState`) always bypass the cache, since they belong to an in-flight conversation with the server.
+
+:::warning cacheScope private
+A result is treated as private when `cacheScope` is absent. Private entries are only served back to the same authorization principal — and the client runtime's principal is derived from a session id, which does not exist on the stateless protocol. In practice **only results explicitly marked `"public"` with `ttlMs > 0` will ever hit**.
+:::
+
+## Invalidation
+
+The runtime wires list-changed notifications straight into the cache, but they only arrive if you keep a stream open — see [Subscriptions](/docs/clients/subscriptions-listen):
+
+| Notification | Invalidates |
+| --- | --- |
+| `notifications/tools/list_changed` | all `tools/list` entries |
+| `notifications/prompts/list_changed` | all `prompts/list` entries |
+| `notifications/resources/list_changed` | all `resources/list` entries |
+| `notifications/resources/updated` (uri) | the `resources/read` entry for that URI |
+
+`resources/templates/list` and `server/discover` entries are never invalidated by notifications — they expire via TTL (or eviction when `max_entries` is reached, which drops the oldest cached entry).
+
+## Related pages
+
+- [Tools](/docs/clients/tools)
+- [Resources](/docs/clients/resources)
+- [Prompts](/docs/clients/prompts)
+- [Notifications](/docs/clients/notifications)
+- [Subscriptions](/docs/clients/subscriptions-listen)
+- [Server Response Caching](/docs/servers/response-caching)

@@ -1,13 +1,12 @@
 ---
 id: token-verification
 title: Token Verification
-description: Verify tokens issued by external systems
+description: The OauthTokenVerifier trait, GenericOauthTokenVerifier strategies, and what the SDK checks in JWTs
 ---
 
-For servers that want to verify tokens from external issuers (like JWTs from a third-party IdP), implement the `OauthTokenVerifier` trait and pass it to a [`RemoteAuthProvider`](/docs/auth/server-auth/remote-auth-provider):
+Every inbound bearer token is checked by something implementing the `OauthTokenVerifier` trait — one method, one type:
 
 ```rust
-use async_trait::async_trait;
 use rust_mcp_sdk::auth::{AuthInfo, AuthenticationError, OauthTokenVerifier};
 
 struct MyTokenVerifier;
@@ -40,31 +39,82 @@ impl OauthTokenVerifier for MyTokenVerifier {
 }
 ```
 
-Note that `AuthInfo` has no `Default` implementation - you must always provide every field, including the required `token_unique_id` (`String`) and the optional `scopes` (`Option<Vec<String>>`).
+A success returns `AuthInfo` (`token_unique_id`, `client_id`, `user_id`, `scopes`, `expires_at`, `audience`, plus a flattened `extra` map for provider-specific claims). Anything else — `InvalidToken`, `InactiveToken`, `AudienceNotAllowed`, `InsufficientScope`, `TokenVerificationFailed { .. }` — is mapped by `AuthMiddleware` into a 401/403 with a `WWW-Authenticate` challenge.
+
+The verifier plugs into `RemoteAuthProvider` (as `Box<dyn OauthTokenVerifier>`) or into the `rust-mcp-extra` providers via their `token_verifier` option field.
 
 `scopes: None` (or an empty list) grants no scopes. When the provider has `required_scopes`, such tokens are rejected with `403 Forbidden`. Prefer `AuthInfo::granted_scopes()` and `AuthInfo::has_all_scopes()` over reading the field directly.
 
-## Easier path: GenericOauthTokenVerifier
+## GenericOauthTokenVerifier (rust-mcp-extra)
 
-Before writing your own verifier, check whether `GenericOauthTokenVerifier` from `rust-mcp-extra` covers your case. It composes verification strategies (JWKS signature checks, RFC 7662 introspection, OIDC UserInfo) via `VerificationStrategies`:
+The ready-made verifier tries the strategies you list, in order:
+
+| Strategy | Field data | Behavior |
+|----------|-----------|----------|
+| `JWKs` | `jwks_uri` | Fetches the key set (cached, refreshed every 24 h), verifies the JWT locally |
+| `Introspection` | `introspection_uri`, `client_id`, `client_secret`, `use_basic_auth`, `extra_params` | RFC 7662 call; rejects `active: false` tokens; catches revocation immediately |
+| `UserInfo` | `userinfo_uri` | Calls the OIDC UserInfo endpoint; attaches the response JSON to `AuthInfo.extra` |
 
 ```rust
 use rust_mcp_extra::token_verifier::{
     GenericOauthTokenVerifier, TokenVerifierOptions, VerificationStrategies,
 };
+use rust_mcp_sdk::auth::{Audience, OauthTokenVerifier};
 
 let verifier = GenericOauthTokenVerifier::new(TokenVerifierOptions {
     strategies: vec![VerificationStrategies::JWKs {
-        jwks_uri: "https://idp.example.com/.well-known/jwks.json".into(),
+        jwks_uri: "https://auth.example.com/realms/master/.well-known/openid-connect/certs".into(),
     }],
-    validate_issuer: Some("https://idp.example.com".to_string()),
-    validate_audience: Some(rust_mcp_sdk::auth::Audience::Single(
-        "https://mcp.example.com".to_string(),
-    )),
-    cache_capacity: Some(100),
+    validate_audience: Some(Audience::Single("https://mcp.example.com".into())),
+    validate_issuer: Some("https://auth.example.com/realms/master".into()),
+    cache_capacity: None,
 })?;
 
-// then pass Box::new(verifier) to RemoteAuthProvider::new(...)
+// When both JWKS and a remote strategy are configured, verified token IDs are
+// cached (default 1000 entries, `cache_capacity` to override) and the remote
+// check re-runs per token at most every 15 minutes.
+let info = verifier.verify_token("eyJ...".to_string()).await?;
 ```
 
-This approach lets you use any existing auth infrastructure without DCR.
+`validate_issuer` trims a trailing `/` once at construction; `validate_audience` accepts a single string or a list via the `Audience` enum.
+
+## What the JWKS path enforces
+
+From `auth/spec/jwk.rs` — these checks are in `JsonWebKeySet::verify`, not in `jsonwebtoken` defaults:
+
+- **Algorithm pinning.** The header's `alg` must be in the allowlist; the default (`default_jwks_algorithms()`) is asymmetric-only — `RS256/384/512`, `PS*`, `ES256/384`, `EdDSA`. `HS*` is excluded so a public key can never be abused as an HMAC secret. Override with `.with_allowed_algorithms(...)` if you truly need to.
+- **`kid` required** and must match a key in the set.
+- **`aud` required claim** when audience validation is configured; **`iss` required** when issuer validation is configured — a token that omits either is rejected, not silently allowed.
+- Standard `exp` / `nbf` handling; expired tokens map to `InvalidToken("Expired token")`.
+
+The introspection path applies the same `aud` and `iss` checks to the RFC 7662 response.
+
+## Writing a custom verifier
+
+Implement the trait and put your logic in `verify_token` — e.g. calling an internal validation service and building `AuthInfo` by hand:
+
+```rust
+Ok(AuthInfo {
+    token_unique_id: claims.jti,
+    client_id: Some(claims.client_id),
+    user_id: Some(claims.sub),
+    scopes: Some(claims.scopes),
+    expires_at: Some(claims.exp_as_systemtime()),
+    audience: Some(rust_mcp_sdk::auth::Audience::Single("https://mcp.example.com".into())),
+    extra: None,
+})
+```
+
+:::warning
+`AuthMiddleware` rejects any `AuthInfo` whose `expires_at` is `None`. Return a real expiry (from `exp` or your service) or fail verification.
+:::
+
+The `rust-mcp-extra` provider types (`KeycloakAuthProvider`, …) all build on this trait internally and accept `token_verifier: Option<Box<dyn OauthTokenVerifier>>` so you can replace the default strategy stack without replacing the provider.
+
+## Related pages
+
+- [RemoteAuthProvider](/docs/auth/server-auth/remote-auth-provider)
+- [Issuer Binding & Strict `iss` Validation](/docs/auth/server-auth/issuer-binding)
+- [Keycloak Provider](/docs/auth/providers/keycloak)
+- [rust-mcp-extra](/docs/auth/providers/rust-mcp-extra)
+- [Middleware](/docs/http-backends/middleware)

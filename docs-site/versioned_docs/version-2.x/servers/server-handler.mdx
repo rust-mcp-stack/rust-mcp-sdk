@@ -1,0 +1,73 @@
+---
+id: server-handler
+title: ServerHandler Trait
+description: The recommended high-level handler trait for v2 MCP servers — typed per-method handlers with request context and defaults.
+---
+
+`ServerHandler` is the recommended way to implement server logic. Instead of matching on raw
+method strings, you override one typed `async fn` per protocol method. Every method has a safe
+default, so a tool-only server implements just `handle_list_tools_request` and
+`handle_call_tool_request`.
+
+```rust
+use rust_mcp_sdk::mcp_server::ServerHandler;
+use rust_mcp_sdk::ToMcpServerHandler;
+
+let handler = MyHandler {}.to_mcp_server_handler();
+```
+
+`to_mcp_server_handler()` (from the `ToMcpServerHandler` trait, blanket-implemented for every
+`ServerHandler`) wraps your type into the `Arc<dyn McpServerHandler>` that `McpServerOptions`
+expects, adding the runtime's cross-cutting behavior: capability gating, header validation
+metadata, discovery and subscription defaults.
+
+## Request handlers
+
+All request handlers receive the validated [`&RequestContext`](/docs/servers/request-context) and
+an `Arc<dyn McpServer>` runtime handle for sending notifications:
+
+| Method | Returns | Default |
+| --- | --- | --- |
+| `handle_list_tools_request(params, context, runtime)` | `Result<ListToolsResult, RpcError>` | method-not-found |
+| `handle_call_tool_request(params, context, runtime)` | `Result<ServerResult, CallToolError>` | `CallToolResult` with `isError` and "Unknown tool" text |
+| `handle_call_tool_request_mrtr(params, context, runtime)` | `Result<ServerResult, RpcError>` | delegates to `handle_call_tool_request` |
+| `handle_list_resources_request` / `handle_list_resource_templates_request` | `Result<ListResourcesResult, RpcError>` / `Result<ListResourceTemplatesResult, RpcError>` | method-not-found |
+| `handle_read_resource_request(params, context, runtime)` | `Result<ServerResult, RpcError>` | method-not-found |
+| `handle_list_prompts_request` | `Result<ListPromptsResult, RpcError>` | method-not-found |
+| `handle_get_prompt_request(params, context, runtime)` | `Result<ServerResult, RpcError>` | method-not-found |
+| `handle_complete_request(params, context, runtime)` | `Result<CompleteResult, RpcError>` | method-not-found |
+| `handle_discover_request(params, context, runtime)` | `Result<DiscoverResult, RpcError>` | builds from `runtime.server_details()` |
+| `handle_subscriptions_listen_request(request_id, params, context, runtime)` | `Result<SubscriptionsListenResult, RpcError>` | stores filter, acknowledges |
+| `handle_custom_request(request, context, runtime)` | `Result<GenericResult, RpcError>` | method-not-found |
+
+Note the three handlers that return `ServerResult` instead of a concrete result:
+`tools/call`, `resources/read`, and `prompts/get` are the methods that can answer with a
+[MRTR](/docs/servers/mrtr) `InputRequiredResult`, so their return type is the full result envelope.
+
+Returning `Err(RpcError::method_not_found())` (the default) makes the runtime respond with JSON-RPC
+error `-32601`; returning `Ok(...)` yields the success envelope. The framework auto-stamps
+`_meta["io.modelcontextprotocol/serverInfo"]` on responses — you don't add it yourself.
+
+## Capability and header hooks
+
+Three synchronous hooks feed the runtime's validation layers:
+
+- `required_capabilities_for_method(method)` and `required_capabilities_for_tool_call(tool_name)`
+  declare which client capabilities must be present in `_meta.clientCapabilities`. The runtime
+  rejects the request with `-32021 MISSING_REQUIRED_CLIENT_CAPABILITY` before your handler runs.
+- `tool_header_annotations(tool_name)` returns the `x-mcp-header` parameter annotations used by
+  [HTTP header validation](/docs/servers/header-validation).
+
+## Notification and error handlers
+
+`handle_cancelled_notification(params, runtime)` and `handle_custom_notification(notification)`
+default to `Ok(())` — notifications never produce a response. `handle_error(error, runtime)` runs
+when the runtime produces an error it needs to report; override it to log or observe failures.
+
+## Related pages
+
+- [Servers Overview](/docs/servers/overview)
+- [ServerHandlerCore](/docs/servers/server-handler-core)
+- [Tools](/docs/servers/tools)
+- [Request Context](/docs/servers/request-context)
+- [Discovery](/docs/servers/discovery)
