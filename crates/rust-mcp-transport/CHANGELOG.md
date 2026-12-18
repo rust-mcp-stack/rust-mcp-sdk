@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.0.3](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-transport-v2.0.2...rust-mcp-transport-v2.0.3) (2026-12-18)
+
+
+### 🐛 Bug Fixes
+
+* Harden URL origin and host parsing ([#326](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/326)) ([2a9b1df](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/2a9b1dfbec70494c77f5d280a755a910f20d38b2))
+* **transport:** Stop origin at the query in extract_origin ([#324](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/324)) ([8ae77e4](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/8ae77e4a150cec81d4b16ee13781c343379494ea))
+
 ## [2.0.2](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-transport-v2.0.1...rust-mcp-transport-v2.0.2) (2026-12-14)
 
 
