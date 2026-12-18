@@ -1,0 +1,91 @@
+---
+id: transports
+title: Transports
+description: Choosing between stdio, Streamable HTTP, and the legacy SSE transport
+---
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+# Transports
+
+A transport moves JSON-RPC messages between client and server; it does not interpret them. The SDK builds all three into `rust-mcp-sdk` 2.0.0 by default (features `stdio`, `streamable-http`, `sse`), and the same handler code runs unchanged on any of them.
+
+## Quick chooser
+
+| Situation | Transport |
+|---|---|
+| Local tool in Claude Desktop / MCP Inspector / child process | **stdio** |
+| Remote or networked server, production deployment | **Streamable HTTP** |
+| Talking to an old 2025-11-25-era server that only speaks HTTP+SSE | SSE (legacy, compat only) |
+
+<Tabs groupId="transport">
+<TabItem value="stdio" label="Stdio" default>
+
+The default for local integrations. The client spawns the server as a child process and exchanges newline-delimited JSON over stdin/stdout. On the server side it is one line:
+
+```rust
+use rust_mcp_sdk::{StdioTransport, TransportOptions};
+
+let transport = StdioTransport::new(TransportOptions::default())?;
+```
+
+On the client side, `StdioTransport::create_with_server_launch("npx", vec!["-y".into(), "@modelcontextprotocol/server-everything@latest".into()], None, TransportOptions::default())` both spawns and connects. No ports, no URLs, no sessions - process lifetime *is* the connection.
+
+</TabItem>
+<TabItem value="http" label="Streamable HTTP (recommended)">
+
+The recommended remote transport, served by the built-in HTTP stack (`crates/rust-mcp-sdk/src/mcp_http/`) or the `rust-mcp-axum` / `rust-mcp-actix` backends (both `2.0.0`). Key 2026-07-28 properties:
+
+- **POST-only.** The `/mcp` endpoint answers `GET` and `DELETE` with `405` - there is no server→client stream and no session to delete.
+- **Stateless.** Every request carries its `_meta`; responses may come back as plain `application/json` (single-shot) or as an SSE response stream for that one request. `subscriptions/listen` is the one request that intentionally holds its stream open.
+- **Header-routed.** `Mcp-Method`, `Mcp-Name`, and `MCP-Protocol-Version` headers mirror the body (SEP-2243/SEP-2575), so load balancers can route without parsing JSON.
+
+Server side with Axum - endpoint at `http://127.0.0.1:8080/mcp`:
+
+```rust
+let server = rust_mcp_axum::create_axum_server(
+    server_details,
+    handler.to_mcp_server_handler(),
+    rust_mcp_axum::AxumServerOptions {
+        host: "127.0.0.1".to_string(),
+        ..Default::default()
+    },
+);
+server.start().await?;
+```
+
+Client side:
+
+```rust
+use rust_mcp_sdk::{StreamableTransportOptions, RequestOptions};
+
+let transport_options = StreamableTransportOptions {
+    mcp_url: "http://127.0.0.1:8080/mcp".into(),
+    request_options: RequestOptions::default(),
+};
+```
+
+</TabItem>
+<TabItem value="sse" label="SSE (legacy)">
+
+:::caution
+The separate HTTP+SSE transport is **not part of MCP 2026-07-28**. Keep it only for interoperating with older clients/servers; it has no v2 feature parity and no upgrade path - plan on Streamable HTTP for anything new.
+:::
+
+What works today: the server keeps its `GET /sse` connect endpoint (it hands back a `/messages` URL), and the client-side `ClientSseTransport` can connect to *other* legacy servers. The legacy `POST /messages` endpoint on this SDK responds `410 Gone` with the JSON-RPC error *"SSE transport is no longer supported"*, and there is no session tracking or `Last-Event-ID` resumability.
+
+</TabItem>
+</Tabs>
+
+## Custom transports
+
+Transports plug in through the `TransportDispatcher` trait in `rust-mcp-transport` (v2.0.0) - implement it to carry MCP over any bidirectional byte stream. See [Custom Transports](/docs/transports/custom-transports).
+
+## Related pages
+
+- [How It Works](/docs/core-concepts/how-it-works)
+- [Request Lifecycle](/docs/core-concepts/request-lifecycle) - what a POST to `/mcp` goes through
+- [Transport Overview](/docs/transports/overview), [Streamable HTTP](/docs/transports/streamable-http), [SSE Legacy](/docs/transports/sse-legacy)
+- [HTTP Backends](/docs/http-backends/overview)
+- [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http)

@@ -1,75 +1,74 @@
 ---
 id: handler-traits
 title: Handler Traits
-description: Standard vs Core - when to use each handler pattern
+description: Standard vs Core handler traits - typed ergonomics or raw envelope control, and the v2 envelope restructuring
 ---
 
-# Handler Traits
+# Handler Traits: Standard vs. Core
 
-rust-mcp-sdk provides two pairs of handler traits - one standard (per-capability methods), one core (raw message methods). Choose based on how much control you need.
+The SDK gives you two altitudes of control on each side of the protocol. Pick one; convert it to the runtime's internal trait with a single method call.
 
-## Server-side: ServerHandler vs ServerHandlerCore
+## The typed pair: `ServerHandler` / `ClientHandler`
 
-| | ServerHandler | ServerHandlerCore |
-|---|---|---|
-| **Methods** | ~30 fine-grained: `handle_list_tools_request`, `handle_call_tool_request`, `handle_list_resources_request`, etc. | 3 raw: `handle_request`, `handle_notification`, `handle_error` |
-| **Defaults** | Yes - ping, initialize, most notifications work out of the box | No - you handle everything |
-| **Type safety** | Fully typed: method returns `Result<ListToolsResult, RpcError>` | Generic: returns `Result<ResultFromServer, RpcError>` - you match on enum variants |
-| **Best for** | 90% of servers | Full control, custom protocol extensions, debugging |
-| **Runtime function** | `server_runtime::create_server()` | `server_runtime_core::create_server()` |
-| **Conversion** | `.to_mcp_server_handler()` | `.to_mcp_server_handler()` (same method) |
+`ServerHandler` (in `crates/rust-mcp-sdk/src/mcp_handlers/mcp_server_handler.rs`) exposes **one async method per standard request**: `handle_list_tools_request`, `handle_call_tool_request`, `handle_read_resource_request`, `handle_discover_request`, `handle_subscriptions_listen_request`, and so on. Each receives typed params, a `&RequestContext` built from the request's `_meta`, and the runtime. Every method has a sensible default (*method not found*), so you implement only your capability surface. `handle_call_tool_request`, `handle_read_resource_request`, and `handle_get_prompt_request` return the `ServerResult` envelope so they can also answer with `InputRequiredResult` (MRTR).
 
-### ServerHandler example
+`ClientHandler` is its mirror image for the receiving side of a client: MRTR input requests (`handle_elicit_request`, `handle_create_message_request`, `handle_list_roots_request`) plus the notifications a client may get (`handle_progress_notification`, `handle_tool_list_changed_notification`, `handle_logging_message_notification`, ...).
+
+## The raw pair: `ServerHandlerCore` / `ClientHandlerCore`
+
+`ServerHandlerCore` collapses everything into three methods with **no defaults** - you must handle all cases yourself:
 
 ```rust
-async fn handle_call_tool_request(
-    &self, params: CallToolRequestParams, _runtime: Arc<dyn McpServer>,
-) -> Result<CallToolResult, CallToolError> {
-    // params.name is "say_hello"
-    // params.arguments is the JSON args
-    Ok(CallToolResult::text_content(vec!["Hello!".into()]))
-}
-```
-
-### ServerHandlerCore example
-
-```rust
-async fn handle_request(
-    &self, request: RequestFromClient, _runtime: Arc<dyn McpServer>,
-) -> Result<ResultFromServer, RpcError> {
-    match request {
-        RequestFromClient::ListToolsRequest(_) => Ok(ListToolsResult { ... }.into()),
-        RequestFromClient::CallToolRequest(params) => Ok(CallToolResult::text_content(...).into()),
-        _ => Err(RpcError::method_not_found()),
+#[async_trait]
+impl ServerHandlerCore for MyCoreHandler {
+    async fn handle_request(
+        &self,
+        request: RequestFromClient,          // the typed-but-flat client request enum
+        context: &RequestContext,
+        runtime: Arc<dyn McpServer>,
+    ) -> Result<ServerResult, RpcError> {
+        match request { /* every variant is yours */ }
     }
+    // + handle_notification(NotificationFromClient, ..)
+    // + handle_error(&RpcError, ..)
 }
 ```
 
-## Client-side: ClientHandler vs ClientHandlerCore
+Use it for gateways/proxies that forward unknown or custom methods verbatim.
 
-Same pattern, same decision:
+## Which one should I pick?
 
-| | ClientHandler | ClientHandlerCore |
+Default to the Standard trait. The Core traits cost you compile-time exhaustiveness across ~a dozen request types plus all the capability-gate plumbing (`required_capabilities_for_method`, the MRTR-aware tool dispatch) that the Standard adapter wires up for you. Choose Core only when you deliberately want to *not* type-match - a recording proxy, a protocol fuzzer, or a bridge that re-emits custom methods untouched. Both traits are per-side choices, so a proxy server can implement `ServerHandlerCore` while its embedded client uses the typed `ClientHandler`.
+
+## The envelope enums
+
+The two-tier design mirrors how the JSON-RPC envelope enums are grouped. `ClientJsonrpcRequest` has just two variants:
+
+```rust
+pub enum ClientJsonrpcRequest {
+    Standard(ClientRequest),   // known methods: Discover, ListTools, CallTool, ... 
+    Custom(JsonrpcRequest),    // anything unrecognized on the wire
+}
+```
+
+`Standard(...)` is matched into the typed `ClientRequest` variants the `ServerHandler` dispatches over; `Custom(...)` falls through to `handle_custom_request` (or your own raw handling in the Core trait). The same split applies to `ServerJsonrpcNotification` (`Standard(ServerNotification) | Custom(...)`). `ClientJsonrpcNotification` is just `CancelledNotification | CustomNotification`, and `ServerJsonrpcRequest` inlines the server→client input requests (`CreateMessageRequest`, `ListRootsRequest`, `ElicitRequest`) plus `CustomRequest`.
+
+## Conversion traits
+
+Both flavors attach to a runtime through the same-shaped adapters:
+
+| You implement | Convert with | Result |
 |---|---|---|
-| **Methods** | ~20 per-message-type handlers | 3 raw methods |
-| **Defaults** | Yes - returns "not found" for unhandled requests | No - you handle everything |
-| **Runtime function** | `client_runtime::create_client()` | `client_runtime_core::create_client()` |
-| **Conversion** | `.to_mcp_client_handler()` | `.to_mcp_client_handler()` (same method) |
+| `ServerHandler` | `.to_mcp_server_handler()` (`ToMcpServerHandler`) | `Arc<dyn McpServerHandler>` for `McpServerOptions` |
+| `ServerHandlerCore` | `.to_mcp_server_handler()` (`ToMcpServerHandlerCore`) | same, via the core adapter |
+| `ClientHandler` | `.to_mcp_client_handler()` | `Box<dyn McpClientHandler>` for `McpClientOptions` |
+| `ClientHandlerCore` | `.to_mcp_client_handler()` | same, via the core adapter |
 
-## Decision guide
+Note `client_runtime::with_transport_options` skips the step and accepts `impl ClientHandler` directly.
 
-```
-Do you need to intercept every raw JSON-RPC message?
-  ├── Yes → use Core
-  └── No  → do you have a small fixed set of capabilities?
-              ├── Yes → ServerHandler / ClientHandler
-              └── No  → ServerHandler / ClientHandler (override only what you need)
-```
+## Related pages
 
-**Start with the standard handler.** Switch to Core only if you need access to the raw JSON-RPC envelope or want to implement custom protocol behavior.
-
-## Next
-
-- [ServerHandler reference](/docs/servers/server-handler) - all methods
-- [ServerHandlerCore reference](/docs/servers/server-handler-core) - the raw API
-- [ClientHandler reference](/docs/clients/client-handler) - all methods
+- [Server Essentials](/docs/core-concepts/server-essentials) and [Client Essentials](/docs/core-concepts/client-essentials)
+- [Request Lifecycle](/docs/core-concepts/request-lifecycle) - where the envelope is matched
+- [ServerHandler guide](/docs/servers/server-handler) and [ServerHandlerCore guide](/docs/servers/server-handler-core)
+- [ClientHandler guide](/docs/clients/client-handler) and [ClientHandlerCore guide](/docs/clients/client-handler-core)

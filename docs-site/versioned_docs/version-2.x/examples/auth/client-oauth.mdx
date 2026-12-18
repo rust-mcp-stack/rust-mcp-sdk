@@ -1,0 +1,20 @@
+---
+id: client-oauth
+title: Client OAuth
+description: MCP client authenticating against an OAuth-protected server
+---
+
+Location: `crates/rust-mcp-sdk/examples/mcp-client-with-oauth.rs`
+
+A Streamable HTTP client that builds an `McpAuthConfig` against `http://127.0.0.1:3001/mcp`: automatic OAuth metadata discovery, DCR when no credentials are pre-registered (deprecated on 2026-07-28, kept in the example to show the flow; CIMD is preferred), `client_credentials` token exchange, refresh before expiry, and `Authorization: Bearer` header injection.
+
+```bash
+cargo run --example mcp-client-with-oauth -p rust-mcp-sdk
+```
+
+## Related pages
+
+- [Server OAuth (Remote Auth Provider)](/docs/examples/auth/server-oauth-remote)
+- [OAuth Flow](/docs/auth/client-auth/oauth-flow)
+- [DCR](/docs/auth/client-auth/dcr)
+- [Examples Overview](/docs/examples/overview)

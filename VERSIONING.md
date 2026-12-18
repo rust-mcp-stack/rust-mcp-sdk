@@ -4,36 +4,29 @@
 
 | Version | Protocol | Status |
 |---|---|---|
-| **2.x** | MCP 2026-07-28 | Current (beta → stable) |
+| **2.x** | MCP 2026-07-28 | Current |
 | **1.x** | MCP 2025-11-25 | LTS (security fixes only) |
 
 ## 2.0 (2026-07-28)
 
-Released as **2.0.0-beta.x** prereleases targeting the 2026-07-28 stateless
-protocol.  No backwards-compatibility with 1.x.
-
-> **Status (August 2026):** The pre-release channel is active. `2.0.0-beta.1` is
-> the current beta. Server conformance (110/110) and client conformance (440/440)
-> are passing on `--spec-version 2026-07-28`. A stable `2.0.0` is expected after
-> community soak.
-
-### Pre-release channel
-
-- `2.0.0-beta.1` — initial beta
-- `2.0.0-beta.N` — iteration on feedback
-- `2.0.0` — stable (after conformance suite passes + community soak)
+**2.0.0 is stable** — released **2026-08-27** and tagged
+(`rust-mcp-sdk-v2.0.0`), implementing the 2026-07-28 stateless protocol. It
+went through a `2.0.0-beta.x` pre-release channel and passed server
+conformance (110/110) and client conformance (440/440) on
+`--spec-version 2026-07-28` before stabilization. No backwards-compatibility
+with 1.x.
 
 ### Crate versions
 
 | Crate | Version |
 |---|---|
-| `rust-mcp-schema` | `0.10.x` (see its own repo) |
-| `rust-mcp-sdk` | `2.0.0-beta.x` → `2.0.0` |
-| `rust-mcp-transport` | `2.0.0-beta.x` → `2.0.0` |
-| `rust-mcp-macros` | `2.0.0-beta.x` → `2.0.0` |
-| `rust-mcp-axum` | `2.0.0-beta.x` → `2.0.0` |
-| `rust-mcp-actix` | `2.0.0-beta.x` → `2.0.0` |
-| `rust-mcp-extra` | `2.0.0-beta.x` → `2.0.0` |
+| `rust-mcp-schema` | `2.0.x` (see its own repo) |
+| `rust-mcp-sdk` | `2.0.0` |
+| `rust-mcp-transport` | `2.0.0` |
+| `rust-mcp-macros` | `2.0.0` |
+| `rust-mcp-axum` | `2.0.0` |
+| `rust-mcp-actix` | `2.0.0` |
+| `rust-mcp-extra` | `2.0.0` |
 
 ## 1.x LTS (`release-1.x` branch)
 

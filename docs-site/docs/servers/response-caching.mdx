@@ -1,0 +1,69 @@
+---
+id: response-caching
+title: Response Caching
+description: SEP-2549 cache directives in v2 results — result_type, ttl_ms, and per-result cache_scope (private vs public) on list, read, and discover responses.
+---
+
+Because every v2 request is a standalone HTTP round-trip, responses are cacheable the way ordinary
+web resources are. SEP-2549 standardizes three fields on most server results so clients and
+intermediaries know *how fresh* a response is.
+
+## The three fields
+
+Every caching-aware result — `DiscoverResult`, `ListToolsResult`, `ListResourcesResult`,
+`ListResourceTemplatesResult`, `ListPromptsResult`, `ReadResourceResult` — carries:
+
+- `result_type: String` — tells the client how to parse the envelope. Normal answers are
+  `"complete"`; an MRTR turn-around is `"input_required"`. Servers on this protocol version MUST
+  set it.
+- `ttl_ms: u64` — how many milliseconds the response may be reused. `0` means "immediately stale":
+  the safe default for volatile data.
+- `cache_scope` — a per-result enum, e.g. `ListToolsResultCacheScope::Private | Public`. `Public`
+  means the response has no user-specific data and shared caches (gateways, proxies) may serve it
+  across authorization contexts; `Private` confines caching to the same authorization context.
+
+```rust
+use rust_mcp_sdk::schema::{ListToolsResult, ListToolsResultCacheScope, ServerResult};
+
+Ok(ServerResult::ListToolsResult(ListToolsResult {
+    tools: cached_tools,
+    cache_scope: ListToolsResultCacheScope::Public,
+    result_type: "complete".to_string(),
+    ttl_ms: 300_000, // 5 minutes
+    meta: None,
+    next_cursor: None,
+}))
+```
+
+Each result type has its own `*CacheScope` enum (`DiscoverResultCacheScope`,
+`ReadResourceResultCacheScope`, …) with the same `Private`/`Public` variants — they are not
+interchangeable types.
+
+## Pagination interaction
+
+List results are paginated via `next_cursor: Option<String>` and a `cursor` on
+`PaginatedRequestParams`. Cache a page, not the whole catalog: if your data changes before the
+`ttl_ms` elapses, return the fresh first page with `next_cursor` and a short TTL — clients that
+cached an older page will see a different cursor chain, so use `Private` scope whenever pagination
+cursors are authorization- or server-instance-specific. When a list does change, don't wait for the
+TTL: send a list-changed notification over [subscriptions](/docs/servers/subscriptions) so clients
+invalidate.
+
+:::tip
+The SDK defaults are deliberately conservative: the built-in `handle_discover_request` answers with
+`cache_scope: Private, ttl_ms: 0`. Override it (or set the fields explicitly in every result you
+construct) to opt into caching.
+:::
+
+:::caution
+Don't advertise `Public` for responses that embed per-user data (personalized tool lists, access
+tokens in content, per-tenant resources). `cache_scope` is a correctness claim, not a hint.
+:::
+
+## Related pages
+
+- [Discovery](/docs/servers/discovery)
+- [Tools](/docs/servers/tools)
+- [Resources](/docs/servers/resources)
+- [Subscriptions](/docs/servers/subscriptions)
+- [Mid-Request Turn-Around](/docs/servers/mrtr)

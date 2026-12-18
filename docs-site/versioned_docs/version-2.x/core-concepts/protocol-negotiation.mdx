@@ -1,0 +1,47 @@
+---
+id: protocol-negotiation
+title: Protocol Negotiation
+description: Versioning without a handshake - per-request _meta, the MCP-Protocol-Version header, and mismatch handling
+---
+
+# Protocol Negotiation
+
+MCP 2026-07-28 eliminated the version handshake. There is no `initialize` request, no negotiated outcome, and nothing to remember - the protocol version is a **per-request property**, declared twice on HTTP and validated before any handler runs.
+
+## Declaring the version
+
+The client states the version in the request body's `params._meta`:
+
+```json
+"io.modelcontextprotocol/protocolVersion": "2026-07-28"
+```
+
+and, for Streamable HTTP, mirrors it in the `MCP-Protocol-Version` header. The SDK's schema exposes versions as the `ProtocolVersion` enum (`rust_mcp_schema::ProtocolVersion`, re-exported through `rust_mcp_sdk::schema`); this release's value is `ProtocolVersion::V2026_07_28`, displayed as `"2026-07-28"`. Client runtimes stamp the current version automatically from `ClientDetails` - you rarely touch the string yourself.
+
+## Server-side validation
+
+`validate_stateless_request` in `crates/rust-mcp-sdk/src/mcp_http/http_utils.rs` enforces, in order:
+
+1. **Required keys** - `_meta` must carry `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities`; otherwise `-32602` / HTTP 400.
+2. **Header agreement** - if `MCP-Protocol-Version` is present it must equal the `_meta` version; otherwise `HEADER_MISMATCH` (`-32020`) / HTTP 400. A *missing* header is tolerated (the header's *form* is pre-checked by `validate_mcp_protocol_version_header`).
+3. **Version support** - the declared version must be in `supported_protocol_versions()`; otherwise `UNSUPPORTED_PROTOCOL_VERSION` (`-32022`) / HTTP 400 with `data: { "supported": [...], "requested": "..." }`.
+
+:::note
+As of 2.0.0 the server advertises exactly one supported version: `"2026-07-28"`. Older protocol lines are served by the 1.x LTS crate, not by dual-support in one server.
+:::
+
+## Client retry behavior
+
+The `-32022` payload is deliberately machine-readable so a capable client can **retry with a version the server actually supports** - negotiation by rejection, no handshake needed. The reverse direction is discovery-driven: `request_discover()` returns `supported_versions` in the `DiscoverResult`, and the helper `ensure_server_protocol_compatibility(client_version, server_version)` (re-exported from `mcp_client`) encodes the rule that a newer client may talk to an older server, but not the other way round. On the server side, `enforce_compatible_protocol_version` offers the same comparison for custom overrides of `handle_discover_request`.
+
+## What this buys you
+
+Any request is self-describing, so mixed-version fleets, round-robin load balancers, and cold-started replicas all behave identically - version mismatches fail fast and locally with a 400 and a precise JSON-RPC code, instead of poisoning shared session state.
+
+## Related pages
+
+- [How It Works](/docs/core-concepts/how-it-works)
+- [Stateless vs. Sessions](/docs/core-concepts/stateless-vs-sessions)
+- [Request Lifecycle](/docs/core-concepts/request-lifecycle)
+- [Error Codes](/docs/core-concepts/error-codes)
+- [Server Discovery](/docs/servers/discovery)

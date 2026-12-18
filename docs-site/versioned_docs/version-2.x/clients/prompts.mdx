@@ -1,0 +1,87 @@
+---
+id: prompts
+title: Client Prompts
+description: Listing and retrieving prompt templates from an MCP server
+---
+
+Prompts are server-provided, parameterised message templates. A client lists what exists, then fetches a filled-in conversation with `prompts/get`.
+
+## Listing prompts
+
+```rust
+use rust_mcp_sdk::schema::*;
+
+let page = client.request_prompt_list(None).await?;
+for prompt in &page.prompts {
+    println!(
+        "{} — {} ({} args)",
+        prompt.name,
+        prompt.description.clone().unwrap_or_default(),
+        prompt.arguments.as_ref().map(|a| a.len()).unwrap_or(0)
+    );
+}
+```
+
+`request_prompt_list` accepts `Option<PaginatedRequestParams>`; pass the returned `next_cursor` back as `cursor` for the next page, or let the runtime do it:
+
+```rust
+let prompts: Vec<Prompt> = client.list_all_prompts(None, None).await?;
+```
+
+## Getting a prompt
+
+`GetPromptRequestParams` names the prompt and supplies string arguments (the MRTR fields stay empty for a plain call):
+
+```rust
+let arguments: std::collections::BTreeMap<String, String> =
+    [("name".to_string(), "Alice".to_string())].into_iter().collect();
+
+let result = client
+    .request_prompt(GetPromptRequestParams {
+        name: "greeting".into(),
+        arguments: Some(arguments),
+        meta: RequestMetaObject::default(),
+        input_responses: None,
+        request_state: None,
+    })
+    .await?;
+
+println!("{}", result.description.clone().unwrap_or_default());
+for message in &result.messages {
+    println!("{:?}: {:?}", message.role, message.content);
+}
+```
+
+Each `PromptMessage` has a `role` (`Role::User` / `Role::Assistant`) and `content` (`ContentBlock` — text, images, audio, resource links, embedded resources).
+
+As with tools, `request_prompt` is a single round. If the server responds with an `input_required` turn-around (for example, eliciting missing arguments from the user), conversion fails — use the MRTR auto-driver `client.get_prompt(params)` instead, which dispatches the embedded requests to your `ClientHandler` and retries (up to 10 rounds):
+
+```rust
+let result = client.get_prompt(params).await?;
+```
+
+## Caching and change notifications
+
+With a response cache enabled, `prompts/list` pages are cached per cursor until the server's `ttlMs` expires or a `notifications/prompts/list_changed` arrives, which invalidates the whole method (see [Response Caching](/docs/clients/response-caching)). Handle the notification to refresh your own prompt catalogue:
+
+```rust
+async fn handle_prompt_list_changed_notification(
+    &self,
+    _params: Option<NotificationParams>,
+    _runtime: &dyn McpClient,
+) -> Result<(), RpcError> {
+    println!("prompt list changed — re-fetch with list_all_prompts");
+    Ok(())
+}
+```
+
+Prompt completion (arg suggestions) is server-side; a client sends it with `request_completion(CompleteRequestParams { .. })` if the server advertises `completions` in its `server/discover` capabilities.
+
+## Related pages
+
+- [Clients Overview](/docs/clients/overview)
+- [MRTR Retry Loop](/docs/clients/mrtr-retry-loop)
+- [Response Caching](/docs/clients/response-caching)
+- [Notifications](/docs/clients/notifications)
+- [Server Prompts](/docs/servers/prompts)
+- [Add a Prompt](/docs/getting-started/add-a-prompt)

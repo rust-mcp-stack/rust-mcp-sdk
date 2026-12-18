@@ -1,0 +1,101 @@
+---
+id: elicitation
+title: Elicitation (Server Side)
+description: How v2 servers ask users for input — elicit via InputRequiredResult and MRTR instead of the removed request_elicitation RPC.
+---
+
+Elicitation is how a server asks the *user* — through the client — for structured input mid-task:
+a name, a confirmation, a form. In protocol 2026-07-28 the old standalone server→client RPC
+(`request_elicitation`, along with `request_root_list` and `create_message`) is **removed**.
+Servers now request user input only as part of the [Mid-Request Turn-Around
+(MRTR)](/docs/servers/mrtr) flow: you answer a `tools/call` (or `prompts/get` / `resources/read`)
+with an `InputRequiredResult` that carries one or more `ElicitRequest`s, and the client retries the
+same request with the user's responses.
+
+## Returning an elicitation request
+
+```rust
+use std::collections::BTreeMap;
+use rust_mcp_sdk::schema::{
+    ElicitRequest, ElicitRequestFormParams, ElicitRequestFormParamsRequestedSchema,
+    InputRequest, InputRequests, PrimitiveSchemaDefinition, StringSchema,
+};
+
+let schema = ElicitRequestFormParamsRequestedSchema::new(
+    {
+        let mut props = BTreeMap::new();
+        props.insert(
+            "name".to_string(),
+            PrimitiveSchemaDefinition::StringSchema(StringSchema::new(None, None, None, None, None, None)),
+        );
+        props
+    },
+    vec!["name".to_string()],
+    None,
+);
+
+let elicit = InputRequest::ElicitRequest(ElicitRequest::new(
+    ElicitRequestFormParams::new("What is your name?".into(), schema).into(),
+));
+// InputRequests keys are the identifiers the client echoes back in inputResponses
+let mut requests = BTreeMap::new();
+requests.insert("user_name".to_string(), elicit);
+let input_requests = InputRequests(requests);
+```
+
+`ElicitRequestFormParams::new(message, requested_schema)` builds a form-mode elicit;
+`ElicitRequestUrlParams::new(message, url)` (see `rust_mcp_sdk::schema`) builds a URL-mode elicit
+where the user completes an out-of-band flow. Wrap either in `ElicitRequest::new(params)` and return
+it inside `ServerResult::InputRequiredResult` — the full wiring is on the
+[MRTR page](/docs/servers/mrtr).
+
+## Reading the response on the retry
+
+The retry arrives at the same handler — implement
+[`handle_call_tool_request_mrtr`](/docs/servers/server-handler) (which returns `Result<ServerResult, RpcError>`,
+the signature the `InputRequiredResult` flow and protocol errors need). Each
+`InputResponse` for an elicit is an `ElicitResult` with `action` (`Accept` / `Decline` / `Cancel`)
+and `content`:
+
+```rust
+use rust_mcp_sdk::schema::{CallToolResult, ElicitResultAction, RpcError, ServerResult};
+
+if let Some(responses) = &params.input_responses {
+    if let Some(rust_mcp_sdk::schema::InputResponse::ElicitResult(result)) = responses.0.get("user_name") {
+        match result.action {
+            ElicitResultAction::Accept => {
+                if let Some(content) = &result.content {
+                    // content: BTreeMap<String, ElicitResultContent> — text, number, boolean, …
+                }
+            }
+            ElicitResultAction::Decline => {
+                return Ok(ServerResult::from(CallToolResult::text_content(vec![
+                    "user declined".into(),
+                ])));
+            }
+            ElicitResultAction::Cancel => {
+                return Err(RpcError::internal_error().with_message("cancelled"));
+            }
+        }
+    }
+}
+```
+
+## Capability gating
+
+Only elicit when the client declared the capability — check `context.client_capabilities.elicitation`
+(or gate declaratively via `required_capabilities_for_tool_call` to get an automatic `-32021`). The
+conformance server's `handle_capabilities` fixture
+([`crates/conformance-server/src/mrtr_tools.rs`](https://github.com/rust-mcp-stack/rust-mcp-sdk))
+shows building the request list from advertised capabilities.
+
+On the client side of the same exchange, see
+[Client Elicitation](/docs/clients/elicitation) and the
+[client MRTR retry loop](/docs/clients/mrtr-retry-loop).
+
+## Related pages
+
+- [Mid-Request Turn-Around](/docs/servers/mrtr)
+- [Tools](/docs/servers/tools)
+- [Request Context](/docs/servers/request-context)
+- [Client Elicitation](/docs/clients/elicitation)

@@ -1,0 +1,94 @@
+---
+id: elicitation
+title: Client Elicitation
+description: Collecting user input for servers via MRTR elicitation requests
+---
+
+Elicitation is how a server asks an end-user a question mid-request — "which file?", "please confirm" — and the client renders that question however it likes. On protocol `2026-07-28` elicitation travels inside the [MRTR retry loop](/docs/clients/mrtr-retry-loop): the server returns `input_required` with an `ElicitRequest` embedded, the runtime calls your handler, and the answer goes back with the retried request. There is no standalone `elicitation/create` RPC.
+
+## Declare the capability
+
+```rust
+use rust_mcp_sdk::schema::{
+    ClientCapabilities, ClientElicitation,
+};
+
+let capabilities = ClientCapabilities {
+    elicitation: Some(ClientElicitation {
+        form: Some(Default::default()),
+        url: Some(Default::default()),
+    }),
+    ..Default::default()
+};
+```
+
+Servers enforce this: sampling an undeclared capability fails with JSON-RPC error `-32021` (`MISSING_REQUIRED_CLIENT_CAPABILITY`).
+
+:::note
+This page covers the **client side** — receiving and answering elicitations. To trigger them from a server, see [Server Elicitation](/docs/servers/elicitation).
+:::
+
+## Form mode
+
+`ElicitRequestParams::FormParams` carries a human-readable `message` and a `requested_schema` describing the fields (`properties` map of primitive schemas plus a `required` list). Present the form, then return each answered field in `ElicitResult.content`:
+
+```rust
+use async_trait::async_trait;
+use rust_mcp_sdk::mcp_client::ClientHandler;
+use rust_mcp_sdk::schema::*;
+use rust_mcp_sdk::McpClient;
+
+pub struct MyClientHandler;
+
+#[async_trait]
+impl ClientHandler for MyClientHandler {
+    async fn handle_elicit_request(
+        &self,
+        params: ElicitRequestParams,
+        _runtime: &dyn McpClient,
+    ) -> std::result::Result<ElicitResult, RpcError> {
+        match params {
+            ElicitRequestParams::FormParams(form) => {
+                println!("{} (fields: {:?})", form.message, form.requested_schema.required);
+
+                let mut content = std::collections::BTreeMap::new();
+                content.insert(
+                    "repo".to_string(),
+                    ElicitResultContent::Primitive(ElicitResultContentPrimitive::String(
+                        "rust-mcp-stack/rust-mcp-sdk".into(),
+                    )),
+                );
+                Ok(ElicitResult {
+                    action: ElicitResultAction::Accept,
+                    content: Some(content),
+                })
+            }
+            ElicitRequestParams::UrlParams(url) => {
+                println!("Open {} to continue", url.url);
+                Ok(ElicitResult {
+                    action: ElicitResultAction::Accept,
+                    content: None,
+                })
+            }
+        }
+    }
+}
+```
+
+Allowed content values: `ElicitResultContentPrimitive::Boolean`, `::String`, `::Integer(i64)`, and `ElicitResultContent::StringArray(Vec<String>)` for multi-select fields. The three outcomes are `ElicitResultAction::Accept`, `Decline` (explicit "no"), and `Cancel` (dismissed); `content` is only meaningful on `Accept`.
+
+## URL mode
+
+`ElicitRequestParams::UrlParams` gives a `message` and an out-of-band `url` (e.g. an OAuth consent page). The client shows the link and returns `Accept` with **no content** once the user says the browser step is done — the server then polls or awaits completion. Never auto-approve URL elicitations; the user is supposed to look at the page themselves.
+
+## What the runtime does with your answer
+
+The MRTR auto-driver places your `ElicitResult` into `InputResponses` keyed by the server-assigned request key, sets the echoed `request_state`, and resends the original `tools/call` / `prompts/get` / `resources/read` — all invisible to your code once the handler is wired up. If your handler returns an `Err`, the round aborts and the error surfaces from `call_tool`/`get_prompt`/`read_resource`.
+
+## Related pages
+
+- [MRTR Retry Loop](/docs/clients/mrtr-retry-loop)
+- [ClientHandler Trait](/docs/clients/client-handler)
+- [Server Elicitation](/docs/servers/elicitation)
+- [Tools](/docs/clients/tools)
+- [Elicitation Tutorial](/docs/tutorials/mrtr-input-required)

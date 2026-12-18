@@ -1,0 +1,20 @@
+---
+id: keycloak
+title: Keycloak Auth Server Example
+description: OAuth-protected MCP server using the Keycloak provider from rust-mcp-extra
+---
+
+Location: `crates/rust-mcp-extra/examples/keycloak-auth.rs`
+
+Wraps an MCP server (Axum, `localhost:3000`, SSE disabled) with `KeycloakAuthProvider`. Configure it through environment variables: `AUTH_SERVER` (default `http://localhost:8080/realms/master`), plus optional `CLIENT_ID` / `CLIENT_SECRET`. Follow the [Keycloak setup in the MCP authorization tutorial](https://modelcontextprotocol.io/docs/tutorials/security/authorization) first, then connect with MCP Inspector or the [Client OAuth example](/docs/examples/auth/client-oauth).
+
+```bash
+export AUTH_SERVER=http://localhost:8080/realms/master CLIENT_ID=... CLIENT_SECRET=...
+cargo run --example keycloak-auth -p rust-mcp-extra
+```
+
+## Related pages
+
+- [Keycloak Provider](/docs/auth/providers/keycloak)
+- [Server OAuth Example](/docs/examples/auth/server-oauth-remote)
+- [Examples Overview](/docs/examples/overview)

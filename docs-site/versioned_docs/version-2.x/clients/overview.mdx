@@ -1,0 +1,127 @@
+---
+id: overview
+title: Clients Overview
+description: How MCP clients are built in rust-mcp-sdk 2.0 on the stateless 2026-07-28 protocol
+---
+
+A v2 MCP client in `rust-mcp-sdk` is a `ClientRuntime` composed of three parts: a **transport** (stdio, Streamable HTTP, or legacy SSE), a **handler** that reacts to server-initiated requests and notifications, and the **client details** (`ClientDetails`) that identify your client and declare its capabilities. Every outgoing request is a self-contained JSON-RPC exchange — there is no `initialize` handshake, no session, and no `ping`.
+
+## Stateless by design
+
+On protocol version `2026-07-28` the client declares itself in the `_meta` block of every request instead of negotiating a session once. The runtime stamps each outgoing request automatically with:
+
+- `io.modelcontextprotocol/protocolVersion` — always the latest version the SDK supports
+- `io.modelcontextprotocol/clientCapabilities` — from your `ClientDetails`
+- `io.modelcontextprotocol/clientInfo` — your `Implementation` (name, title, version, icons)
+
+You never build the handshake; you never need to, and any `meta` you place on a request params object is replaced by this canonical stamping. Server capabilities are discovered with `request_discover()` (`server/discover`).
+
+## Creating a client
+
+`create_client` works with any concrete transport; `with_transport_options` is the Streamable HTTP convenience that builds the transport for you. Add the crate with only what you need, then the minimal stdio client below launches a server subprocess and talks to it:
+
+```toml
+[dependencies]
+rust-mcp-sdk = { version = "2.0.0", default-features = false, features = ["client", "stdio"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "io-util"] }
+async-trait = "0.1"
+serde_json = "1"
+```
+
+```rust
+use rust_mcp_sdk::{
+    error::SdkResult,
+    mcp_client::{client_runtime, ClientHandler, McpClientOptions, ToMcpClientHandler},
+    schema::*,
+    *,
+};
+use async_trait::async_trait;
+
+pub struct MyClientHandler;
+
+#[async_trait]
+impl ClientHandler for MyClientHandler {
+    // override only what you need
+}
+
+#[tokio::main]
+async fn main() -> SdkResult<()> {
+    let client_details = ClientDetails {
+        client_info: Implementation {
+            name: "simple-rust-mcp-client".into(),
+            version: "0.1.0".into(),
+            title: None,
+            description: None,
+            icons: vec![],
+            website_url: None,
+        },
+        capabilities: ClientCapabilities::default(),
+    };
+
+    let transport = StdioTransport::create_with_server_launch(
+        "npx",
+        vec![
+            "-y".to_string(),
+            "@modelcontextprotocol/server-everything@latest".to_string(),
+        ],
+        None,
+        TransportOptions::default(),
+    )?;
+
+    let client = client_runtime::create_client(McpClientOptions::new(
+        client_details,
+        transport,
+        MyClientHandler {}.to_mcp_client_handler(),
+    ));
+    client.clone().start().await?;
+
+    let discover = client.request_discover(Default::default()).await?;
+    if let Some(info) = discover
+        .meta
+        .and_then(|m| m.io_modelcontextprotocol_server_info)
+    {
+        println!("Server: {} {}", info.name, info.version);
+    }
+
+    let tools = client.request_tool_list(None).await?.tools;
+    for tool in &tools {
+        println!("  {} - {}", tool.name, tool.description.clone().unwrap_or_default());
+    }
+
+    client.shut_down().await?;
+    Ok(())
+}
+```
+
+For Streamable HTTP, replace the transport with:
+
+```rust
+let client = client_runtime::with_transport_options(
+    client_details,
+    StreamableTransportOptions {
+        mcp_url: "http://127.0.0.1:3001/mcp".into(),
+        request_options: RequestOptions { ..RequestOptions::default() },
+    },
+    MyClientHandler {},
+    None, // optional Arc<dyn McpObserver<..>> for telemetry
+);
+```
+
+The HTTP client is **POST-only**: each message is a fresh `POST` to the MCP endpoint and the reply arrives either as a JSON body or a per-request `text/event-stream`. There is no standalone GET notification stream and no session id.
+
+## Request methods
+
+The `McpClient` trait exposes typed request methods (`request_tool_list`, `request_tool_call`, `request_resource_read`, `request_prompt`, `request_completion`, `request_subscriptions_listen`, …). In addition, `ClientRuntime` provides MRTR auto-drivers — `call_tool`, `get_prompt`, `read_resource` — that transparently handle `input_required` turn-arounds, and `list_all_*` methods that follow pagination cursors for you.
+
+## Concurrency
+
+`create_client` returns an `Arc<ClientRuntime>` that is `Send + Sync`. Multiple tasks may issue requests on the same client concurrently; on stdio responses are correlated by JSON-RPC id, and on HTTP every request gets its own POST so a load balancer can spread them across servers. See [Concurrency](/docs/clients/concurrency).
+
+## Related pages
+
+- [ClientHandler Trait](/docs/clients/client-handler)
+- [ClientHandlerCore Trait](/docs/clients/client-handler-core)
+- [Client Tools](/docs/clients/tools)
+- [MRTR Retry Loop](/docs/clients/mrtr-retry-loop)
+- [Concurrency](/docs/clients/concurrency)
+- [Client Essentials](/docs/core-concepts/client-essentials)

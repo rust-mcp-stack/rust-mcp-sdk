@@ -1,0 +1,102 @@
+---
+id: mcp-tool
+title: mcp_tool
+description: Generate Tool definitions, input schemas, and request params from an annotated struct
+---
+
+`#[mcp_tool]` turns a plain struct into a tool declaration. The struct describes the tool's
+*input*: each field becomes a JSON Schema property (via [`JsonSchema`](/docs/macros/json-schema)),
+and the macro generates the methods you need to list and dispatch the tool.
+
+## Attributes
+
+| Attribute | Type | Required | Notes |
+|-----------|------|----------|-------|
+| `name` | string literal | yes | Unique tool name, non-empty |
+| `description` | string literal | yes | Non-empty; the model-facing explanation of the tool |
+| `title` | string literal | no | Human-readable display title |
+| `meta` | JSON object as string literal | no | Must parse as a JSON object, e.g. `r#"{"version": "1.0"}"#` |
+| `icons` | array of `( ... )` icon objects | no | `src`, optional `mime_type`, `sizes`, `theme` — see [mcp_icon](/docs/macros/mcp-icon) |
+| `read_only_hint` | bool | no | Tool makes no modifications to its environment |
+| `destructive_hint` | bool | no | Tool may perform destructive actions |
+| `idempotent_hint` | bool | no | Repeated calls with the same input have the same effect |
+| `open_world_hint` | bool | no | Tool may interact with external/unknown entities (e.g. the network) |
+
+The four hints populate `Tool::annotations`.
+
+## Generated methods
+
+The struct must derive `JsonSchema`. The macro then generates:
+
+- `tool()` → a fully populated `rust_mcp_schema::Tool` (name, description, input schema built
+  from `json_schema()`, annotations, icons, meta)
+- `tool_name()` → `String`
+- `request_params()` → a `CallToolRequestParams` pre-filled with the name (handy in client code)
+
+The struct itself also needs `serde::Deserialize` so [tool_box!](/docs/macros/tool-box) can decode
+`arguments` into it.
+
+## Worked example
+
+```rust
+use rust_mcp_sdk::{
+    macros::{mcp_tool, JsonSchema},
+    schema::{schema_utils::CallToolError, CallToolResult, TextContent},
+};
+
+#[mcp_tool(
+    name = "write_file",
+    title = "Write File Tool",
+    description = "Create or overwrite a file with content.",
+    read_only_hint = false,
+    destructive_hint = false,
+    idempotent_hint = true,
+    open_world_hint = false,
+    meta = r#"{"version": "1.0"}"#,
+)]
+#[derive(Debug, serde::Deserialize, serde::Serialize, JsonSchema)]
+pub struct WriteFileTool {
+    /// The target file's path.
+    pub path: String,
+    /// The string content to be written to the file.
+    pub content: String,
+}
+
+impl WriteFileTool {
+    pub fn call_tool(&self) -> Result<CallToolResult, CallToolError> {
+        // ... write self.content to self.path ...
+        Ok(CallToolResult::text_content(vec![TextContent::from(
+            format!("wrote {}", self.path),
+        )]))
+    }
+}
+```
+
+In your server handler, decode the request into the struct and return the result. For a single
+tool you can deserialize `arguments` yourself; with more than one tool, collect them in a
+[ToolBox](/docs/macros/tool-box), which generates the `TryFrom<CallToolRequestParams>` dispatch:
+
+```rust
+use rust_mcp_sdk::tool_box;
+
+tool_box!(FileTools, [WriteFileTool]);
+
+async fn handle_call_tool_request(
+    &self,
+    params: CallToolRequestParams,
+    _context: &RequestContext,
+    _runtime: std::sync::Arc<dyn McpServer>,
+) -> Result<ServerResult, CallToolError> {
+    match FileTools::try_from(params)? {
+        FileTools::WriteFileTool(t) => Ok(ServerResult::from(t.call_tool()?)),
+    }
+}
+```
+
+## Related pages
+
+- [ToolBox](/docs/macros/tool-box)
+- [JsonSchema derive](/docs/macros/json-schema)
+- [mcp_icon](/docs/macros/mcp-icon)
+- [Tools (server side)](/docs/servers/tools)
+- [Macros Overview](/docs/macros/overview)

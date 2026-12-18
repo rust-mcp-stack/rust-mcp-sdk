@@ -1,0 +1,47 @@
+---
+id: deprecated-features
+title: Deprecated Features
+description: Roots, sampling and logging (SEP-2577) and the legacy SSE transport - deprecated but still functional
+---
+
+v2.0.0 removes some features outright (see [Removed Features](/docs/migration/removed-features)) but only **deprecates** others: they keep working, yet you should not build new functionality on them.
+
+## SEP-2577: Roots, Sampling and Logging
+
+[SEP-2577](https://modelcontextprotocol.io/specification/2026-07-28) deprecates the three client-features and the standalone server→client RPCs built around them. In rust-mcp-sdk v2 the RPCs are gone (they were part of the removed server→client requests), but the **schema input-request types and the `ClientHandler` callbacks still fire** — MRTR carries them as `input_requests` (`InputRequest::CreateMessageRequest`, `ListRootsRequest`, `ElicitRequest` variants), and `client_runtime`'s auto-retry loop dispatches them into the same handlers:
+
+### Sampling recipe
+
+**v1:** the server called `runtime.create_message(...)` / `request_message_creation(...)` mid-request; the client answered in a separate RPC.
+
+**v2:** from your tool/prompt/resource handler return `ServerResult::InputRequiredResult` with `input_requests` containing a `CreateMessageRequest`. The client's `handle_create_message_request` fires and the retried request carries the `CreateMessageResult` in `inputResponses`. If the client must support it, declare it: `required_capabilities_for_method` returns `RequiredClientCapability::Sampling`, otherwise the request is rejected with `-32021`.
+
+### Roots recipe
+
+**v1:** `runtime.request_root_list()`; roots tracked via `ClientRoots` and `roots/list_changed` notifications.
+
+**v2:** return a `ListRootsRequest` input request via MRTR; `handle_list_roots_request` still fires. The `ClientRoots` wrapper type was replaced by `Option<serde_json::Map<String, Value>>`. `RootsListChangedNotification` no longer exists.
+
+### Logging recipe
+
+**v1:** `logging/setLevel` negotiated a session-wide level; the server streamed `notifications/message`.
+
+**v2:** `handle_set_level_request` and `SetLevelRequestParams` are removed. The desired level travels **per request** in `_meta` and is exposed as the deprecated-but-populated `RequestContext.log_level`; `RequestContext.progress_token` and `client_info` follow the same per-request pattern. `notify_log_message(...)` still works, delivered on the [`subscriptions/listen`](/docs/servers/subscriptions) stream, and `handle_logging_message_notification` on `ClientHandler` keeps firing. Prefer returning log-ish content from tools or using an [`McpObserver`](/docs/servers/message-observer) for diagnostics.
+
+## Legacy SSE transport
+
+The HTTP GET + separate POST-messages SSE transport predates 2026-07-28. Current source behaviour (`rust-mcp-sdk/src/mcp_http`):
+
+- `GET /sse` still opens the legacy stream when the server enables it (`sse_support: true` is still the default in `AxumServerOptions`).
+- `POST /messages` returns **`410 Gone`** with "SSE transport is no longer supported" — a legacy SSE client can connect but cannot complete a conversation.
+- On the Streamable HTTP endpoint, `GET` and `DELETE` return `405 Method Not Allowed` (POST-only).
+
+Treat SSE as diagnostic/compat surface only; build on [Streamable HTTP](/docs/transports/streamable-http). Details in [SSE Legacy](/docs/transports/sse-legacy).
+
+## Related pages
+
+- [v1.x to v2.0.0 Migration Guide](/docs/migration/v1-to-v2)
+- [Removed Features](/docs/migration/removed-features)
+- [MRTR](/docs/servers/mrtr)
+- [Client MRTR Retry Loop](/docs/clients/mrtr-retry-loop)
+- [Migration Overview](/docs/migration/overview)

@@ -1,87 +1,104 @@
 ---
 id: resources
 title: Resources
-description: Expose static and dynamic resources
+description: Expose resources and resource templates over MCP in v2 — ReadResourceResult fields, text and blob contents, list and read handlers.
 ---
 
-Resources represent data that clients can read from your server. They can be static (files, documents) or dynamic (template-based).
+Resources let a server expose readable content — files, records, live data — addressed by URI.
+Clients discover them with `resources/list`, parameterized families with
+`resources/templates/list`, and fetch them with `resources/read`.
 
-## Static Resources with `mcp_resource`
+## Defining resources
+
+The `#[mcp_resource]` macro builds a static `Resource` definition and exposes `resource()` /
+`resource_uri()`:
 
 ```rust
-#[macros::mcp_resource(
-    uri = "hello.txt",
-    name = "Hello Text",
-    description = "A plain text greeting",
+use rust_mcp_sdk::macros::mcp_resource;
+use rust_mcp_sdk::schema::{
+    ReadResourceResult, ReadResourceResultCacheScope, RpcError, TextResourceContents,
+};
+
+#[mcp_resource(
+    name = "quotes",
+    title = "Movie quotes",
+    description = "A plain text resource",
     mime_type = "text/plain",
+    uri = "test://static/resource/1",
 )]
-#[derive(Debug, macros::JsonSchema)]
-pub struct HelloResource;
-```
+pub struct PlainTextResource {}
 
-The macro generates `HelloResource::resource()`, `resource_uri()`, `resource_name()`, `resource_mime_type()`, and a `RESOURCE_URI` constant. Reading the content is up to you - see `handle_read_resource_request` below.
-
-## Resource Templates with `mcp_resource_template`
-
-```rust
-#[macros::mcp_resource_template(
-    uri = "users://{user_id}/profile",
-    name = "User Profile",
-    description = "Profile data for a specific user",
-    mime_type = "application/json",
-)]
-#[derive(Debug, macros::JsonSchema)]
-pub struct UserProfileTemplate;
-```
-
-## Handler Methods
-
-```rust
-async fn handle_list_resources_request(
-    &self, _params: Option<PaginatedRequestParams>, _runtime: Arc<dyn McpServer>,
-) -> Result<ListResourcesResult, RpcError> {
-    Ok(ListResourcesResult {
-        resources: vec![HelloResource::resource()],
-        meta: None, next_cursor: None,
-    })
-}
-
-async fn handle_list_resource_templates_request(
-    &self, _params: Option<PaginatedRequestParams>, _runtime: Arc<dyn McpServer>,
-) -> Result<ListResourceTemplatesResult, RpcError> {
-    Ok(ListResourceTemplatesResult {
-        resource_templates: vec![UserProfileTemplate::resource_template()],
-        meta: None, next_cursor: None,
-    })
-}
-
-async fn handle_read_resource_request(
-    &self, params: ReadResourceRequestParams, _runtime: Arc<dyn McpServer>,
-) -> Result<ReadResourceResult, RpcError> {
-    match params.uri.as_str() {
-        HelloResource::RESOURCE_URI => {
-            let text = tokio::fs::read_to_string(HelloResource::RESOURCE_URI)
-                .await
-                .map_err(|err| RpcError::internal_error().with_message(err.to_string()))?;
-            let contents = TextResourceContents::new(text, HelloResource::RESOURCE_URI)
-                .with_mime_type("text/plain");
-            Ok(ReadResourceResult {
-                contents: vec![contents.into()],
+impl PlainTextResource {
+    pub fn get_resource() -> std::result::Result<ReadResourceResult, RpcError> {
+        Ok(ReadResourceResult {
+            contents: vec![TextResourceContents {
+                uri: Self::resource_uri().to_string(),
+                mime_type: Some("text/plain".to_string()),
+                text: "I'm gonna need a bigger boat".to_string(),
                 meta: None,
-            })
-        }
-        _ => Err(RpcError::invalid_params().with_message("unknown resource")),
+            }
+            .into()],
+            cache_scope: ReadResourceResultCacheScope::Private,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+            meta: None,
+        })
     }
 }
 ```
 
-## Advertise the Capability
+For parameterized resources use the `mcp_resource_template` macro with a
+`uri_template = "pokemon://{pokemon-id}"` attribute; it generates `resource_template()` for the
+templates list, and you match incoming URIs and substitute variables when reading.
 
-Add the `resources` capability to `ServerCapabilities` in your `InitializeResult` (see [Quickstart](/docs/getting-started/quickstart) for the full setup):
+## The ReadResourceResult envelope
+
+The result has five fields:
+
+- `contents: Vec<ReadResourceContent>` — each entry is either `ReadResourceContent::TextResourceContents`
+  (a `text` string) or `ReadResourceContent::BlobResourceContents` (a base64 `blob`); both carry
+  `uri`, optional `mime_type`, and optional per-content `meta`.
+- `result_type: String` — `"complete"` for normal reads; `InputRequiredResult` uses `"input_required"`.
+- `ttl_ms: u64` — how long the response may be cached; `0` means immediately stale.
+- `cache_scope: ReadResourceResultCacheScope` — `Private` or `Public` (see
+  [Response Caching](/docs/servers/response-caching)).
+- `meta: Option<ResultMetaObject>` — free `_meta` on the result.
+
+## Handler methods
+
+Implement the three read-side handlers on
+[`ServerHandler`](/docs/servers/server-handler). All return `Result<ServerResult, RpcError>` for
+read (so MRTR is possible), and the concrete list result types otherwise:
 
 ```rust
-capabilities: ServerCapabilities {
-    resources: Some(ServerCapabilitiesResources::default()),
-    ..Default::default()
-},
+async fn handle_read_resource_request(
+    &self,
+    params: ReadResourceRequestParams,
+    _context: &RequestContext,
+    _runtime: std::sync::Arc<dyn McpServer>,
+) -> std::result::Result<ServerResult, RpcError> {
+    if params.uri.starts_with("test://static/resource/1") {
+        return Ok(PlainTextResource::get_resource()?.into());
+    }
+    Err(RpcError::invalid_params().with_message(format!("Unknown resource: {}", params.uri)))
+}
 ```
+
+Return `Err(RpcError::method_not_found())` (or leave the default) when you advertise no resources
+via `ServerCapabilities`.
+
+## Live updates
+
+When a subscribed resource changes, call `runtime.notify_resource_updated(uri)` — it reaches only
+clients that subscribed to that URI (prefix-matched) through `subscriptions/listen`. See
+[Subscriptions](/docs/servers/subscriptions). To embed a resource inside a tool result instead, use
+`ContentBlock::embedded_resource(EmbeddedResourceResource::TextResourceContents(contents))` — see
+[Tools](/docs/servers/tools).
+
+## Related pages
+
+- [Resource Templates & Completion](/docs/servers/completions)
+- [Response Caching](/docs/servers/response-caching)
+- [Subscriptions](/docs/servers/subscriptions)
+- [ServerHandler Trait](/docs/servers/server-handler)
+- [Getting Started: Add a Resource](/docs/getting-started/add-a-resource)

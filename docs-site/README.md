@@ -18,27 +18,28 @@ Requires Node >= 20.
 | Path | What it is | Editable? |
 |------|-----------|-----------|
 | `docs/` | In-progress docs ("current") — hidden from the site, used as the source for future snapshots | ✅ yes |
-| `versioned_docs/version-{major}.x/` | Frozen snapshot per major line (e.g. `/docs/1.x/`, `/docs/2.x/`) | ✅ manual |
+| `versioned_docs/version-{major}.x/` | Served snapshot per major line (e.g. `/docs/2.x/`, `/docs/1.x/`); `2.x` is refreshed from `docs/`, `1.x` is frozen | ✅ manual |
 | `versions.json` / `version-labels.json` | Which snapshots exist / what the dropdown displays | ✅ manual (see "Version model") |
 | `sidebars.ts` | Navigation for latest docs **and** the template for snapshot sidebars | ✅ yes |
 | `.docs-major` | The major that `docs/` currently describes (e.g. `2`) — informational only | ✅ manual |
 
-Snapshot URLs are stable (`/docs/1.x/…` never changes). Only the displayed label is bumped by hand (`1.1.0` → `2.0.0` → …).
+Snapshot URLs are stable (`/docs/1.x/…` never changes). Only the displayed label is bumped by hand (`1.1.0` → `2.1.1` → …).
 
 ## Version model
 
 The site deliberately decouples **default** from **latest**:
 
-- `1.x` is the **default** — served at `/docs`, set by `lastVersion` in
-  `docusaurus.config.ts`. It stays pinned even after a newer major ships.
+- `2.x` is the **default** — served at `/docs`, set by `DEFAULT_VERSION` (passed
+  to `lastVersion`) in `docusaurus.config.ts`.
 - The first entry of `versions.json` is the **latest** and is shown in the
-  dropdown with a `(latest)` suffix (e.g. `2.0.0 (latest)`), but it is **not**
-  the default landing page.
+  dropdown with a `(latest)` suffix (e.g. `2.1.1 (latest)`). It currently
+  matches the default.
 - The in-progress `docs/` folder ("current") is hidden from the site via
   `includeCurrentVersion: false`.
 
 This is why auto-versioning on release is disabled: versions are cut by hand so
-a release can never overwrite the frozen `1.x` LTS snapshot or the `2.x` stub.
+a release can never overwrite the current `2.x` snapshot or the frozen `1.x` LTS
+snapshot.
 To re-enable release auto-versioning later, un-comment the `release:` trigger in
 `.github/workflows/docs-version.yml`.
 
@@ -55,7 +56,9 @@ These are independent:
 ## Common scenarios to keep in mind
 
 **Fixing a typo or updating content**
-Edit the file under `docs/`, open a PR, merge. Live after deploy.
+Edit the file under `docs/` **and** refresh the `2.x` snapshot (see "Manually
+refreshing a snapshot" — `docs/` is hidden from the site), open a PR, merge.
+Live after deploy.
 
 **Adding a new page**
 Create `docs/<section>/<page>.mdx` **and** register it in `sidebars.ts` — unregistered pages build but never appear in navigation. This applies to every future version snapshot too.
@@ -93,14 +96,14 @@ The site builds with `onBrokenLinks: 'throw'`. If CI fails after a docs change, 
 Two equivalent ways:
 
 **A. Via GitHub Actions (preferred)**
-Run the `Version Docs` workflow (`workflow_dispatch`) with the target version (e.g. `2.0.0`). It snapshots `docs/` into `versioned_docs/version-{major}.x/`, updates `versions.json` / `version-labels.json`, and pushes (which triggers the deploy).
+Run the `Version Docs` workflow (`workflow_dispatch`) with the target version (e.g. `2.1.1`). It snapshots `docs/` into `versioned_docs/version-{major}.x/`, updates `versions.json` / `version-labels.json`, and pushes (which triggers the deploy).
 
 **B. Locally**
 ```bash
 cd docs-site
-rm -rf versioned_docs/version-1.x versioned_sidebars/version-1.x-sidebars.json
-node -e "const fs=require('fs');const v=JSON.parse(fs.readFileSync('versions.json'));const i=v.indexOf('1.x');if(i>=0)v.splice(i,1);fs.writeFileSync('versions.json',JSON.stringify(v,null,2)+'\n');"
-pnpm docusaurus docs:version 1.x
+rm -rf versioned_docs/version-2.x versioned_sidebars/version-2.x-sidebars.json
+node -e "const fs=require('fs');const v=JSON.parse(fs.readFileSync('versions.json'));const i=v.indexOf('2.x');if(i>=0)v.splice(i,1);fs.writeFileSync('versions.json',JSON.stringify(v,null,2)+'\n');"
+pnpm docusaurus docs:version 2.x
 # then set the display label in version-labels.json
 ```
 

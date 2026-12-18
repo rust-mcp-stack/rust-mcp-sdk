@@ -1,0 +1,73 @@
+---
+id: how-it-works
+title: How It Works
+description: The stateless architecture of MCP 2026-07-28 - JSON-RPC messages, transports, handlers, and the per-request model
+---
+
+# How It Works
+
+`rust-mcp-sdk` 2.0 implements the **MCP 2026-07-28** protocol, which is fully **stateless**. There is no handshake, no session, and no persistent connection between a client and a server. Every JSON-RPC request carries everything the server needs to process it - on its own, in isolation.
+
+## The big picture
+
+```
+┌────────────────┐   JSON-RPC 2.0 messages    ┌────────────────┐
+│                │  ◄──── over a transport ───► │                │
+│   MCP Client   │     (stdio / Streamable     │   MCP Server   │
+│   (LLM host)   │        HTTP / SSE legacy)   │  (your code)   │
+│                │                             │                │
+└────────────────┘                             └────────────────┘
+        │                                              │
+        │  POST /mcp  {"method":"tools/call",          │
+        │   "params":{"_meta":{ protocolVersion,       │
+        │     clientCapabilities, clientInfo }}}       │
+        │─────────────────────────────────────────────►│
+        │                                              │  no memory of
+        │                                              │  prior requests
+        │   {"result":{ content, resultType,           │
+        │    "_meta":{ serverInfo }}}                  │
+        │◄─────────────────────────────────────────────│
+```
+
+## JSON-RPC 2.0 messages
+
+All communication is standard JSON-RPC 2.0: **requests** (with an `id`), **responses** (`result` or `error`), and **notifications** (no `id`). The typed message objects - `CallToolRequest`, `ServerResult`, `RpcError`, and friends - come from the [rust-mcp-schema](https://crates.io/crates/rust-mcp-schema) crate, which generates types directly from the 2026-07-28 specification. The SDK re-exports them under `rust_mcp_sdk::schema`, so you never handle raw JSON unless you want to.
+
+## Transports
+
+A **transport** moves messages between peer and runtime. The SDK ships three, all selected per deployment - your handler code never changes:
+
+| Transport | Direction | Notes |
+|---|---|---|
+| **Stdio** | local child process | one pair of stdin/stdout pipes |
+| **Streamable HTTP** | remote | the recommended production transport; POST-only |
+| **SSE** | remote | legacy HTTP+SSE, backward compatibility only |
+
+See [Transports](/docs/core-concepts/transports) for how to choose.
+
+## Handlers vs. runtimes
+
+The SDK splits responsibilities in two:
+
+- **The runtime** (`ServerRuntime` / `ClientRuntime`) owns the transport loop, message dispatch, per-request `_meta` validation, error mapping, and MRTR retries. You get one by calling `server_runtime::create_server(...)` or `client_runtime::create_client(...)`.
+- **The handler** is *your* code: a struct implementing the `ServerHandler` or `ClientHandler` trait, with one method per request you care about (`handle_call_tool_request`, `handle_list_resources_request`, ...). Everything has a default implementation, so you override only what your server actually does.
+
+The runtime converts each wire message into typed parameters, calls your handler, and serializes the typed result back. Raw-envelope control is available through `ServerHandlerCore` / `ClientHandlerCore` - see [Handler Traits](/docs/core-concepts/handler-traits).
+
+## The per-request model
+
+The defining change in 2026-07-28: **every request carries its own context** in `params._meta` - protocol version, client capabilities, client identity, progress token, log level. The server validates it and answers. It keeps no state between requests.
+
+The practical consequence: **any request can land on any instance behind a round-robin load balancer.** A server farm for an MCP endpoint is just an ordinary stateless HTTP service - scale horizontally, restart instances mid-conversation, lose nothing. The full model is covered in [Stateless vs. Sessions](/docs/core-concepts/stateless-vs-sessions), and one request's trip through the SDK is traced in [Request Lifecycle](/docs/core-concepts/request-lifecycle).
+
+## What the SDK does for you
+
+Working on top of this model, the runtime handles the parts that used to be fiddly: it validates the per-request `_meta` gate (protocol version and client capabilities) before your code sees anything, mirrors routing headers (`Mcp-Method`, `Mcp-Name`) against the body, enforces required client capabilities per request, stamps your server identity into every response, maps JSON-RPC error codes onto the HTTP statuses the spec prescribes, and drives the multi-round MRTR exchange on both ends. Long-running interaction is expressed through the protocol itself - `InputRequiredResult` turns, pagination cursors, and `subscriptions/listen` streams - rather than through connection state, which is exactly what keeps every instance interchangeable. The 2.0.0 release passes the full official conformance suite for 2026-07-28 (110/110 server scenarios, 440/440 client scenarios).
+
+## Related pages
+
+- [V2 Protocol Overview](/docs/core-concepts/v2-protocol-overview) - what the 2026-07-28 spec contains and how fully the SDK covers it
+- [Stateless vs. Sessions](/docs/core-concepts/stateless-vs-sessions) - why every request carries its own context
+- [Request Lifecycle](/docs/core-concepts/request-lifecycle) - one `tools/call`, end to end
+- [Server Essentials](/docs/core-concepts/server-essentials) and [Client Essentials](/docs/core-concepts/client-essentials)
+- [Transports](/docs/core-concepts/transports) - choosing stdio, Streamable HTTP, or SSE

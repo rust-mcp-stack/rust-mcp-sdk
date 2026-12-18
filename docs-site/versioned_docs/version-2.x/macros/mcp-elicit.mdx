@@ -1,0 +1,99 @@
+---
+id: mcp-elicit
+title: mcp_elicit
+description: Generate form and URL elicitation params and typed result parsing for MRTR input-required flows
+---
+
+`#[mcp_elicit]` derives elicitation plumbing from a struct: one annotated type becomes both the
+*request* schema the user sees and the *parsed answer* you get back. In protocol 2026-07-28 there
+is no standalone `request_elicitation` RPC — elicitation reaches the client only inside a
+[Mid-Request Turn-Around](/docs/servers/mrtr) exchange, as an `InputRequest` entry of an
+`InputRequiredResult`.
+
+```rust
+use rust_mcp_sdk::macros::mcp_elicit;
+use rust_mcp_sdk::macros::JsonSchema;
+
+#[mcp_elicit(message = "Please enter your info", mode = form)]
+#[derive(Debug, Clone, JsonSchema)]
+pub struct UserInfo {
+    #[json_schema(title = "Name", min_length = 2, max_length = 100)]
+    pub name: String,
+    #[json_schema(title = "Email", format = "email")]
+    pub email: Option<String>,
+    #[json_schema(title = "Age", minimum = 15, maximum = 125)]
+    pub age: i32,
+}
+```
+
+## Attributes
+
+- `message` — string literal shown to the user.
+- `mode = form` (default) — the client renders a form from the struct's schema.
+- `mode = url, url = "https://..."` — the user completes an out-of-band flow at `url`; the client
+  still delivers the result content back to your handler.
+
+Fields use the same schema rules as
+[`JsonSchema`](/docs/macros/json-schema): `Option<T>` makes a field optional (excluded from
+`required`), and form properties must map to primitive schemas — strings, numbers, booleans
+(`Vec<String>` only as an enum-backed multi-select).
+
+## Generated methods
+
+Form mode: `elicit_form_params()`, `requested_schema()`, `elicit_request_params()` (no arguments),
+plus `message()` and `elicit_mode()`. URL mode: `elicit_url_params(id)` and `elicit_request_params(id)`
+take the elicitation id, plus `url()`. Both modes generate
+`from_elicit_result_content(Option<BTreeMap<String, ElicitResultContent>>) -> Result<Self, RpcError>`,
+which decodes and type-checks the user's answers (unknown fields are ignored; missing required
+fields or type mismatches return an error).
+
+## Returning the elicit in a tool handler
+
+Keys in `InputRequests` are yours to choose; the client echoes them in `inputResponses`:
+
+```rust
+use std::collections::BTreeMap;
+use rust_mcp_sdk::schema::{
+    ElicitRequest, ElicitResultAction, InputRequest, InputRequests, InputResponse,
+    InputRequiredResult, ServerResult,
+};
+
+if params.input_responses.is_none() {
+    let mut requests = BTreeMap::new();
+    requests.insert(
+        "user_info".to_string(),
+        InputRequest::ElicitRequest(ElicitRequest::new(UserInfo::elicit_request_params())),
+    );
+    return Ok(ServerResult::InputRequiredResult(InputRequiredResult {
+        input_requests: Some(InputRequests(requests)),
+        request_state: None, // carry round state here — see MRTR page
+        result_type: "input_required".to_string(),
+        meta: None,
+    }));
+}
+
+// Retry round: read the answer back
+if let Some(InputResponse::ElicitResult(result)) =
+    params.input_responses.as_ref().and_then(|r| r.0.get("user_info"))
+{
+    match result.action {
+        ElicitResultAction::Accept => {
+            let user = UserInfo::from_elicit_result_content(result.content.clone())?;
+            // ... continue with user.name, user.age ...
+        }
+        ElicitResultAction::Decline => { /* user declined */ }
+        ElicitResultAction::Cancel => { /* user cancelled */ }
+    }
+}
+```
+
+Override `handle_call_tool_request_mrtr` (returning `Result<ServerResult, RpcError>`) — the plain
+`handle_call_tool_request` cannot emit `InputRequiredResult`.
+
+## Related pages
+
+- [Mid-Request Turn-Around](/docs/servers/mrtr)
+- [Elicitation (server side)](/docs/servers/elicitation)
+- [JsonSchema derive](/docs/macros/json-schema)
+- [Client Elicitation](/docs/clients/elicitation)
+- [Macros Overview](/docs/macros/overview)

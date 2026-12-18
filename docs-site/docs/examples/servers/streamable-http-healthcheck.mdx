@@ -1,12 +1,12 @@
 ---
 id: streamable-http-healthcheck
 title: Streamable HTTP with Health Check
-description: Server with custom health check endpoint
+description: Server overriding the default health endpoint with a custom HealthHandler
 ---
 
 Location: `crates/rust-mcp-sdk/examples/streamable_http_healthcheck.rs`
 
-Demonstrates enabling the health check endpoint with a custom JSON health handler.
+A Streamable HTTP server that enables the health check endpoint and plugs a custom `HealthHandler` (via `AxumServerOptions.health_handler`) to replace the default `200 OK` with a JSON payload reporting status, server name, and version.
 
 ```bash
 cargo run --example streamable_http_healthcheck -p rust-mcp-sdk
@@ -14,5 +14,11 @@ cargo run --example streamable_http_healthcheck -p rust-mcp-sdk
 
 ```
 $ curl http://127.0.0.1:8080/health
-{"status":"healthy","uptime_secs":42,"connections":1}
+{"status":"ok","server":"rust-mcp-sdk","version":"2.1.1"}
 ```
+
+## Related pages
+
+- [Health Checks](/docs/http-backends/health-checks)
+- [Hello World Server (Streamable HTTP)](/docs/examples/servers/hello-world-server-streamable-http)
+- [Examples Overview](/docs/examples/overview)

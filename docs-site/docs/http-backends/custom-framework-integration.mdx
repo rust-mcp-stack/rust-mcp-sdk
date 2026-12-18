@@ -1,0 +1,67 @@
+---
+id: custom-framework-integration
+title: Custom HTTP Framework Integration
+description: Build an MCP backend for any Rust HTTP framework by bridging http-crate types to McpHttpHandler and McpAppState
+---
+
+`rust-mcp-axum` and `rust-mcp-actix` are thin adapters. The protocol logic lives in `rust_mcp_sdk::mcp_http`, which speaks only the standard [`http`](https://crates.io/crates/http) crate types — `http::Request`, `http::Response`, `HeaderMap` — plus `bytes::Bytes` bodies. Any framework (Hyper 1.x, Warp, Rocket, Salvo, or a hand-rolled `TcpListener`) can host MCP by translating to and from those types.
+
+## The two integration points
+
+1. **`McpAppState`** — a plain `Arc`-able struct holding `server_details`, your `handler` (`Arc<dyn McpServerHandler>`), id generators, `ping_interval`, `transport_options`, `enable_json_response`, `message_observer`, and the `subscriptions/listen` registry. Build it exactly as shown on the [BYO Server](/docs/http-backends/byo-server) page — the field set is framework-neutral.
+2. **`McpHttpHandler`** — the dispatch surface. Created with `McpHttpHandler::new(auth, middlewares, health_handler)`, it exposes one method per endpoint group:
+
+```rust
+// req: http::Request<&str> — body borrowed, so read/validate it before dispatch
+http_handler.handle_streamable_http(req, state.clone()).await; // the /mcp endpoint
+http_handler.handle_health(req).await;                           // the /health endpoint
+http_handler.handle_auth_requests(req, state.clone()).await;     // OAuth routes, if configured
+http_handler.handle_sse_connection(req, state.clone(), Some("/messages")).await; // legacy GET /sse
+http_handler.handle_sse_message(req, state.clone()).await;       // legacy POST /messages → always 410
+```
+
+`handle_streamable_http` dispatches internally by method: `POST` runs the full [request-gate chain](/docs/http-backends/http-mounting); `GET`, `DELETE`, and anything else return `405` from the SDK itself. The simplest adapter therefore routes *every* method on the mount path to this one call. Responses come back as `http::Response<GenericBody>` where `GenericBody = BoxBody<Bytes, McpHttpError>`; drain it to bytes, or — for `content-type: text/event-stream` replies — forward the body frames as a stream. `rust-mcp-actix`'s [`bridge.rs`](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-actix/src/bridge.rs) is the reference implementation of both conversions.
+
+## Adapter skeleton
+
+```rust
+async fn mcp_post(
+    state: &Arc<McpAppState>,
+    handler: &McpHttpHandler,
+    framework_req: MyRequest,
+) -> Result<MyResponse, MyError> {
+    // 1. Buffer the body; reject non-UTF-8 with 400 (the JSON-RPC payload is text)
+    let body = framework_req.read_body_limited(4 * 1024 * 1024).await?; // 413 past the cap
+    let body = std::str::from_utf8(&body).map_err(|_| MyError::bad_request())?;
+
+    // 2. Translate to standard http types
+    let (method, uri, headers) = framework_req.parts();
+    let req = McpHttpHandler::create_request(method, uri, headers, Some(body));
+
+    // 3. Let the SDK handle everything
+    let res = handler.handle_streamable_http(req, state.clone()).await
+        .map_err(|_| MyError::internal())?;
+
+    // 4. Translate back (stream if text/event-stream, else collect bytes)
+    Ok(MyResponse::from_http(res))
+}
+```
+
+## Mount map
+
+| Endpoint | Required? | Notes |
+|---|---|---|
+| `POST /mcp` (all methods) | yes | The Streamable HTTP transport; GET/DELETE reach the handler and return `405` |
+| `GET /health` | recommended | Only if you mount it; `handle_health` never touches the middleware chain |
+| OAuth `/.well-known/*` | with auth | Enumerate `http_handler.oauth_endpoints()` and route them to `handle_auth_requests` |
+| `GET /sse` / `POST /messages` | optional | Legacy pair only; the message endpoint answers `410 Gone` — see [Legacy SSE](/docs/transports/sse-legacy) |
+
+Also wire the SDK middlewares you would otherwise get from the turnkey factory: `resolve_dns_middleware(&mut dns_opts, host, port)` and `AuthMiddleware::new(provider)` go into the `Vec<Arc<dyn Middleware>>` passed to `McpHttpHandler::new` — see [Middleware](/docs/http-backends/middleware).
+
+## Related pages
+
+- [BYO Server](/docs/http-backends/byo-server)
+- [HTTP Mounting and Status Codes](/docs/http-backends/http-mounting)
+- [Middleware](/docs/http-backends/middleware)
+- [Streamable HTTP Transport](/docs/transports/streamable-http)
+- [Custom Transports](/docs/transports/custom-transports)

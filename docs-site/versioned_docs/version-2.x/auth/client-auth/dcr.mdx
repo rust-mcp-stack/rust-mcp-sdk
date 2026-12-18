@@ -1,0 +1,71 @@
+---
+id: dcr
+title: Dynamic Client Registration
+description: DCR support status (deprecated) and Client ID Metadata Documents (CIMD) in the 2.0 client
+---
+
+The `2026-07-28` authorization story replaces "every client knocks on a registration endpoint" with two cleaner options: pre-registered credentials, and **Client ID Metadata Documents (CIMD)**, where the client's HTTPS metadata URL *is* its `client_id`. Dynamic Client Registration ([RFC 7591](https://datatracker.ietf.org/doc/html/rfc7591)) is still present in the SDK for compatibility — but it is deprecated.
+
+## Support status, per source
+
+`McpAuthClient` resolves a `client_id` in this order (`auth/client_auth/client.rs`):
+
+1. **Pre-registered** — you set `.client_id(...)` (and optionally `.client_secret(...)`) on the builder: returned immediately, zero network calls.
+2. **CIMD** — you set `.client_metadata_url(...)` *and* the discovered authorization-server metadata advertises `client_id_metadata_document_supported: true`: the URL is used verbatim as the `client_id`, and no registration call is made.
+3. **DCR fallback** — otherwise the client `POST`s to the metadata's `registration_endpoint`; if the server has none, you get `ClientError::NoRegistrationEndpoint`.
+
+The whole third path is flagged in code:
+
+```rust
+#[deprecated(
+    since = "2.0.0",
+    note = "DCR is deprecated in 2026-07-28 in favor of CIMD (Client ID Metadata Documents, SEP-991)"
+)]
+pub async fn register(&self) -> ClientResult<RegistrationResponse> { … }
+```
+
+Calling it directly produces a compiler warning; `exchange_token` / `build_authorization_url` use it internally with `#[allow(deprecated)]` so existing integrations keep working.
+
+## What the DCR request contains
+
+When the fallback does run, the client registers with: `client_name` (`"rust-mcp-client"`), `application_type` — `SEP-837` requires MCP clients to declare it; the SDK defaults to `"native"` and you can set `.application_type("web")` for server-side apps — the `scope` resolved by the SEP-835 strategy (see [WWW-Authenticate Handling](/docs/auth/client-auth/www-authenticate)), and `grant_types: ["client_credentials"]`. The response deserializes to:
+
+```rust
+pub struct RegistrationResponse {
+    pub client_id: String,
+    pub client_secret: Option<String>,
+    pub client_id_issued_at: Option<u64>,
+    pub client_secret_expires_at: Option<u64>,
+}
+```
+
+Client secrets, when returned, are used at the token endpoint automatically: `client_secret_post` if the metadata lists it among `token_endpoint_auth_methods_supported`, otherwise HTTP Basic.
+
+## Using CIMD instead
+
+Publish a JSON document at an HTTPS URL you control (per the IETF client-id-metadata-document draft), then:
+
+```rust
+use rust_mcp_sdk::auth::McpAuthConfig;
+
+let auth = McpAuthConfig::builder()
+    .server_url("https://mcp.example.com/mcp")
+    .client_metadata_url("https://myapp.example.com/client-id.json")
+    .build()?;
+```
+
+Nothing else changes — the URL becomes the `client_id` sent in authorization and token requests. Note the SDK's **client side** adopts CIMD automatically when the server supports it; running an authorization server that *validates* CIMD client IDs is your IdP's job, not this SDK's.
+
+Because a CIMD `client_id` is issuer-specific by construction, it pairs with the issuer-binding guarantees described in [Issuer Binding & Strict `iss` Validation](/docs/auth/server-auth/issuer-binding) — a document registered with one authorization server can't silently authenticate against another.
+
+:::caution Don't add new DCR integrations
+New client code should choose option 1 or 2. Expect the DCR fallback to be removed in a future major version; treat `NoRegistrationEndpoint` as a signal to pre-register or move to CIMD.
+:::
+
+## Related pages
+
+- [Client OAuth Flow](/docs/auth/client-auth/oauth-flow)
+- [Client Auth Config](/docs/auth/client-auth/client-config)
+- [Issuer Binding & Strict `iss` Validation](/docs/auth/server-auth/issuer-binding)
+- [Token Store](/docs/auth/client-auth/token-store)
+- [RemoteAuthProvider](/docs/auth/server-auth/remote-auth-provider)

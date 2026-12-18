@@ -1,0 +1,65 @@
+---
+id: contributing
+title: Contributing
+description: How to build, test and document rust-mcp-sdk
+---
+
+Everyone is welcome to contribute - code, tests, examples and docs. Contributions are reviewed via [GitHub pull requests](https://github.com/rust-mcp-stack/rust-mcp-sdk/pulls) under the [Rust Code of Conduct](https://www.rust-lang.org/policies/code-of-conduct); by contributing you agree your work is licensed under the project's MIT license. See [CONTRIBUTING.md](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/CONTRIBUTING.md) for the full policy.
+
+## Development setup
+
+Prerequisites: latest stable Rust, [cargo-make](https://crates.io/crates/cargo-make) and [cargo-nextest](https://crates.io/crates/cargo-nextest).
+
+```bash
+git clone https://github.com/rust-mcp-stack/rust-mcp-sdk
+cd rust-mcp-sdk && cargo build
+
+cargo make fmt          # rustfmt check
+cargo make clippy       # clippy, -D warnings across workspace/libs/examples
+cargo make test         # cargo nextest run --no-tests=pass
+cargo make doc-test     # rustdoc doctests for rust-mcp-sdk
+cargo make check        # everything CI runs locally: fmt + clippy + all-features build + tests + docs
+```
+
+## Examples and conformance
+
+Every example is runnable from the workspace root and is built by CI:
+
+```bash
+cargo run --example hello-world-mcp-server-stdio -p rust-mcp-sdk
+cargo run --example byo-server -p rust-mcp-axum
+```
+
+Protocol compliance is verified with the official suite against the two harnesses in this repo ([conformance workflow](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/.github/workflows/conformance.yml)):
+
+```bash
+cargo run -p conformance-server --release
+npx @modelcontextprotocol/conformance server \
+  --url http://127.0.0.1:3101/mcp --spec-version 2026-07-28 --suite all
+```
+
+v2 must keep **110/110 server** and **440/440 client** scenarios green.
+
+## CI gates
+
+[ci.yml](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/.github/workflows/ci.yml) runs clippy, `fmt --check`, `cargo doc`, spell check, dependency audit, nextest and doctests on a Linux and Windows matrix. [conformance.yml](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/.github/workflows/conformance.yml) runs the MCP conformance suite with `--spec-version 2026-07-28` on every PR and push to `main` - a protocol regression fails the build.
+
+## Documentation conventions
+
+Docs live in `docs-site/docs/` (Docusaurus v3; `pnpm start` / `pnpm build` inside `docs-site/`):
+
+- Frontmatter with `id`, `title`, `description` on every page
+- Links are absolute permalinks - `/docs/<dir>/<page>` - never relative paths; broken links fail the build
+- Each conceptual/example page ends with a **"Related pages"** footer linking its neighbours
+- The protocol version is always written exactly as **2026-07-28**; code samples must compile against 2.0.0
+- Each release snapshots the docs into a rolling major-version bundle (`version-{major}.x`)
+
+## Pull requests
+
+Discuss major changes in an issue first; branch from `main`; add tests for behaviour changes and update docs for API changes; keep commits atomic and bisect-able (each commit compiles and passes tests).
+
+## Related pages
+
+- [API Reference Overview](/docs/api-reference/overview)
+- [Examples Overview](/docs/examples/overview)
+- [Running in Production](/docs/deployment/running)

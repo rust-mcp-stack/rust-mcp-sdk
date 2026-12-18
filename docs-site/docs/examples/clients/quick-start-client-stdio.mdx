@@ -1,13 +1,20 @@
 ---
 id: quick-start-client-stdio
 title: Quick Start Client (Stdio)
-description: Client example matching the quick start guide
+description: Minimal stdio MCP client matching the quickstart guide
 ---
 
 Location: `crates/rust-mcp-sdk/examples/quick-start-client-stdio.rs`
 
-A client implementation matching the [Quick Start Client](/docs/getting-started/quickstart) guide.
+The client from the [Quickstart](/docs/getting-started/quickstart) guide: an empty `ClientHandler`, `ClientDetails` (no handshake needed), and stdio transport that launches `@modelcontextprotocol/server-everything@latest`. It calls `request_discover`, lists tools, and invokes the `add` tool.
 
 ```bash
 cargo run --example quick-start-client-stdio -p rust-mcp-sdk
 ```
+
+## Related pages
+
+- [Quick Start Server (Stdio)](/docs/examples/servers/quick-start-server-stdio)
+- [ClientHandler](/docs/clients/client-handler)
+- [Quickstart](/docs/getting-started/quickstart)
+- [Examples Overview](/docs/examples/overview)

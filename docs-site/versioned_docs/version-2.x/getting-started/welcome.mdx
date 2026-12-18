@@ -1,0 +1,72 @@
+---
+title: Welcome
+description: What rust-mcp-sdk 2.x is, which crates it ships, and why its stateless MCP 2026-07-28 protocol matters
+---
+
+# Welcome
+
+**rust-mcp-sdk 2.x** is a high-performance, asynchronous Rust toolkit for building [Model Context Protocol](https://modelcontextprotocol.io/specification/2026-07-28) (MCP) servers and clients. The 2.x line implements the **MCP 2026-07-28** specification - the stateless protocol revision - and passes **100% of the official conformance tests**: 110/110 server and 440/440 client.
+
+You focus on your application logic; the SDK handles the protocol, transports, schema generation, authentication hooks, and concurrency.
+
+## The crates
+
+| Crate | What it does |
+|---|---|
+| [`rust-mcp-sdk`](https://crates.io/crates/rust-mcp-sdk) | Core SDK: server & client runtimes, handler traits, all transports, auth |
+| `rust-mcp-transport` | Transport implementations (Stdio, Streamable HTTP, legacy SSE) used by the SDK |
+| [`rust-mcp-macros`](https://crates.io/crates/rust-mcp-macros) | Procedural macros: `mcp_tool`, `tool_box!`, `mcp_resource`, `mcp_prompt`, `mcp_elicit`, `JsonSchema` |
+| `rust-mcp-extra` | Ready-made identity providers (Keycloak, WorkOS, Scalekit) for server authentication |
+| [`rust-mcp-axum`](https://crates.io/crates/rust-mcp-axum) | Streamable HTTP backend built on Axum |
+| `rust-mcp-actix` | Streamable HTTP backend built on Actix-web |
+
+In most projects you only add `rust-mcp-sdk` - the macros and transports ship with it through feature flags (see [Installation](/docs/getting-started/installation)).
+
+## Version matrix
+
+| SDK version | Protocol | Branch | Status |
+|---|---|---|---|
+| **2.1** | MCP **2026-07-28** (stateless) | `main` | Current - what this documentation covers |
+| 1.x (LTS) | MCP 2025-11-25 | `release-1.x` | Maintenance; critical fixes backported |
+
+If you are upgrading a 1.x project, start with the [migration guide](/docs/migration/v1-to-v2).
+
+## Why stateless matters
+
+MCP 2026-07-28 removes the `initialize` handshake and every form of server-side session state. Each request is complete on its own: the client's identity, capabilities, and protocol version travel in the request's `_meta`, and the SDK stitches the conversation together per-request via [`RequestContext`](/docs/servers/request-context). For a server operator this unlocks:
+
+- **Horizontal scaling** - any instance can serve any request. No session stickiness, no shared session store, nothing to warm up before the first request hits.
+- **Serverless and edge deployment** - functions that handle exactly one MCP request map perfectly onto Lambda-style runtimes.
+- **Resilience** - a restarted or rescheduled instance loses nothing, because it never held anything.
+
+Where a server genuinely needs input from the client mid-call, **MRTR** (Mid-Request Turn-Around) is the mechanism: the handler returns an `input_required` result and the client retries the same request with the answers. See [MRTR & Input Required](/docs/tutorials/mrtr-input-required).
+
+## What you can build
+
+- **Servers** that expose *tools* (functions the model can call), *resources* (data the model can read), and *prompts* (reusable message templates) - over stdio or Streamable HTTP, with optional OAuth.
+- **Clients** that discover a server's capabilities, list and invoke its tools, and let your own application answer input requests - with automatic MRTR retry built in.
+
+:::tip
+The SDK is conformant to the full 2026-07-28 surface: discovery, tools, resources, prompts, completions, elicitation, caching directives (SEP-2549), subscriptions, and legacy SSE transport.
+:::
+
+## Start here
+
+The Get Started section is a linear path built around one demo server project that grows page by page:
+
+1. [Installation](/docs/getting-started/installation) - add the SDK to a Cargo project
+2. [Quickstart](/docs/getting-started/quickstart) - your first stateless MCP server in ~10 minutes
+3. [Add a Tool](/docs/getting-started/add-a-tool) - typed parameters and tool annotations
+4. [Add a Resource](/docs/getting-started/add-a-resource) - static resources and URI templates
+5. [Add a Prompt](/docs/getting-started/add-a-prompt) - reusable message templates
+6. [Build a Client](/docs/getting-started/build-a-client) - talk to any MCP server programmatically
+
+👉 If you prefer scenario-based walkthroughs, jump to [Build Your First MCP Server](/docs/tutorials/build-your-first-mcp-server).
+
+## Related pages
+
+- [Installation](/docs/getting-started/installation)
+- [Quickstart](/docs/getting-started/quickstart)
+- [V2 Protocol Overview](/docs/core-concepts/v2-protocol-overview)
+- [Stateless vs. Sessions](/docs/core-concepts/stateless-vs-sessions)
+- [What's New in 2.0](/docs/migration/whats-new)

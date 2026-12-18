@@ -1,0 +1,66 @@
+---
+id: issuer-binding
+title: Issuer Binding & Strict `iss` Validation
+description: How the SDK prevents multi-authorization-server confusion (SEP-2468, SEP-2352, RFC 9207)
+---
+
+MCP deployments increasingly front several authorization servers: one per tenant, one per environment, or a PRM that lists multiple `authorization_servers`. That flexibility creates a classic **confused deputy** risk — an attacker stands up a rogue authorization server, gets a client to talk to it, and then replays its tokens, or tricks a client into trusting a metadata document that wasn't published by the issuer it claims to describe.
+
+The `2026-07-28` spec answers with two SEPs, and `rust-mcp-sdk` 2.0 enforces both on the client side.
+
+## SEP-2468: strict `iss` validation (RFC 9207)
+
+Two independent checks, both implemented:
+
+**1. Metadata issuer match.** After fetching an authorization-server metadata document, the client compares the document's `issuer` against the URL whose well-known path produced it — exact simple string comparison, no URL normalization. In `McpAuthClient::discover_metadata` a mismatch aborts with `ClientError::MetadataIssuerMismatch`; in the `discover_oauth_server_info` helper a mismatching document is simply discarded and the next candidate URL is probed.
+
+Source: `auth/client_auth/discovery.rs` — `expected_issuer_for_base_url` and `metadata_issuer_matches`, applied in `McpAuthClient::discover_metadata` and `discover_oauth_server_info`. Supporting detail: `AuthorizationServerMetadata.issuer` is stored as the **raw string** from the document (`auth/spec/discovery.rs`, `deserialize_validated_url_string`) precisely because `url::Url` would normalize the URL (appending `/` to an empty path) and corrupt the comparison RFC 9207 requires.
+
+**2. Authorization-response `iss` parameter.** RFC 9207 adds an `iss` query parameter to redirects back to your `redirect_uri`. The client validates it *before* exchanging the code:
+
+```rust
+use rust_mcp_sdk::auth::McpAuthConfig;
+
+let client = McpAuthConfig::builder()
+    .server_url("https://mcp.example.com/mcp")
+    .redirect_uri("https://myapp.example.com/callback")
+    .build()?;
+
+// `iss_from_redirect` is an `Option<&str>`: the raw `iss` query parameter from
+// the redirect, or `None` when the authorization server omitted it.
+client.validate_authorization_response_iss(iss_from_redirect).await?;
+```
+
+Rules enforced by `validate_authorization_response_iss` (`auth/client_auth/client.rs`): if `iss` is present it must equal the recorded issuer exactly — a trailing-slash variant is a **mismatch**, not normalization noise; if the server advertised `authorization_response_iss_parameter_supported: true`, absence of `iss` is itself an error (`MissingIssuerParameter`). This is strict by default with no opt-out flag.
+
+The same page also guards the RFC 9728 hop: `prm_resource_matches` rejects Protected Resource Metadata whose `resource` doesn't identify the server you connected to (a mismatched PRM is a confused-deputy signal and aborts discovery).
+
+## SEP-2352: issuer-bound credentials
+
+Tokens and client registrations belong to *one* authorization server. The `TokenStore` trait encodes that in its signature (`auth/client_auth/store.rs`): every method — `get_access_token`, `get_refresh_token`, `set_tokens`, `clear` — takes the issuer:
+
+```rust
+#[async_trait::async_trait]
+impl TokenStore for MyStore {
+    async fn get_access_token(&self, issuer: &str) -> Option<String> { /* keyed by issuer */ }
+    // ...
+}
+```
+
+`McpAuthClient` passes the *discovered* issuer on every read and write, and the default `InMemoryTokenStore` keeps a `HashMap` keyed by issuer. Consequence: point the same store at a different authorization server (re-discovery returns a new issuer) and the old tokens are simply not visible — they cannot leak across issuers, and a fresh login is forced. Per the trait contract, custom stores **MUST** key by issuer too; a flat store that ignores the argument breaks the SEP.
+
+## What the server side does
+
+On the resource-server side, binding is done through claim validation: configure `validate_issuer` on your verifier so every token's `iss` claim is checked against the expected issuer (JWKS *and* introspection paths), and keep audience validation on so tokens minted for a sibling resource fail. See [Token Verification](/docs/auth/server-auth/token-verification).
+
+:::note
+These client checks are protocol guards, not optional hardening — they fail closed. The only legitimate reason to see `MetadataIssuerMismatch` is an IdP misconfigured to publish an issuer that differs from its discovery URL.
+:::
+
+## Related pages
+
+- [Authentication Overview](/docs/auth/overview)
+- [Client OAuth Flow](/docs/auth/client-auth/oauth-flow)
+- [Token Store](/docs/auth/client-auth/token-store)
+- [WWW-Authenticate Handling](/docs/auth/client-auth/www-authenticate)
+- [Token Verification](/docs/auth/server-auth/token-verification)

@@ -1,0 +1,90 @@
+---
+id: mrtr
+title: Mid-Request Turn-Around (MRTR)
+description: SEP-2322 on the server side — InputRequiredResult, requestState integrity with RequestStateCodec, and multi-round tool calls.
+---
+
+MRTR (SEP-2322) lets a server *pause* a request to get input from the client, without any
+server→client RPC. The
+server answers the original request with a special result, and the client **retries the same
+request** with the answers attached. A full exchange is:
+
+1. Client sends `tools/call`.
+2. Server returns `ServerResult::InputRequiredResult` listing the `inputRequests` it needs and an
+   opaque `requestState`.
+3. Client resolves them (user prompts, its own roots, …) and retries `tools/call` with
+   `inputResponses`, `requestState`, and the original arguments.
+4. Server verifies the state, completes, and returns a normal `resultType: "complete"` result.
+
+Only `tools/call`, `prompts/get`, and `resources/read` support turn-around; the runtime rejects
+`InputRequiredResult` on any other method.
+
+## Writing the handler
+
+Override `handle_call_tool_request_mrtr` (not the plain variant — it is the one that may return
+`InputRequiredResult` or a protocol-level `RpcError`):
+
+```rust
+async fn handle_call_tool_request_mrtr(
+    &self,
+    params: CallToolRequestParams,
+    _context: &RequestContext,
+    _runtime: std::sync::Arc<dyn McpServer>,
+) -> std::result::Result<ServerResult, RpcError> {
+    if params.input_responses.is_none() {
+        let state = STATE_CODEC.encode(b"round-1");
+        let mut requests = std::collections::BTreeMap::new();
+        // elicit_input() builds an InputRequest::ElicitRequest — see Elicitation page
+        requests.insert("user_name".to_string(), elicit_input());
+        return Ok(ServerResult::InputRequiredResult(InputRequiredResult {
+            input_requests: Some(InputRequests(requests)),
+            request_state: Some(state),
+            result_type: "input_required".to_string(),
+            meta: None,
+        }));
+    }
+    // verify and decode params.request_state, read params.input_responses
+    Ok(ServerResult::from(CallToolResult::text_content(vec!["done".into()])))
+}
+```
+
+`InputRequests` is a map from caller-chosen keys to `InputRequest::ElicitRequest` /
+`CreateMessageRequest` / `ListRootsRequest`; the client echoes the same keys in `InputResponses`.
+
+## requestState is untrusted data
+
+Everything in `requestState` comes back from the client unchanged — treat it as attacker-controlled.
+`RequestStateCodec` gives integrity (and optionally freshness) with HMAC-SHA256:
+
+```rust
+use rust_mcp_sdk::mcp_server::RequestStateCodec;
+use std::time::Duration;
+
+let key = std::env::var("MCP_STATE_KEY")?;
+let codec = RequestStateCodec::from_base64_key(&key)?
+    .with_max_age(Duration::from_secs(120)); // short window — 30–120 s is typical
+
+let token = codec.encode(b"round-1");
+match codec.decode(&params.request_state.unwrap_or_default()) {
+    Some(payload) => { /* authentic; payload: Vec<u8> */ }
+    None => return Err(RpcError::invalid_params().with_message("bad requestState")),
+}
+```
+
+Notes: the wire format is `base64url(payload).base64url(hmac)`; `with_max_age` prepends an
+expiry-checked timestamp; verification is constant-time; the key must be 32 random bytes
+(`from_base64_key` expects URL-safe unpadded Base64) and should be **rotated per process** — a
+leaked key allows forging state. Bind state to a session in the *payload* (e.g. include a request
+id), not by changing the codec.
+
+For the client half of the loop see [Client MRTR Retry Loop](/docs/clients/mrtr-retry-loop); for
+user-facing prompts see [Elicitation](/docs/servers/elicitation). A complete compiled reference is
+`crates/conformance-server/src/mrtr_tools.rs`.
+
+## Related pages
+
+- [Elicitation](/docs/servers/elicitation)
+- [Tools](/docs/servers/tools)
+- [ServerHandler Trait](/docs/servers/server-handler)
+- [Request Context](/docs/servers/request-context)
+- [Client MRTR Retry Loop](/docs/clients/mrtr-retry-loop)

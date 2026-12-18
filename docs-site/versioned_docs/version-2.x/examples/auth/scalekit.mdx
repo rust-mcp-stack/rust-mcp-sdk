@@ -1,0 +1,21 @@
+---
+id: scalekit
+title: Scalekit Example
+description: OAuth-protected MCP server using the Scalekit provider
+---
+
+Location: `crates/rust-mcp-extra/examples/scalekit-auth.rs`
+
+Secures an MCP server (served at `http://127.0.0.1:3000/mcp`) with `ScalekitAuthProvider`, requiring the `profile` scope. Set the `ENVIRONMENT_URL` and `RESOURCE_ID` environment variables to your Scalekit tenant values before running.
+
+```bash
+export ENVIRONMENT_URL=https://your-tenant.scalekit.com RESOURCE_ID=...
+cargo run --example scalekit-auth -p rust-mcp-extra
+```
+
+## Related pages
+
+- [Scalekit Provider](/docs/auth/providers/scalekit)
+- [Keycloak Example](/docs/examples/auth/keycloak)
+- [RemoteAuthProvider](/docs/auth/server-auth/remote-auth-provider)
+- [Examples Overview](/docs/examples/overview)

@@ -1,0 +1,368 @@
+---
+id: mrtr-input-required
+title: MRTR & Input Required
+description: Build a weather_forecast tool that turns around for missing input - InputRequiredResult, HMAC-signed requestState with RequestStateCodec, automatic client retry, and a manual round-trip
+---
+
+# MRTR & Input Required
+
+A tool sometimes cannot answer yet: `weather_forecast` needs a city and a date, and the user just said "will it rain?". In protocol 2026-07-28 there are no standalone server→client RPCs - MRTR (SEP-2322) is the mechanism. The server *pauses* the request by answering `input_required` with the questions to ask and an opaque `requestState` to bring back; the client fulfills them - from a UI, a policy, a model - and **retries the same request** with `inputResponses` attached. This tutorial builds the whole loop once and drives it two ways: a client that lets the runtime handle it, and one that runs the rounds itself.
+
+The mental model: it is a **form postback**, not a callback. The server holds nothing except what fits in the (signed) state blob, so an MRTR exchange scales as statelessly as every other v2 request.
+
+## The server
+
+One file, stdio, Inspector-ready - arguments arrive optionally, the first round elicits whatever is missing, the second verifies the signed state before trusting anything:
+
+```rust title="src/bin/weather-server.rs"
+use async_trait::async_trait;
+use rust_mcp_sdk::{
+    error::SdkResult,
+    macros::{self, JsonSchema},
+    mcp_server::{server_runtime, McpServerOptions, RequestStateCodec, ServerHandler},
+    schema::{
+        schema_utils::CallToolError, CallToolRequestParams, CallToolResult, ElicitRequest,
+        ElicitRequestFormParams, ElicitRequestFormParamsRequestedSchema, ElicitResultAction,
+        ElicitResultContent, ElicitResultContentPrimitive, Implementation, InputRequest,
+        InputRequests, InputResponse, InputRequiredResult, ListToolsResult,
+        ListToolsResultCacheScope, PaginatedRequestParams, PrimitiveSchemaDefinition, RpcError,
+        ServerCapabilities, ServerCapabilitiesTools, ServerResult, StringSchema,
+    },
+    McpServer, RequestContext, ServerDetails, StdioTransport, ToMcpServerHandler, TransportOptions,
+};
+use std::{collections::BTreeMap, env, sync::Arc, time::Duration};
+
+#[macros::mcp_tool(
+    name = "weather_forecast",
+    title = "Weather Forecast",
+    description = "Forecast for a city on a date (YYYY-MM-DD); asks for anything missing"
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct WeatherForecastTool {
+    pub city: Option<String>,
+    pub date: Option<String>,
+}
+
+// The resume token is client-visible - keep it small, sign it, store nothing
+// sensitive in it. `round` proves the retry belongs to this exchange.
+#[derive(::serde::Deserialize, ::serde::Serialize)]
+struct State {
+    round: u32,
+}
+
+fn codec() -> Result<RequestStateCodec, RpcError> {
+    // 32 random bytes as URL-safe unpadded Base64, e.g.
+    //   export MCP_STATE_KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
+    RequestStateCodec::from_base64_key(&env::var("MCP_STATE_KEY").map_err(|e| {
+        RpcError::internal_error().with_message(format!("MCP_STATE_KEY: {e}"))
+    })?)
+    .map(|c| c.with_max_age(Duration::from_secs(90))) // 30-120 s is typical
+    .map_err(|e| RpcError::internal_error().with_message(e))
+}
+
+/// One elicit form requesting whichever fields are still missing.
+fn ask(city: Option<&String>, date: Option<&String>) -> InputRequests {
+    let mut props = BTreeMap::new();
+    let mut required = Vec::new();
+    if city.is_none() {
+        required.push("city".to_string());
+        props.insert(
+            "city".to_string(),
+            PrimitiveSchemaDefinition::StringSchema(StringSchema::new(
+                Some("Lisbon".into()), // prefilled default a UI can show
+                Some("City to forecast for".into()),
+                None, None, None, None,
+            )),
+        );
+    }
+    if date.is_none() {
+        required.push("date".to_string());
+        props.insert(
+            "date".to_string(),
+            PrimitiveSchemaDefinition::StringSchema(StringSchema::new(
+                Some("2026-09-21".into()),
+                Some("Date in YYYY-MM-DD".into()),
+                None, None, None, None,
+            )),
+        );
+    }
+    let schema = ElicitRequestFormParamsRequestedSchema::new(props, required, None);
+    let elicit = InputRequest::ElicitRequest(ElicitRequest::new(
+        ElicitRequestFormParams::new("I need a little more detail first.".into(), schema).into(),
+    ));
+    let mut requests = BTreeMap::new();
+    requests.insert("forecast_input".to_string(), elicit);
+    InputRequests(requests)
+}
+
+/// The answer the client attached for key `field` inside the elicited form.
+fn elicited(params: &CallToolRequestParams, field: &str) -> Option<String> {
+    let response = params.input_responses.as_ref()?.0.get("forecast_input")?;
+    let InputResponse::ElicitResult(elicit) = response else {
+        return None;
+    };
+    elicit.content.as_ref()?.get(field).and_then(|c| match c {
+        ElicitResultContent::Primitive(ElicitResultContentPrimitive::String(s)) => Some(s.clone()),
+        _ => None,
+    })
+}
+
+struct WeatherHandler;
+
+#[async_trait]
+impl ServerHandler for WeatherHandler {
+    async fn handle_list_tools_request(
+        &self,
+        _params: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ListToolsResult, RpcError> {
+        Ok(ListToolsResult {
+            tools: vec![WeatherForecastTool::tool()],
+            cache_scope: ListToolsResultCacheScope::Private,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+            meta: None,
+            next_cursor: None,
+        })
+    }
+
+    // tools/call ALWAYS dispatches here (the default delegates to the plain
+    // variant) - and only this variant may answer InputRequiredResult or
+    // reject a request with an RpcError.
+    async fn handle_call_tool_request_mrtr(
+        &self,
+        params: CallToolRequestParams,
+        context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ServerResult, RpcError> {
+        if params.name != "weather_forecast" {
+            return Err(CallToolError::unknown_tool(params.name.clone()).into());
+        }
+        if context.client_capabilities.elicitation.is_none() {
+            // This client cannot show a form - tell it what to pass instead.
+            return Ok(CallToolResult::text_content(vec![
+                "Pass city and date as arguments; this client cannot answer questions.".into(),
+            ])
+            .into());
+        }
+        let args: WeatherForecastTool =
+            serde_json::from_value(params.arguments.clone().unwrap_or_default().into())
+                .map_err(CallToolError::new)?;
+        let codec = codec()?;
+
+        // ---- round 1: no answers attached yet -> ask, and sign our progress
+        if params.input_responses.is_none() {
+            return Ok(ServerResult::InputRequiredResult(InputRequiredResult {
+                input_requests: Some(ask(args.city.as_ref(), args.date.as_ref())),
+                request_state: Some(
+                    codec.encode_str(&serde_json::to_string(&State { round: 1 }).map_err(
+                        |e| RpcError::internal_error().with_message(e.to_string()),
+                    )?),
+                ),
+                result_type: "input_required".to_string(),
+                meta: None,
+            }));
+        }
+
+        // ---- round 2+: VERIFY first. Missing, forged, stale (>90 s) or
+        // tampered state is a protocol error - never a wrong forecast.
+        let state: State = params
+            .request_state
+            .as_deref()
+            .and_then(|s| codec.decode_str(s))
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .ok_or_else(|| {
+                RpcError::invalid_params().with_message("requestState failed integrity verification")
+            })?;
+        // eprintln! - stdout is the JSON-RPC channel of a stdio server.
+        eprintln!("resuming round {}", state.round);
+
+        let declined = params.input_responses.as_ref().is_some_and(|r| {
+            r.0.values().any(|response| {
+                matches!(
+                    response,
+                    InputResponse::ElicitResult(e)
+                        if matches!(&e.action, ElicitResultAction::Decline)
+                )
+            })
+        });
+        if declined {
+            return Ok(CallToolResult::text_content(vec!["No forecast without a location.".into()])
+                .into());
+        }
+
+        // Arguments the user already sent win over elicited text; re-check both.
+        let city = args.city.clone().or_else(|| elicited(&params, "city"));
+        let date = args.date.clone().or_else(|| elicited(&params, "date"));
+        match (city, date) {
+            (Some(c), Some(d)) => {
+                // deterministic stand-in for a real forecast API
+                let temp = (c.len() + d.len()) as i32 % 25 + 5;
+                Ok(CallToolResult::text_content(vec![
+                    format!("Forecast for {c} on {d}: {temp} degC, light wind").into(),
+                ])
+                .into())
+            }
+            // still incomplete - one more round, state advanced and re-signed
+            (city, date) => Ok(ServerResult::InputRequiredResult(InputRequiredResult {
+                input_requests: Some(ask(city.as_ref(), date.as_ref())),
+                request_state: Some(
+                    codec.encode_str(&serde_json::to_string(&State {
+                        round: state.round + 1,
+                    })
+                    .map_err(|e| RpcError::internal_error().with_message(e.to_string()))?),
+                ),
+                result_type: "input_required".to_string(),
+                meta: None,
+            })),
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> SdkResult<()> {
+    let server_details = ServerDetails {
+        server_info: Implementation {
+            name: "weather-mcp".into(),
+            version: "0.1.0".into(),
+            title: None,
+            description: None,
+            icons: vec![],
+            website_url: None,
+        },
+        capabilities: ServerCapabilities {
+            tools: Some(ServerCapabilitiesTools { list_changed: None }),
+            ..Default::default()
+        },
+        instructions: None,
+        meta: None,
+    };
+    let transport = StdioTransport::new(TransportOptions::default())?;
+    let server = server_runtime::create_server(McpServerOptions {
+        server_details,
+        transport,
+        handler: WeatherHandler.to_mcp_server_handler(),
+        message_observer: None,
+    });
+    server.start().await
+}
+```
+
+`RequestStateCodec::encode_str` returns the `base64url(payload).base64url(hmac)` token that goes into `request_state` - it is *not* encryption; the client sees the payload (base64-decode it yourself), so it must survive disclosure. Three protocol facts make this a correct MRTR server, not just a demo:
+
+- `InputRequiredResult` may only ride on **`tools/call`, `prompts/get`, and `resources/read`** - the server runtime rejects it anywhere else (`"InputRequiredResult not allowed for this method"`).
+- The `resultType` field is strictly validated client-side: exactly `"complete"` or `"input_required"`, and an `InputRequiredResult` with no `inputRequests` aborts.
+- The retry is a **complete request** - original arguments plus `inputResponses` plus the echoed `requestState`. The state is how the server correlates rounds; the runtime does not carry it for you in any other way.
+
+## Client A - let the runtime drive
+
+`ClientRuntime::call_tool` is the auto-driver: each embedded input request goes to your `ClientHandler::handle_elicit_request`, the answers plus the echoed `requestState` are packaged, and the request is re-issued - up to **10 rounds, 30 seconds per round**, over which you get `MRTR: exceeded maximum rounds (10)`. The handler below answers any string field with its schema default (the conformance client's trick), so the whole exchange happens inside one `await`:
+
+```rust
+// in your ClientHandler impl:
+// std::result::Result because rust_mcp_sdk::schema::* shadows `Result`.
+async fn handle_elicit_request(
+    &self,
+    params: ElicitRequestParams,
+    _runtime: &dyn McpClient,
+) -> std::result::Result<ElicitResult, RpcError> {
+    let ElicitRequestParams::FormParams(form) = params else {
+        return Ok(ElicitResult { action: ElicitResultAction::Accept, content: None });
+    };
+    let mut content = BTreeMap::new();
+    for (field, schema) in &form.requested_schema.properties {
+        if let PrimitiveSchemaDefinition::StringSchema(s) = schema {
+            if let Some(default) = &s.default {
+                content.insert(
+                    field.clone(),
+                    ElicitResultContent::Primitive(ElicitResultContentPrimitive::String(default.clone())),
+                );
+            }
+        }
+    }
+    Ok(ElicitResult { action: ElicitResultAction::Accept, content: Some(content) })
+}
+```
+
+```rust
+// call site - note the empty arguments: the form fills the gaps:
+// (and note the client must advertise elicitation, or the server never asks:
+//  capabilities: ClientCapabilities {
+//      elicitation: Some(ClientElicitation::default()),
+//      ..Default::default()
+//  })
+let result = client
+    .call_tool(CallToolRequestParams::new("weather_forecast", RequestMetaObject::default()))
+    .await?;
+println!("{}", result.content.first().unwrap().as_text_content()?.text);
+// -> Forecast for Lisbon on 2026-09-21: 21 degC, light wind
+```
+
+The elicit handler fires *only* while a driver round is in flight - that is where real UI/prompt code lives. `request_tool_call`, `request_prompt`, and `read_resource` behave the same way.
+
+## Client B - drive the rounds yourself
+
+For approval flows, per-round budgets, or answers that aren't defaults, use the `_once` variants and your own bound (mirroring the runtime's caps):
+
+```rust
+let mut params = CallToolRequestParams::new("weather_forecast", RequestMetaObject::default())
+    .with_arguments(serde_json::json!({ "city": "Tokyo" }).as_object().unwrap().clone());
+
+for round in 0..4 {
+    params = match client.request_tool_call_once(params.clone()).await? {
+        ServerResult::CallToolResult(done) => {
+            println!("round {round}: {}", done.content.first().unwrap().as_text_content()?.text);
+            break;
+        }
+        ServerResult::InputRequiredResult(pending) => {
+            // round 1 elicited only `date` - city came in as an argument
+            let mut responses = InputResponses(BTreeMap::new());
+            for (key, req) in pending.input_requests.map(|r| r.0).unwrap_or_default() {
+                let InputRequest::ElicitRequest(_) = req else { continue };
+                responses.0.insert(
+                    key,
+                    InputResponse::ElicitResult(ElicitResult {
+                        action: ElicitResultAction::Accept,
+                        content: Some(BTreeMap::from([(
+                            "date".to_string(),
+                            ElicitResultContent::Primitive(ElicitResultContentPrimitive::String(
+                                "2026-10-01".into(),
+                            )),
+                        )])),
+                    }),
+                );
+            }
+            // requestState travels back UNCHANGED - it is the server's token:
+            let mut retry = params.clone().with_input_responses(responses);
+            if let Some(state) = pending.request_state {
+                retry = retry.with_request_state(state);
+            }
+            retry
+        }
+        other => Err(RpcError::internal_error().with_message(format!("unexpected {other:?}")))?,
+    };
+}
+// -> round 1: Forecast for Tokyo on 2026-10-01: 20 degC, light wind
+```
+
+Tamper-proofing proof: run the exchange, then retry by hand with one character flipped in the `request_state` string - the server answers `invalid_params` / "requestState failed integrity verification", not a forecast. And the [MCP Inspector](/docs/deployment/mcp-inspector) shows the same loop: its client implements the auto-driver, so calling `weather_forecast` with empty arguments pops a form.
+
+## Security: requestState is untrusted data
+
+Everything in `requestState` went out to a client and *came back* - treat it like a JWT from someone else's app:
+
+1. **Never read it as truth.** Re-validate the answers in `inputResponses` against your business rules; the state is a progress cookie, not authority.
+2. **Sign it.** `RequestStateCodec` is HMAC-SHA256 with constant-time verification; `decode` returns `None` for anything not minted by your key - which is why the `None` path above is a protocol error, not a fallback.
+3. **Bound its life.** `with_max_age` prepends a timestamp checked on decode; 30-120 s fits human-paced forms, longer windows invite replay of an old round (a stale "user already confirmed").
+4. **Rotate the key per process**, from a secrets manager, never the repo: `from_base64_key` wants 32 random URL-safe-Base64 bytes. A leaked key lets an attacker mint valid states - forge consent in a confirm-before-write flow.
+5. **Bind context in the payload** (a hash of the caller from `RequestContext`, an exchange nonce) when rounds cross requests - the codec signs bytes, not meanings. Anything multi-user or long-lived belongs in *your* store, not in the blob: size there costs every retry a fatter POST.
+
+## Related pages
+
+- [MRTR (Server)](/docs/servers/mrtr)
+- [Elicitation (Server)](/docs/servers/elicitation)
+- [MRTR Retry Loop (Client)](/docs/clients/mrtr-retry-loop)
+- [Client Elicitation](/docs/clients/elicitation)
+- [Error Codes](/docs/core-concepts/error-codes)
+- [Build Your First MCP Client](/docs/tutorials/build-your-first-mcp-client)

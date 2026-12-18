@@ -1,0 +1,60 @@
+---
+id: middleware
+title: HTTP Middleware
+description: The SDK Middleware trait in mcp_http — auth, CORS, DNS-rebinding, logging — and how it composes with Axum and Actix layers
+---
+
+An MCP HTTP server has two middleware layers, and they do different jobs:
+
+- **Framework layers** (`tower`/`tower-http` on Axum, `Middleware` on Actix) wrap the whole listener — compression, tracing, CORS for your browser traffic. In turnkey mode you don't own this router; in [BYO mode](/docs/http-backends/byo-server) you compose them as usual.
+- **SDK middlewares** (`rust_mcp_sdk::mcp_http::middleware`) wrap only the MCP request pipeline: they run before the [protocol gates](/docs/http-backends/http-mounting) and see an `http::Request<&str>` plus the shared state.
+
+## The trait
+
+```rust
+#[async_trait::async_trait]
+pub trait Middleware: Send + Sync + 'static {
+    async fn handle<'req>(
+        &self,
+        req: http::Request<&'req str>,
+        state: Arc<McpAppState>,
+        next: MiddlewareNext<'req>,
+    ) -> McpHttpResult<http::Response<GenericBody>>;
+}
+```
+
+A middleware inspects or mutates the request, calls `next(req, state).await`, post-processes the response — or short-circuits by returning a response of its own.
+
+### Ordering
+
+Middlewares are supplied as a `Vec` and composed so that **the first registered sees each request first and each response last**. Turnkey servers register DNS protection before auth, so a hostile `Host` header is rejected before any token is parsed.
+
+## What ships with the SDK
+
+| Middleware | Behavior | Installed automatically? |
+|---|---|---|
+| `DnsRebindProtector` | `Host`/`Origin` allowlists, else `403` | Yes — when `dns_rebinding` protection is on |
+| `AuthMiddleware` | Bearer-token verification via `AuthProvider`; `401` + `WWW-Authenticate`, `403` on insufficient scope | Yes — when `auth` is set |
+| `CorsMiddleware` | Full preflight: `OPTIONS` + `Access-Control-Request-Method` → `204` with the negotiated `Access-Control-*` headers; `CorsConfig` covers origins (`Any`/`List`/`Echo`), methods, headers, credentials, `max_age`, expose-headers | No — add it yourself |
+| `LoggingMiddleware` | Minimal example implementation for inspiration (prints URI/status) | No |
+
+For a turnkey server the usual answer to CORS is to switch to BYO mode (or run CORS at a proxy), because `create_axum_server` gives you no hook to add SDK middlewares — `McpHttpHandler::add_middleware` exists for the handler you own:
+
+```rust
+let mut http_handler = McpHttpHandler::new(None, vec![], None);
+http_handler.add_middleware(CorsMiddleware::permissive());
+http_handler.add_middleware(DnsRebindProtector::new(
+    Some(vec!["mcp.example.com".into()]),
+    Some(vec!["https://console.example.com".into()]),
+));
+```
+
+In BYO/custom mode **nothing is auto-installed**: `McpHttpHandler::new(auth, middlewares, health_handler)` takes the exact chain, so pass `DnsRebindProtector` and `AuthMiddleware` explicitly there. Note that `handle_health` deliberately bypasses the chain — probes stay cheap — and auth-provider routes are dispatched with an empty middleware list.
+
+## Related pages
+
+- [HTTP Backends Overview](/docs/http-backends/overview)
+- [DNS Rebinding Protection](/docs/http-backends/dns-rebinding)
+- [BYO Server](/docs/http-backends/byo-server)
+- [HTTP Mounting and Status Codes](/docs/http-backends/http-mounting)
+- [Auth Overview](/docs/auth/overview)

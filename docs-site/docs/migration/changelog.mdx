@@ -4,31 +4,43 @@ title: Changelog
 description: Release history for rust-mcp-sdk
 ---
 
-## 1.0.0
+The authoritative, release-please generated log is [CHANGELOG.md](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/CHANGELOG.md); per-version notes with assets are on the [GitHub releases page](https://github.com/rust-mcp-stack/rust-mcp-sdk/releases).
 
-- First stable release
-- All crates at v1.0.0
-- 100% MCP conformance (40/40 server, 254/254 client)
-- Protocol 2025-11-25
-- Typo fixes in public API (breaking renames - old names removed, update call sites)
-- Dead code removal
-- CI hardening
-- Handler traits remain open
+## 2.0.0 (2026-08-27)
 
-## 0.10.x
+- MCP **2026-07-28** stateless protocol: no initialize handshake, ping, batching, sessions, SSE resumability or tasks
+- `server/discover`, MRTR (`InputRequiredResult` / `requestState`), `subscriptions/listen`
+- Caching + pagination directives on results (SEP-2549), SEP-2243 header validation
+- Auth hardening: SEP-2352 issuer-bound credentials, SEP-2468/RFC 9207 issuer checks
+- Conformance 110/110 server, 440/440 client on `--spec-version 2026-07-28`
+- `rust-mcp-schema` split into its own crate/repo (2.0.x)
+- Upgrade with the [v1 to v2 guide](/docs/migration/v1-to-v2)
 
-- Pre-release versions leading to 1.0.0
-- Streamable HTTP transport
-- OAuth authentication framework
-- MCP Tasks support
-- Message Observer pattern
-- DNS rebinding protection
+## 1.x (2026-07-25+)
 
-## 0.9.x
+- 1.0.0: first stable release, all crates together, MCP 2025-11-25, 100% conformance; 1.0.1: documentation fixes; 1.1.0: macro improvements (`mcp_prompt`, `mcp_resource`)
+- Now [LTS on `release-1.x`](/docs/migration/lts-1x-policy): security fixes only
 
-- Initial releases
-- Stdio transport
-- ServerHandler / ClientHandler traits
-- Basic tool and resource support
+## 0.x history
 
-See the full changelog in the [GitHub releases](https://github.com/rust-mcp-stack/rust-mcp-sdk/releases).
+- 0.10.0: Streamable HTTP transport, OAuth framework, tasks support, message observer, DNS rebinding protection, Axum extracted into `rust-mcp-axum`
+- 0.9.0: `McpObserver`, health checks, deterministic schema serialization
+- 0.x line: initial releases - stdio transport, `ServerHandler` / `ClientHandler` traits
+
+## Release process
+
+Releases are cut automatically by [release-please](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/.github/workflows/release-pr.yml): conventional commits accumulate into a release PR, and merging it publishes the version, tags it, and updates this CHANGELOG. Documentation is versioned by major line (see the version dropdown): the 2.x bundle tracks the current guides, while 1.x keeps the guides written for MCP 2025-11-25.
+
+## Where to look next
+
+- Feature-level breaking changes: [v1 to v2 migration guide](/docs/migration/v1-to-v2)
+- What did not survive to v2 at all: [Removed Features](/docs/migration/removed-features)
+- Support window per line: [1.x LTS Policy](/docs/migration/lts-1x-policy)
+
+The 1.x documentation snapshot keeps full guides for the pre-2.0 protocol: [1.x docs](https://rust-mcp-stack.github.io/rust-mcp-sdk/docs/1.x/migration/overview).
+
+## Related pages
+
+- [What's New in v2.0.0](/docs/migration/whats-new)
+- [v1.x to v2.0.0 Migration Guide](/docs/migration/v1-to-v2)
+- [1.x LTS Policy](/docs/migration/lts-1x-policy)

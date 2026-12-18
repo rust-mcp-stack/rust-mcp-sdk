@@ -46,9 +46,9 @@ Drop-in providers for common identity platforms - no need to build an `AuthProvi
 
 | Provider | Module | Docs |
 |----------|--------|------|
-| **Keycloak** | `auth_provider::keycloak` | [Keycloak](/docs/auth/providers/keycloak) |
-| **WorkOS AuthKit** | `auth_provider::work_os` | [WorkOS](/docs/auth/providers/workos) |
-| **Scalekit** | `auth_provider::scalekit` | [Scalekit](/docs/auth/providers/scalekit) |
+| **Keycloak** | `auth_provider::keycloak` | [Keycloak](/docs/1.x/auth/providers/keycloak) |
+| **WorkOS AuthKit** | `auth_provider::work_os` | [WorkOS](/docs/1.x/auth/providers/workos) |
+| **Scalekit** | `auth_provider::scalekit` | [Scalekit](/docs/1.x/auth/providers/scalekit) |
 
 Each provider is a standalone `AuthProvider` implementation for MCP servers. They share the same building blocks from `rust_mcp_sdk` - `AuthMetadataBuilder` for discovery metadata and `GenericOauthTokenVerifier` for token verification - but none of them wraps `RemoteAuthProvider`, issues tokens, or performs registration. Token issuance and refresh always happen at the external identity provider; the providers here serve the OAuth discovery endpoints and verify incoming bearer tokens.
 
@@ -67,7 +67,7 @@ let verifier = GenericOauthTokenVerifier::new(TokenVerifierOptions {
 })?;
 ```
 
-See [Token Verification](/docs/auth/server-auth/token-verification) for details.
+See [Token Verification](/docs/1.x/auth/server-auth/token-verification) for details.
 
 ## Coming Soon
 

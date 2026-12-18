@@ -1,18 +1,39 @@
 ---
 id: overview
 title: Transport Overview
-description: MCP transport options
+description: How MCP messages move between client and server on 2026-07-28 — stdio, Streamable HTTP, and the legacy SSE transport
 ---
 
-rust-mcp-sdk supports three transport protocols:
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
 
-| Transport | Use Case |
-|-----------|----------|
-| **Stdio** | Local subprocess - server runs as a child process |
-| **Streamable HTTP** | Remote HTTP - modern, streaming, SSE-free |
-| **SSE** | Backward-compatible legacy SSE transport |
+# Transport Overview
 
-## TransportOptions
+A transport carries JSON-RPC messages; it does not interpret them. On protocol **2026-07-28** the wire is completely **stateless**: every request is a self-contained unit that declares its own protocol version and client capabilities in `params._meta`, and the server keeps no connection state between one request and the next. That single fact shapes all three transports the SDK ships.
+
+All three live in the `rust-mcp-transport` crate (`2.x`) and are re-exported from `rust-mcp-sdk`. They are gated by the Cargo features `stdio`, `streamable-http` and `sse`, all of which are on by default.
+
+## The three transports
+
+| Transport | Direction | Use it when |
+|---|---|---|
+| **stdio** | local, one client ↔ one child process | Claude Desktop, MCP Inspector, embedded tools |
+| **Streamable HTTP** | remote, POST-only | everything networked — the recommended remote transport |
+| **SSE (legacy)** | remote | only for talking to pre-2026 servers; server-side receive path returns `410 Gone` |
+
+<Tabs groupId="transport">
+<TabItem value="stdio" label="Stdio" default>
+
+Newline-delimited JSON-RPC over the child process's stdin/stdout. No ports, no URLs, no session — process lifetime *is* the connection. The client spawns the server; the server just reads its own stdin.
+
+```rust
+use rust_mcp_sdk::{StdioTransport, TransportOptions};
+
+// server side
+let transport = StdioTransport::new(TransportOptions::default())?;
+```
+
+`TransportOptions` controls request timeout, message/frame size, and the inbound channel buffer:
 
 ```rust
 pub struct TransportOptions {
@@ -26,3 +47,55 @@ pub struct TransportOptions {
     pub channel_capacity: usize,
 }
 ```
+
+Best for local integrations and tests. Details: [Stdio](/docs/transports/stdio).
+
+</TabItem>
+<TabItem value="http" label="Streamable HTTP (recommended)">
+
+One endpoint, one method: `POST /mcp`. The request body is a single JSON-RPC message and the response is that message's reply — either as `application/json` or as an SSE body scoped to the one request. `GET` and `DELETE` on the same path return `405`, because there is no server→client stream and no session to terminate.
+
+```rust
+let server = rust_mcp_axum::create_axum_server(
+    server_details,
+    handler.to_mcp_server_handler(),
+    rust_mcp_axum::AxumServerOptions {
+        host: "127.0.0.1".to_string(),
+        ..Default::default()
+    },
+);
+server.start().await?;
+```
+
+Because nothing is stored between requests, any instance can serve any request — see [Streamable HTTP](/docs/transports/streamable-http).
+
+</TabItem>
+<TabItem value="sse" label="SSE (legacy)">
+
+The 2024/2025-era HTTP+SSE transport: a long-lived `GET /sse` stream paired with a `POST /messages?sessionId=…` receive path. The SDK still *serves* `GET /sse`, but `POST /messages` is answered with `410 Gone`, and `ClientSseTransport` remains for connecting to older third-party servers. Read [SSE Legacy](/docs/transports/sse-legacy) before relying on it.
+
+</TabItem>
+</Tabs>
+
+## Headers carry the protocol
+
+Streamable HTTP mirrors the JSON-RPC body into HTTP headers so intermediaries can route without parsing:
+
+- `MCP-Protocol-Version` — the version in use. Requests with no header are accepted at the header gate; a *non-empty* header must be a printable version string, and actual support is decided by the `_meta` gate.
+- `Mcp-Method` (SEP-2243) — must equal the body's `method`.
+- `Mcp-Name` (SEP-2243) — must equal `params.name` / `params.uri` for requests that target a specific tool, prompt or resource.
+
+On the body side, `params._meta` must carry `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` on every request. The server validates header and `_meta` against each other and rejects disagreements with `-32020`, and unknown versions with `-32022`. The order of these gates matters and is fixed: Accept/Content-Type → `MCP-Protocol-Version` header → `_meta` stateless validation → SEP-2243 headers. See [Request Lifecycle](/docs/core-concepts/request-lifecycle) and [Header Validation](/docs/servers/header-validation).
+
+## Not part of this protocol
+
+This protocol has no: `initialize` handshake, `ping`, batching, sessions or `Mcp-Session-Id`, `GET`/`DELETE` on `/mcp`, tasks, or SSE resumability with `Last-Event-ID`. There is no `EventStore` or `SessionStore` to configure. If you are upgrading, see [Removed Features](/docs/migration/removed-features).
+
+## Related pages
+
+- [Stdio Transport](/docs/transports/stdio)
+- [Streamable HTTP Transport](/docs/transports/streamable-http)
+- [Legacy SSE Transport](/docs/transports/sse-legacy)
+- [Client Transports](/docs/transports/client-transports)
+- [Cancelling Requests](/docs/transports/cancellation)
+- [Transports (core concept)](/docs/core-concepts/transports)

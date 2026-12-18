@@ -1,0 +1,229 @@
+---
+title: Add a Resource
+description: Expose readable data from your demo MCP server - static resources, URI templates, and the v2 caching fields on read results
+---
+
+# Add a Resource
+
+Tools are things the model *does*; resources are things the model *reads*. In this page we extend the `hello-mcp` server from the [Quickstart](/docs/getting-started/quickstart) with a static resource (the server's canonical greeting) and a URI template (the same greeting in any language). The patterns mirror the repository's [`examples/common/resources.rs`](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-sdk/examples/common/resources.rs).
+
+All three pieces of a resource surface use the same v2 shape: a list of what exists (`resources/list`), a list of the URL patterns (`resources/templates/list`), and reads that return the `ServerResult` union with the new **cache fields** - `result_type`, `ttl_ms`, `cache_scope` (SEP-2549) - that every read and list result now carries.
+
+## Static resources with `mcp_resource`
+
+Like tools, a resource is declared as a struct; the `#[mcp_resource]` macro generates the `Resource` metadata, a `RESOURCE_URI` constant usable in match arms, `resource_uri()` and `resource_mime_type()`:
+
+```rust title="src/resources.rs"
+use rust_mcp_sdk::{
+    macros::mcp_resource,
+    schema::{ReadResourceResult, ReadResourceResultCacheScope, TextResourceContents},
+};
+
+#[mcp_resource(
+    name = "greeting",
+    title = "Server Greeting",
+    description = "The canonical greeting text served by hello-mcp",
+    mime_type = "text/plain",
+    uri = "hello://greeting"
+)]
+pub struct GreetingResource {}
+
+impl GreetingResource {
+    pub async fn get_resource() -> Result<ReadResourceResult, rust_mcp_sdk::schema::RpcError> {
+        Ok(ReadResourceResult {
+            contents: vec![TextResourceContents {
+                text: "Hello from Rust MCP SDK!".to_string(),
+                uri: Self::resource_uri().to_string(),
+                mime_type: Some("text/plain".to_string()),
+                meta: None,
+            }
+            .into()],
+            // highlight-start
+            // v2 read results (SEP-2549): what kind of result, how long it
+            // may be cached, and whether caching may cross users.
+            cache_scope: ReadResourceResultCacheScope::Public,
+            result_type: "complete".to_string(),
+            ttl_ms: 3_600_000,
+            // highlight-end
+            meta: None,
+        })
+    }
+}
+```
+
+`ttl_ms: 3_600_000` tells a conforming client it may reuse this response for an hour; `cache_scope: Public` says the content is not user-specific, so shared caches may serve it across authorization contexts. Use `Private` for anything personalized, and `0` when the value should be considered immediately stale.
+
+Binary data works the same way through `BlobResourceContents` - base64-encode the bytes into the `blob` field and set an image MIME type.
+
+## Resource templates with `mcp_resource_template`
+
+A template advertises a URL *pattern*; the client fills in variables. `hello://greeting/{language}` turns each supported language into an addressable resource:
+
+```rust title="src/resources.rs" (continued)
+use rust_mcp_sdk::macros::mcp_resource_template;
+
+#[mcp_resource_template(
+    name = "greeting-language",
+    title = "Localized Greeting",
+    description = "The greeting translated into a chosen language",
+    mime_type = "text/plain",
+    uri_template = "hello://greeting/{language}"
+)]
+pub struct LocalizedGreetingResource {}
+
+impl LocalizedGreetingResource {
+    pub fn matches_url(uri: &str) -> bool {
+        uri.starts_with("hello://greeting/")
+    }
+
+    pub async fn get_resource(uri: &str) -> Result<ReadResourceResult, rust_mcp_sdk::schema::RpcError> {
+        let language = uri.trim_start_matches("hello://greeting/");
+        let text = match language {
+            "fr" => "Bonjour depuis Rust MCP SDK !",
+            "de" => "Hallo von Rust MCP SDK!",
+            "es" => "¡Hola desde Rust MCP SDK!",
+            other => {
+                return Err(rust_mcp_sdk::schema::RpcError::invalid_params()
+                    .with_message(format!("Unsupported language: {other}")))
+            }
+        };
+        Ok(ReadResourceResult {
+            contents: vec![TextResourceContents {
+                text: text.to_string(),
+                uri: uri.to_string(),
+                mime_type: Some("text/plain".to_string()),
+                meta: None,
+            }
+            .into()],
+            cache_scope: ReadResourceResultCacheScope::Public,
+            result_type: "complete".to_string(),
+            ttl_ms: 3_600_000,
+            meta: None,
+        })
+    }
+}
+```
+
+:::tip
+For anything a client could get wrong, advertise argument autocompletion: implement `handle_complete_request` and match on the template variable (`language` here). The [Completion (Autocomplete)](/docs/servers/completions) page covers the full flow.
+:::
+
+## Wiring the handlers
+
+Resources need three handler overrides and a capability declaration. Note that `handle_read_resource_request` returns `Result<ServerResult, RpcError>` in v2 - exactly the re-shaped return types [Add a Tool](/docs/getting-started/add-a-tool) showed for tools. The `.map(ServerResult::from)` on each helper converts a concrete `ReadResourceResult` into the union:
+
+```rust title="src/handler.rs" (continued)
+use crate::resources::{GreetingResource, LocalizedGreetingResource};
+use rust_mcp_sdk::schema::{
+    ListResourceTemplatesResult, ListResourceTemplatesResultCacheScope, ListResourcesResult,
+    ListResourcesResultCacheScope, ReadResourceRequestParams, ServerResult,
+};
+
+#[async_trait]
+impl ServerHandler for HelloMcpHandler {
+    // ... existing handle_list_tools_request / handle_call_tool_request ...
+
+    async fn handle_list_resources_request(
+        &self,
+        _params: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ListResourcesResult, RpcError> {
+        Ok(ListResourcesResult {
+            resources: vec![GreetingResource::resource()],
+            cache_scope: ListResourcesResultCacheScope::Private,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+            meta: None,
+            next_cursor: None,
+        })
+    }
+
+    async fn handle_list_resource_templates_request(
+        &self,
+        _params: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ListResourceTemplatesResult, RpcError> {
+        Ok(ListResourceTemplatesResult {
+            resource_templates: vec![LocalizedGreetingResource::resource_template()],
+            cache_scope: ListResourceTemplatesResultCacheScope::Private,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+            meta: None,
+            next_cursor: None,
+        })
+    }
+
+    async fn handle_read_resource_request(
+        &self,
+        params: ReadResourceRequestParams,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ServerResult, RpcError> {
+        if GreetingResource::RESOURCE_URI == params.uri {
+            return GreetingResource::get_resource().await.map(ServerResult::from);
+        }
+        if LocalizedGreetingResource::matches_url(&params.uri) {
+            return LocalizedGreetingResource::get_resource(&params.uri)
+                .await
+                .map(ServerResult::from);
+        }
+        Err(RpcError::invalid_request()
+            .with_message(format!("No resource was found for '{}'.", params.uri)))
+    }
+}
+```
+
+Declare the capability in `main.rs` so discovery reports it:
+
+```rust
+capabilities: ServerCapabilities {
+    tools: Some(ServerCapabilitiesTools { list_changed: Some(true) }),
+    resources: Some(ServerCapabilitiesResources { list_changed: None, subscribe: None }),
+    ..Default::default()
+},
+```
+
+## Embedding a resource in a tool result
+
+Resources and tools compose: a tool can hand back a resource as content, via the explicit `EmbeddedResourceResource` variant:
+
+```rust
+use rust_mcp_sdk::schema::{
+    ContentBlock, EmbeddedResourceResource, TextResourceContents,
+};
+
+let block = ContentBlock::embedded_resource(
+    EmbeddedResourceResource::TextResourceContents(
+        TextResourceContents::new("Hello from Rust MCP SDK!", "hello://greeting")
+            .with_mime_type("text/plain".to_string()),
+    ),
+);
+```
+
+Pass `vec![block]` into a `CallToolResult`'s content and the client renders it as a resource attachment - useful when a tool computes data you also want addressable by URI.
+
+## When resources change
+
+The `subscribe: None` flag above is a hint that your server does not offer per-resource update streams; `list_changed: Some(true)` promises list-changed notifications instead. When a resource's content genuinely evolves (a config file, a status page), v2 delivers updates through a single long-lived `subscriptions/listen` stream rather than one subscription request per URI - the client runtime method `request_subscriptions_listen` registers the filters, and `notify_resource_updated` pushes the change. That machinery is covered in [Subscriptions](/docs/servers/subscriptions) and [Caching & Subscriptions](/docs/tutorials/caching-and-subscriptions); for a hello-world server, plain re-reads within the `ttl_ms` window are all you need.
+
+## Try it
+
+```bash
+cargo build --release
+npx -y @modelcontextprotocol/inspector@latest ./target/release/hello-mcp
+```
+
+In the Inspector's **Resources** tab you will now see `hello://greeting` listed, `hello://greeting/{language}` under resource templates, and reading either returns plain text with the caching metadata attached.
+
+![Resources in MCP Inspector](/img/examples/rust-mcp-resources.gif)
+
+## Related pages
+
+- [Add a Tool](/docs/getting-started/add-a-tool)
+- [Add a Prompt](/docs/getting-started/add-a-prompt)
+- [Resources (Servers)](/docs/servers/resources)
+- [Response Caching](/docs/servers/response-caching)
+- [The `mcp_resource` Macro](/docs/macros/mcp-resource)
+- [Caching & Subscriptions Tutorial](/docs/tutorials/caching-and-subscriptions)

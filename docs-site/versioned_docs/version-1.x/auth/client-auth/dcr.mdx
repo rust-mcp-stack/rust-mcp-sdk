@@ -30,4 +30,4 @@ if let Some(secret) = registration.client_secret {
 
 ## Server compatibility
 
-DCR is driven entirely by the authorization-server metadata, so it works against any RFC 7591-compliant authorization server - whether it sits behind a [`RemoteAuthProvider`](/docs/auth/server-auth/remote-auth-provider), Keycloak, WorkOS AuthKit, Scalekit, or anything else that advertises a `registration_endpoint`. Servers without one will fail registration with a clear error.
+DCR is driven entirely by the authorization-server metadata, so it works against any RFC 7591-compliant authorization server - whether it sits behind a [`RemoteAuthProvider`](/docs/1.x/auth/server-auth/remote-auth-provider), Keycloak, WorkOS AuthKit, Scalekit, or anything else that advertises a `registration_endpoint`. Servers without one will fail registration with a clear error.

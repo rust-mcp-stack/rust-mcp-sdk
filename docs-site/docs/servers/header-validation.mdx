@@ -1,0 +1,67 @@
+---
+id: header-validation
+title: HTTP Header Validation
+description: SEP-2243 — Mcp-Method and Mcp-Name headers, x-mcp-header parameter mirroring, and -32020 header-mismatch handling for stateless POSTs.
+---
+
+Stateless HTTP MCP puts every request in its own POST, so intermediaries (gateways, load balancers,
+rate limiters, authz policies) can no longer route on a session. SEP-2243 standardizes request
+*headers* that mirror the JSON-RPC body so those components can act without parsing it. The SDK's
+HTTP layer validates the headers against the body on every stateless POST — a mismatch is a
+protocol error, not a hint.
+
+## Standard headers
+
+| Header | Required | Must equal |
+| --- | --- | --- |
+| `Mcp-Method` | yes (all stateless requests) | the JSON-RPC `method`, e.g. `tools/call` |
+| `Mcp-Name` | for `tools/call`, `prompts/get` (`params.name`) and `resources/read` (`params.uri`) | the target name/URI |
+
+Constants live in `crates/rust-mcp-transport/src/constants.rs` (`MCP_METHOD_HEADER`,
+`MCP_NAME_HEADER`). Validation happens in `validate_standard_headers` in
+`crates/rust-mcp-sdk/src/mcp_http/http_utils.rs`: missing/mismatched standard headers are rejected
+with HTTP 400 and JSON-RPC error code `-32020` (`HEADER_MISMATCH`).
+
+## Custom parameter headers (`x-mcp-header`)
+
+A tool can mark a primitive argument for header transport by annotating its JSON schema:
+
+```json
+{
+  "name": {
+    "type": "string",
+    "x-mcp-header": "Mcp-Param-Name"
+  }
+}
+```
+
+Clients then mirror the value into `Mcp-Param-Name: ...`. On the server,
+`crates/rust-mcp-sdk/src/tool_param_headers.rs` parses annotations from your `Tool` definitions
+(`annotations_for_tool`), enforces the spec's rules (primitive parameters only, unique names
+case-insensitively, visible ASCII header values; the base64 `=?...?=` wrapper is accepted for
+non-ASCII), and wires the default `tool_header_annotations` hook into
+[`ServerHandler`](/docs/servers/server-handler). The HTTP layer rejects `Mcp-Param-*` headers that
+don't match the body with `-32020` as well, and never trusts a header-only value — the body remains
+the source of truth for your handler.
+
+:::tip
+Override `tool_header_annotations` with `annotations_for_tool(&tool)` inside your handler when tools
+are created dynamically, so the server-side validator knows which mirrors to expect.
+:::
+
+## Headers and request validity
+
+The same validation path also checks `_meta`: stateless requests must declare
+`_meta.io.modelcontextprotocol/protocolVersion` and `clientCapabilities` (missing → `-32602`),
+and an `MCP-Protocol-Version` header that disagrees with `_meta` — or names an unsupported version —
+is rejected (`-32020` / `-32022`). And because HTTP now accepts unauthenticated POSTs, bind the
+listener defensively and validate `Host`/`Origin`: see
+[DNS Rebinding Protection](/docs/http-backends/dns-rebinding).
+
+## Related pages
+
+- [Servers Overview](/docs/servers/overview)
+- [Tools](/docs/servers/tools)
+- [Request Context](/docs/servers/request-context)
+- [DNS Rebinding Protection](/docs/http-backends/dns-rebinding)
+- [Discovery](/docs/servers/discovery)

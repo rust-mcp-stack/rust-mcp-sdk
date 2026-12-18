@@ -1,17 +1,13 @@
 ---
-id: quickstart
 title: Quickstart
-description: Build and run your first MCP server in about 10 minutes
+description: Build and run your first stateless MCP server over stdio in about 10 minutes, and test it with the MCP Inspector
 ---
-
-import Tabs from '@theme/Tabs';
-import TabItem from '@theme/TabItem';
 
 # Quickstart
 
-By the end of this guide you'll have a working MCP server with one mcp tool : `say_hello`, running locally and tested with the MCP Inspector.
+By the end of this page you will have a working, **stateless** MCP server exposing one tool - `say_hello` - speaking protocol **2026-07-28** over stdio. You will test it with the MCP Inspector and with a tiny Rust client. Every later page in this section adds to this same `hello-mcp` project.
 
-**Prerequisites:** [the SDK installed](/docs/getting-started/installation) (Rust 1.80+).
+**Prerequisites:** [the SDK installed](/docs/getting-started/installation) (Rust 1.89+).
 
 ## Step 1 - Create the project
 
@@ -19,400 +15,248 @@ By the end of this guide you'll have a working MCP server with one mcp tool : `s
 cargo new hello-mcp && cd hello-mcp
 ```
 
-## Step 2 - Add dependencies
+Add the dependencies from the [Installation page](/docs/getting-started/installation) to `Cargo.toml`:
 
-```bash
-cargo add rust-mcp-sdk@1 async-trait serde serde_json tokio
+```toml title="Cargo.toml"
+[package]
+name = "hello-mcp"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rust-mcp-sdk = "2.0.0"
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-## Step 3: Define the `say_hello` tool
-Create a new module in the project named `tools.rs` and define the `say_hello` tool within it.  
-The `mcp_tool` and `JsonSchema` macros provided by the [rust-mcp-macros](https://crates.io/crates/rust-mcp-macros) crate make it straightforward to turn a simple Rust struct into a fully compliant MCP tool.
+## Step 2 - Write the server
 
-```rust title="src/tools.rs"
-use rust_mcp_sdk::schema::{CallToolResult, TextContent, schema_utils::CallToolError};
-use rust_mcp_sdk::macros::{JsonSchema, mcp_tool};
+Replace `src/main.rs` with the complete program below. It mirrors [`quick-start-server-stdio.rs`](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-sdk/examples/quick-start-server-stdio.rs) in the repository:
 
-#[mcp_tool(
-    name = "say_hello",
-    description = "Accepts a person's name and says a personalized \"Hello\" to that person",
-    icons = [
-        (src = "https://raw.githubusercontent.com/rust-mcp-stack/rust-mcp-sdk/main/assets/hello_icon.png", mime_type = "image/png", sizes = ["128x128"]),
-    ]
-)]
-#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
-pub struct SayHelloTool {
-    /// The name of the person to greet with a "Hello".
-    name: String,
-}
-
-impl SayHelloTool {
-    pub fn call_tool(&self) -> Result<CallToolResult, CallToolError> {
-        let hello_message = format!("Hello, {}!", self.name);
-        Ok(CallToolResult::text_content(vec![TextContent::from(
-            hello_message,
-        )]))
-    }
-}
-```
-
-:::tip[More tools later?]
-When your server grows beyond a single tool, register them all with [`tool_box!`](/docs/macros/tool-box) - it generates a dispatch enum so you don't have to match tool names by hand. See [Build Your First MCP Server](/docs/tutorials/build-your-first-mcp-server) for a full multi-tool walkthrough.
-:::
-
-## Step 4: Create a handler for handling MCP Messages
-
-We need to create a handler (`handler.rs`) for handling MCP messages including requests and notifications coming from the MCP Client.
-
-> **Note:** [rust-mcp-sdk](https://github.com/rust-mcp-stack/rust-mcp-sdk) provides two types of handler traits to choose from: `mcp_server_handler`, which is recommended for most use cases, and `mcp_server_handler_core`, which gives you greater control but requires you to handle every incoming request, notification, and error yourself.
-
-For this example we create a simple struct, and implement the `mcp_server_handler` trait for it, overriding two methods that we need:
-
-- `handle_list_tools_request()` that returns list of available tools our server supports.
-- `handle_call_tool_request()` that will be called when MCP Client requests our server to call a tool and return the result.
-
-Lets do that, by adding a new module to the `main.rs` and creating the module file : `handler.rs`
-
-```rust title="src/handler.rs"
-use crate::tools::SayHelloTool;
+```rust title="src/main.rs"
 use async_trait::async_trait;
 use rust_mcp_sdk::{
-    McpServer,
-    mcp_server::ServerHandler,
+    error::SdkResult,
+    macros,
+    mcp_server::{server_runtime, McpServerOptions, ServerHandler},
     schema::{
-        CallToolRequestParams, CallToolResult, ListToolsResult, PaginatedRequestParams, RpcError,
-        schema_utils::CallToolError,
+        schema_utils::CallToolError, CallToolRequestParams, CallToolResult, Implementation,
+        ListToolsResult, ListToolsResultCacheScope, PaginatedRequestParams, RpcError,
+        ServerCapabilities, ServerCapabilitiesTools, ServerResult,
     },
+    McpServer, RequestContext, ServerDetails, StdioTransport, ToMcpServerHandler, TransportOptions,
 };
-use std::sync::Arc;
 
-// Custom Handler to handle MCP Messages
-pub struct HelloMcpHandler;
+// An MCP tool with no arguments: the struct fields become the input schema.
+#[macros::mcp_tool(
+    name = "say_hello",
+    description = "returns \"Hello from Rust MCP SDK!\" message"
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, macros::JsonSchema)]
+pub struct SayHelloTool {}
+
+#[derive(Default)]
+struct HelloHandler {}
 
 #[async_trait]
-impl ServerHandler for HelloMcpHandler {
-    // Handle ListToolsRequest, return list of available tools as ListToolsResult
+impl ServerHandler for HelloHandler {
+    // Advertise the tool when the client asks tools/list
     async fn handle_list_tools_request(
         &self,
         _params: Option<PaginatedRequestParams>,
-        _runtime: Arc<dyn McpServer>,
+        _context: &RequestContext,
+        _runtime: std::sync::Arc<dyn McpServer>,
     ) -> std::result::Result<ListToolsResult, RpcError> {
         Ok(ListToolsResult {
+            tools: vec![SayHelloTool::tool()],
+            // highlight-start
+            // v2 list results carry caching directives (SEP-2549):
+            cache_scope: ListToolsResultCacheScope::Private,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+            // highlight-end
             meta: None,
             next_cursor: None,
-            tools: vec![SayHelloTool::tool()],
         })
     }
 
-    // Handles incoming CallToolRequest and processes it
+    // Run the tool when the client calls tools/call
     async fn handle_call_tool_request(
         &self,
         params: CallToolRequestParams,
-        _runtime: Arc<dyn McpServer>,
-    ) -> std::result::Result<CallToolResult, CallToolError> {
-        // Match the requested tool by name
-        if params.name == SayHelloTool::tool_name() {
-            // Deserialize the arguments into our tool struct and execute it
-            let say_hello: SayHelloTool =
-                serde_json::from_value(params.arguments.unwrap_or_default().into())
-                    .map_err(CallToolError::new)?;
-            say_hello.call_tool()
+        _context: &RequestContext,
+        _runtime: std::sync::Arc<dyn McpServer>,
+    ) -> std::result::Result<ServerResult, CallToolError> {
+        if params.name == "say_hello" {
+            Ok(ServerResult::from(CallToolResult::text_content(vec![
+                "Hello from Rust MCP SDK!".into(),
+            ])))
         } else {
             Err(CallToolError::unknown_tool(params.name))
         }
     }
 }
-```
-
-> **Note:** Matching tools by hand keeps the quickstart minimal - perfectly fine for a single tool. For real-world servers, let [`tool_box!`](/docs/macros/tool-box) generate this dispatch (including argument parsing and richer error handling) for you - see [Build Your First MCP Server](/docs/tutorials/build-your-first-mcp-server).
-
-## Step 5: Create and start the Server!
-
-Now we have all the components necessary for our MCP Server , we need to update our `main()` function to setup a MCP Server using our handler and fire it up!
-
-
-It can be done in three simple steps:
-
-- Define the MCP server capabilities: in this example, we’ll expose tools only.
-- Choose a transport : you can use either the stdio transport or the Streamable HTTP transport.
-- Create and start the server.
-
-Here you can see the updated main file:
-
-
-<Tabs groupId="transport">
-<TabItem value="stdio" label="Stdio" default>
-
-```rust title="src/main.rs (continued)"
-mod handler;
-mod tools;
-use rust_mcp_sdk::{
-    self, McpServer, StdioTransport, ToMcpServerHandler, TransportOptions,
-    error::SdkResult,
-    mcp_icon,
-    mcp_server::{McpServerOptions, server_runtime},
-    schema::{
-        Implementation, InitializeResult, ProtocolVersion, ServerCapabilities,
-        ServerCapabilitiesTools,
-    },
-};
-
-use crate::handler::HelloMcpHandler;
 
 #[tokio::main]
 async fn main() -> SdkResult<()> {
-    // server name, version and capabilities
-    let server_details = InitializeResult {
+    // highlight-start
+    // Who this server is: identity + capabilities. Note there is no
+    // protocol_version field and no initialize handshake - the server
+    // answers `server/discover` automatically from these details.
+    let server_details = ServerDetails {
         server_info: Implementation {
-            name: "hello-mcp".into(),
+            name: "hello-rust-mcp".into(),
             version: "0.1.0".into(),
-            description: Some("Simple hello world mcp server with a couple of tools!".into()),
-            icons: vec![mcp_icon!(
-                src = "https://raw.githubusercontent.com/rust-mcp-stack/rust-mcp-sdk/main/assets/rust-mcp-icon.png",
-                mime_type = "image/png",
-                sizes = ["128x128"],
-                theme = "light"
-            )],
+            title: Some("Hello World MCP Server".into()),
+            description: Some("A minimal Rust MCP server".into()),
+            icons: vec![],
             website_url: Some("https://github.com/rust-mcp-stack/rust-mcp-sdk".into()),
-            title: Some("Hello MCP Server!".into()),
         },
         capabilities: ServerCapabilities {
-            tools: Some(ServerCapabilitiesTools::default()),
+            tools: Some(ServerCapabilitiesTools { list_changed: Some(true) }),
             ..Default::default()
         },
-        protocol_version: ProtocolVersion::V2025_11_25.into(),
         instructions: None,
         meta: None,
     };
+    // highlight-end
 
     let transport = StdioTransport::new(TransportOptions::default())?;
+    let handler = HelloHandler {}.to_mcp_server_handler();
 
-    // instantiate our custom handler for handling MCP messages
-    let handler = HelloMcpHandler {};
-
-    // create the MCP server
     let server = server_runtime::create_server(McpServerOptions {
         server_details,
         transport,
-        handler: handler.to_mcp_server_handler(),
-        task_store: None,
-        client_task_store: None,
+        handler,
         message_observer: None,
     });
 
-    // Start the server
     server.start().await
 }
-
 ```
+
+Three v2-specific things to notice:
+
+- **`ServerDetails`, not `InitializeResult`.** There is no `initialize`/`initialized` handshake in 2026-07-28 and `ServerDetails` has no `protocol_version` field - the protocol version is declared per-request in `_meta`.
+- **Handlers take `context: &RequestContext`.** Every handler receives the per-request metadata (client identity, capabilities, progress token) that the client stamped onto the request.
+- **`handle_call_tool_request` returns `Result<ServerResult, CallToolError>`.** `ServerResult` is the union that also carries MRTR's `InputRequiredResult` variant - more on that in [MRTR & Input Required](/docs/tutorials/mrtr-input-required).
+
+## Step 3 - Build
+
+```bash
+cargo build
+```
+
+## Step 4 - Test with the MCP Inspector
+
+The [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) is the official visual debugging client. Build the release binary and point the Inspector at it:
 
 ```bash
 cargo build --release
+npx -y @modelcontextprotocol/inspector@latest ./target/release/hello-mcp
 ```
 
-</TabItem>
-<TabItem value="http" label="Streamable HTTP">
+Open the Inspector UI, connect over **stdio**, then:
 
-Pick a backend - both expose the MCP server at `http://127.0.0.1:8080/mcp`:
-
-<Tabs groupId="backend">
-<TabItem value="axum" label="Axum">
-
-```bash
-cargo add rust-mcp-axum
-```
-
-```rust title="src/main.rs (continued)"
-mod handler;
-mod tools;
-use rust_mcp_sdk::{
-    self, ToMcpServerHandler,
-    error::SdkResult,
-    mcp_icon,
-    schema::{
-        Implementation, InitializeResult, ProtocolVersion, ServerCapabilities,
-        ServerCapabilitiesTools,
-    },
-};
-
-use crate::handler::HelloMcpHandler;
-
-#[tokio::main]
-async fn main() -> SdkResult<()> {
-    // server name, version and capabilities
-    let server_details = InitializeResult {
-        server_info: Implementation {
-            name: "hello-mcp".into(),
-            version: "0.1.0".into(),
-            description: Some("Simple hello world mcp server with a couple of tools!".into()),
-            icons: vec![mcp_icon!(
-                src = "https://raw.githubusercontent.com/rust-mcp-stack/rust-mcp-sdk/main/assets/rust-mcp-icon.png",
-                mime_type = "image/png",
-                sizes = ["128x128"],
-                theme = "light"
-            )],
-            website_url: Some("https://github.com/rust-mcp-stack/rust-mcp-sdk".into()),
-            title: Some("Hello MCP Server!".into()),
-        },
-        capabilities: ServerCapabilities {
-            tools: Some(ServerCapabilitiesTools::default()),
-            ..Default::default()
-        },
-        protocol_version: ProtocolVersion::V2025_11_25.into(),
-        instructions: None,
-        meta: None,
-    };
-
-    // instantiate our custom handler for handling MCP messages
-    let handler = HelloMcpHandler {};
-
-    // create mcp server
-    let server = rust_mcp_axum::create_axum_server(
-        server_details,
-        handler.to_mcp_server_handler(),
-        rust_mcp_axum::AxumServerOptions::default(),
-    );
-
-    // Start the server. by default, the MCP server is available at `http://127.0.0.1:8080/mcp`.
-    server.start().await?;
-    Ok(())
-}
-
-```
-
-</TabItem>
-<TabItem value="actix" label="Actix-web">
-
-```bash
-cargo add rust-mcp-actix
-```
-
-```rust title="src/main.rs (continued)"
-mod handler;
-mod tools;
-use rust_mcp_sdk::{
-    self, ToMcpServerHandler,
-    error::SdkResult,
-    mcp_icon,
-    schema::{
-        Implementation, InitializeResult, ProtocolVersion, ServerCapabilities,
-        ServerCapabilitiesTools,
-    },
-};
-
-use crate::handler::HelloMcpHandler;
-
-#[tokio::main]
-async fn main() -> SdkResult<()> {
-    // server name, version and capabilities
-    let server_details = InitializeResult {
-        server_info: Implementation {
-            name: "hello-mcp".into(),
-            version: "0.1.0".into(),
-            description: Some("Simple hello world mcp server with a couple of tools!".into()),
-            icons: vec![mcp_icon!(
-                src = "https://raw.githubusercontent.com/rust-mcp-stack/rust-mcp-sdk/main/assets/rust-mcp-icon.png",
-                mime_type = "image/png",
-                sizes = ["128x128"],
-                theme = "light"
-            )],
-            website_url: Some("https://github.com/rust-mcp-stack/rust-mcp-sdk".into()),
-            title: Some("Hello MCP Server!".into()),
-        },
-        capabilities: ServerCapabilities {
-            tools: Some(ServerCapabilitiesTools::default()),
-            ..Default::default()
-        },
-        protocol_version: ProtocolVersion::V2025_11_25.into(),
-        instructions: None,
-        meta: None,
-    };
-
-    // instantiate our custom handler for handling MCP messages
-    let handler = HelloMcpHandler {};
-
-    // create mcp server
-    let server = rust_mcp_actix::create_actix_server(
-        server_details,
-        handler.to_mcp_server_handler(),
-        rust_mcp_actix::ActixServerOptions::default(),
-    );
-
-    // Start the server. by default, the MCP server is available at `http://127.0.0.1:8080/mcp`.
-    server.start().await?;
-    Ok(())
-}
-
-
-```
-
-```bash
-cargo run
-# Streamable HTTP available at http://127.0.0.1:8080/mcp
-```
-
-</TabItem>
-</Tabs>
-
-</TabItem>
-
-</Tabs>
-
-## Step 5 - Test with MCP Inspector
-
-The [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) is a visual tool for exploring MCP servers.
-
-<Tabs groupId="transport">
-<TabItem value="stdio" label="Stdio" default>
-
-Build the release binary first:
-
-```sh
-cargo build --release
-```
-
-Then launch the `@modelcontextprotocol/inspector`, passing it the path of the `hello-mcp` binary:
-
-```sh
-cd target/release
-npx -y @modelcontextprotocol/inspector@latest ./hello-mcp
-```
-
-> The path is resolved from the directory where `npx` runs - so either `cd` next to the binary first, or pass an absolute path like `/Users/Shared/hello-mcp/target/release/hello-mcp`.
+1. **Discover** the server - you will see `hello-rust-mcp` v0.1.0 with the `tools` capability.
+2. **List Tools** - `say_hello` appears with its description.
+3. **Run Tool** - the response contains the text `Hello from Rust MCP SDK!`.
 
 ![Hello World server in MCP Inspector](/img/examples/hello-world-mcp-server.gif)
 
-</TabItem>
-<TabItem value="http" label="Streamable HTTP">
+## Step 5 - Quick client check
 
-Start the server
+Prefer confirming from code? Add a second binary that launches your server over stdio and exercises it - the same pattern [Build a Client](/docs/getting-started/build-a-client) explores in depth:
 
-```sh
-cargo run
+```rust title="src/bin/client-check.rs"
+use async_trait::async_trait;
+use rust_mcp_sdk::{
+    error::SdkResult,
+    mcp_client::{client_runtime, ClientHandler, McpClientOptions, ToMcpClientHandler},
+    schema::*,
+    ClientDetails, McpClient, StdioTransport, TransportOptions,
+};
+
+pub struct CheckHandler;
+#[async_trait]
+impl ClientHandler for CheckHandler {}
+
+#[tokio::main]
+async fn main() -> SdkResult<()> {
+    let client_details = ClientDetails {
+        client_info: Implementation {
+            name: "hello-mcp-check".into(),
+            version: "0.1.0".into(),
+            title: None,
+            description: None,
+            icons: vec![],
+            website_url: None,
+        },
+        capabilities: ClientCapabilities::default(),
+    };
+
+    // Launch the server binary we just built (run from the project root)
+    let transport = StdioTransport::create_with_server_launch(
+        "./target/debug/hello-mcp",
+        vec![],
+        None,
+        TransportOptions::default(),
+    )?;
+
+    let client = client_runtime::create_client(McpClientOptions::new(
+        client_details,
+        transport,
+        CheckHandler.to_mcp_client_handler(),
+    ));
+    client.clone().start().await?;
+
+    // No handshake: discover, then call. _meta is stamped automatically.
+    let discover = client.request_discover(Default::default()).await?;
+    println!("Supported versions: {:?}", discover.supported_versions);
+
+    let tools = client.request_tool_list(None).await?.tools;
+    for (i, tool) in tools.iter().enumerate() {
+        println!("  {}. {}", i + 1, tool.name);
+    }
+
+    let result = client
+        .call_tool(CallToolRequestParams::new(
+            "say_hello".to_string(),
+            RequestMetaObject::default(),
+        ))
+        .await?;
+    println!(
+        "{}",
+        result.content.first().unwrap().as_text_content()?.text
+    );
+
+    client.shut_down().await?;
+    Ok(())
+}
 ```
-Launch the `@modelcontextprotocol/inspector` using HTTP transport and provide the MCP endpoint URL for `hello-mcp`:
 
-```sh
-npx -y @modelcontextprotocol/inspector@latest \
-  --transport http \
-  --server-url http://127.0.0.1:8080/mcp
+```bash
+cargo run --bin client-check
 ```
 
-![Actix Hello World server in MCP Inspector](/img/examples/hello-world-server-streamable-http.gif)
-
-</TabItem>
-</Tabs>
+Expected output: the protocol version, `1. say_hello`, and `Hello from Rust MCP SDK!`.
 
 ## Where to go next
 
-Your server works. Now grow it - each page continues from the one before:
+Your server works. Grow it, one step at a time:
 
-1. **[Add a Resource](/docs/getting-started/add-a-resource)** - expose data the LLM can read
-2. **[Add a Prompt](/docs/getting-started/add-a-prompt)** - add a reusable prompt template
-3. **[Build a Client](/docs/getting-started/build-a-client)** - connect to any MCP server programmatically
+1. **[Add a Tool](/docs/getting-started/add-a-tool)** - typed parameters and annotations
+2. **[Add a Resource](/docs/getting-started/add-a-resource)** - expose readable data
+3. **[Add a Prompt](/docs/getting-started/add-a-prompt)** - reusable message templates
+4. **[Build a Client](/docs/getting-started/build-a-client)** - a full client, both transports
 
-Or jump to a scenario:
+## Related pages
 
-- 🔐 Need authentication? → [Add OAuth to Your Server](/docs/tutorials/add-oauth-to-your-server)
-- 🧩 Have an existing Axum/Actix app? → [Embed MCP (BYO)](/docs/tutorials/embed-mcp-byo)
-- ⏳ Long-running operations? → [Tasks](/docs/tutorials/long-running-tasks)
+- [Installation](/docs/getting-started/installation)
+- [Add a Tool](/docs/getting-started/add-a-tool)
+- [Build a Client](/docs/getting-started/build-a-client)
+- [Server Essentials](/docs/core-concepts/server-essentials)
+- [Stdio Transport](/docs/transports/stdio)
+- [Run with MCP Inspector](/docs/deployment/mcp-inspector)

@@ -1,0 +1,155 @@
+---
+id: remote-auth-provider
+title: RemoteAuthProvider
+description: Protect an MCP server with an external OAuth 2.0 / OIDC identity provider
+---
+
+`RemoteAuthProvider` (in `rust_mcp_sdk::auth`) turns your MCP server into an OAuth 2.0 **protected resource**. It does two jobs and deliberately nothing else:
+
+1. **Serves discovery metadata** — `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource{path}`, with CORS, so clients can find your IdP.
+2. **Delegates token validation** to an `OauthTokenVerifier` you supply, and declares the scopes every token must carry.
+
+It is a constructor of two metadata documents plus a verifier — note that `client_id` / `client_secret` are **not** fields of `RemoteAuthProvider` itself; those belong to verification strategies (introspection) or the provider helpers in `rust-mcp-extra`.
+
+## Construction
+
+```rust
+use rust_mcp_sdk::auth::{
+    Audience, AuthMetadataBuilder, RemoteAuthProvider,
+};
+use rust_mcp_extra::token_verifier::{
+    GenericOauthTokenVerifier, TokenVerifierOptions, VerificationStrategies,
+};
+use std::env;
+
+// 1. Build both metadata documents from the IdP's OIDC discovery URL.
+//    The second argument is this server's own public URL (the RFC 8707
+//    resource identifier); the third lists scopes advertised as supported.
+let (auth_server_meta, protected_resource_meta) = AuthMetadataBuilder::from_discovery_url(
+    "https://auth.example.com/realms/master/.well-known/openid-configuration",
+    "https://mcp.example.com",
+    vec!["mcp:tools"],
+)
+.await?
+.resource_name("My MCP Server")
+.build()?;
+
+// 2. A verifier: JWKS signature checks + introspection for instant revocation.
+let token_verifier = GenericOauthTokenVerifier::new(TokenVerifierOptions {
+    strategies: vec![
+        VerificationStrategies::JWKs {
+            jwks_uri: auth_server_meta.jwks_uri.as_ref().unwrap().to_string(),
+        },
+        VerificationStrategies::Introspection {
+            introspection_uri: auth_server_meta
+                .introspection_endpoint.as_ref().unwrap().to_string(),
+            client_id: env::var("OAUTH_CLIENT_ID").expect("set OAUTH_CLIENT_ID"),
+            client_secret: env::var("OAUTH_CLIENT_SECRET").expect("set OAUTH_CLIENT_SECRET"),
+            use_basic_auth: true,
+            extra_params: None,
+        },
+    ],
+    // Reject tokens not minted for *this* resource (RFC 8707 replay guard).
+    validate_audience: Some(Audience::Single("https://mcp.example.com".to_string())),
+    validate_issuer: Some(auth_server_meta.issuer.clone()),
+    cache_capacity: Some(15),
+})?;
+
+// 3. Wire it up. The last argument = required scopes; tokens missing any of
+//    them get 403 insufficient_scope.
+let auth_provider = RemoteAuthProvider::new(
+    auth_server_meta,
+    protected_resource_meta,
+    Box::new(token_verifier),
+    Some(vec!["mcp:tools".to_string()]),
+);
+```
+
+If you already know the metadata URL, `RemoteAuthProvider::with_remote_metadata_url(...)` fetches the authorization-server document for you in one async call. For manual metadata, `AuthMetadataBuilder::new(resource_url)` plus its setters (`.issuer()`, `.authorization_servers()`, `.token_endpoint()`, `.jwks_uri()`, …) gives field-by-field control; `build()` requires `issuer`, `authorization_endpoint`, `token_endpoint` and a non-empty `authorization_servers` list.
+
+## Serving requests
+
+Set the provider in your backend options and the SDK installs `AuthMiddleware` on the MCP endpoint and mounts the two `/.well-known` routes:
+
+- Serves the **RFC 9728** metadata endpoints:
+  - `/.well-known/oauth-authorization-server`
+  - the protected-resource metadata URL derived from your resource identifier
+- Delegates token verification to the configured [`OauthTokenVerifier`](/docs/auth/server-auth/token-verification)
+- Enforces the required scopes on verified tokens. A verified token whose
+  `scope` claim is missing or empty is treated as granting **no** scopes, so it
+  is rejected with `403 Forbidden` whenever required scopes are configured.
+  Passing `None` (or an empty list) disables scope enforcement.
+
+Identity providers that expose scopes under a different claim (for example
+Microsoft Entra's `scp`) need a custom `OauthTokenVerifier` that populates
+`AuthInfo.scopes`; otherwise leave `required_scopes` unset.
+
+```rust
+use rust_mcp_axum::{create_axum_server, AxumServerOptions};
+use rust_mcp_sdk::auth::RemoteAuthProvider;
+use rust_mcp_sdk::schema::{Implementation, ServerCapabilities};
+use rust_mcp_sdk::{mcp_server::ServerHandler, ServerDetails, ToMcpServerHandler};
+use std::sync::Arc;
+
+struct MyHandler;
+impl ServerHandler for MyHandler {}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let auth_provider: RemoteAuthProvider = /* built in the snippet above */
+        unimplemented!();
+
+    let server_details = ServerDetails {
+        server_info: Implementation {
+            name: "my-auth-server".into(),
+            version: "0.1.0".into(),
+            title: None,
+            description: None,
+            icons: vec![],
+            website_url: None,
+        },
+        capabilities: ServerCapabilities::default(),
+        meta: None,
+        instructions: None,
+    };
+
+    let server = create_axum_server(
+        server_details,
+        MyHandler.to_mcp_server_handler(),
+        AxumServerOptions {
+            host: "0.0.0.0".into(),
+            port: 3000,
+            auth: Some(Arc::new(auth_provider)), // <-- enable authentication
+            ..Default::default()
+        },
+    );
+    server.start().await?;
+    Ok(())
+}
+```
+
+(Actix is identical: `auth: Some(Arc::new(auth_provider))` on `ActixServerOptions` and `create_actix_server`.)
+
+## What the middleware enforces
+
+Verified in `mcp_http/middleware/auth_middleware.rs`:
+
+- Requests must carry `Authorization: Bearer <token>` — anything else gets **401** with `WWW-Authenticate: Bearer error="invalid_token", …, resource_metadata="<PRM url>"`.
+- The verifier's `AuthInfo.expires_at` must exist **and be in the future**; tokens without expiry are rejected.
+- All `required_scopes` must appear in the token's scopes, otherwise **403** `insufficient_scope` (also with a `WWW-Authenticate` challenge).
+- On success the validated `AuthInfo` is inserted into request extensions, so handlers can read the caller identity — see [Request Context](/docs/servers/request-context).
+
+The `resource_metadata` URL in the challenge is what lets clients bootstrap discovery — see [WWW-Authenticate Handling](/docs/auth/client-auth/www-authenticate).
+
+:::tip
+Want a full walkthrough with a running Keycloak? Do the [Add OAuth to Your Server](/docs/tutorials/add-oauth-to-your-server) tutorial.
+:::
+
+## Related pages
+
+- [Token Verification](/docs/auth/server-auth/token-verification)
+- [Issuer Binding & Strict `iss` Validation](/docs/auth/server-auth/issuer-binding)
+- [WWW-Authenticate Handling](/docs/auth/client-auth/www-authenticate)
+- [Middleware](/docs/http-backends/middleware)
+- [Keycloak Provider](/docs/auth/providers/keycloak)
+- [Choosing an Auth Approach](/docs/auth/choosing)

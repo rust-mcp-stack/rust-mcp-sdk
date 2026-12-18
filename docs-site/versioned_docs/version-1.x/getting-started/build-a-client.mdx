@@ -11,13 +11,13 @@ import TabItem from '@theme/TabItem';
 
 Final step: write an MCP **client** that connects to your own server, discovers its capabilities, and calls the `say_hello` tool - all from Rust code.
 
-**Prerequisites:** completed the [Quickstart](/docs/getting-started/quickstart).
+**Prerequisites:** completed the [Quickstart](/docs/1.x/getting-started/quickstart).
 
 :::tip[Any MCP server works]
 This client isn't tied to `hello-mcp`. It speaks standard MCP, so point it at **any** MCP server out there: launch an npm-based one over stdio with `StdioTransport::create_with_server_launch("npx", ...)`, or swap in a remote `mcp_url` - tool discovery and calls work exactly the same.
 :::
 
-The client speaks whatever transport your server uses - pick the tab that matches how you built the `hello-mcp` server in the [Quickstart](/docs/getting-started/quickstart):
+The client speaks whatever transport your server uses - pick the tab that matches how you built the `hello-mcp` server in the [Quickstart](/docs/1.x/getting-started/quickstart):
 
 <Tabs groupId="transport">
   <TabItem value="stdio" label="Stdio" default>
@@ -278,6 +278,6 @@ And since the client only speaks standard MCP, it can connect to *any* MCP serve
 
 **Where next?**
 
-- 🧠 Understand what you built → [Core Concepts](/docs/core-concepts/how-it-works)
-- 🎓 Real-world scenarios → [Tutorials](/docs/tutorials/build-your-first-mcp-server)
-- 🔐 Add authentication → [Add OAuth to Your Server](/docs/tutorials/add-oauth-to-your-server)
+- 🧠 Understand what you built → [Core Concepts](/docs/1.x/core-concepts/how-it-works)
+- 🎓 Real-world scenarios → [Tutorials](/docs/1.x/tutorials/build-your-first-mcp-server)
+- 🔐 Add authentication → [Add OAuth to Your Server](/docs/1.x/tutorials/add-oauth-to-your-server)

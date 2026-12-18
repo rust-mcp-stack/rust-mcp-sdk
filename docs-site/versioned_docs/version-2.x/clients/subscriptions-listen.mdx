@@ -1,0 +1,83 @@
+---
+id: subscriptions-listen
+title: Subscriptions and listen
+description: Opening a long-lived notification channel with subscriptions/listen and verifying acknowledgement
+---
+
+On the stateless `2026-07-28` protocol an HTTP client has no GET stream to sit on — so out-of-band notifications (list-changed events, resource updates, log messages) can only arrive on a channel the client explicitly opened. That channel is `subscriptions/listen`: one request that registers a `SubscriptionFilter` and opens the delivery stream, over stdio or HTTP alike.
+
+## Opening a subscription
+
+```rust
+use rust_mcp_sdk::schema::*;
+
+let result = client
+    .request_subscriptions_listen(SubscriptionsListenRequestParams {
+        meta: RequestMetaObject::default(),
+        notifications: SubscriptionFilter {
+            tools_list_changed: Some(true),
+            prompts_list_changed: Some(false),
+            resources_list_changed: Some(true),
+            resource_subscriptions: vec!["file:///hello.txt".into()],
+        },
+    })
+    .await?;
+
+// the SDK's own server answers this right away (see below)
+println!("subscription {:?} registered ({})",
+    result.meta.io_modelcontextprotocol_subscription_id,
+    result.result_type);
+```
+
+Notifications matching your filter are dispatched to your `ClientHandler` like any other message. How long the *future* stays pending is implementation-dependent: this SDK's server runtime stores the filter, sends the acknowledgement, and answers the listen request immediately - the future resolves with a `SubscriptionsListenResult` whose `_meta` carries the subscription id (`io.modelcontextprotocol/subscriptionId`) and server info, while notifications keep flowing on the transport for as long as the subscription stays active. A server that holds the response stream open until teardown is equally spec-correct; then the future resolves at teardown instead.
+
+## Acknowledged — verify what you actually got
+
+The **first message** on the stream MUST be `notifications/subscriptions/acknowledged`, echoing back the subset of the filter the server agreed to honor: unsupported types are simply absent. Handle it to detect a half-open subscription:
+
+```rust
+use async_trait::async_trait;
+use rust_mcp_sdk::mcp_client::ClientHandler;
+use rust_mcp_sdk::schema::*;
+use rust_mcp_sdk::McpClient;
+
+pub struct MyClientHandler;
+
+#[async_trait]
+impl ClientHandler for MyClientHandler {
+    async fn handle_subscriptions_acknowledged_notification(
+        &self,
+        params: SubscriptionsAcknowledgedNotificationParams,
+        _runtime: &dyn McpClient,
+    ) -> std::result::Result<(), RpcError> {
+        println!(
+            "server honors toolsListChanged={:?} resourcesListChanged={:?}",
+            params.notifications.tools_list_changed,
+            params.notifications.resources_list_changed
+        );
+        Ok(())
+    }
+}
+```
+
+:::tip
+Run `request_subscriptions_listen` in its own `tokio::spawn` - a spec server may hold the request unresolved for the subscription's lifetime, and you do not want to block a call site on it. Against this SDK's own servers the future resolves right after registration and the subscription stays live on the transport; `client.shut_down()` is the usual way to stop listening. A client-initiated `notify_cancellation` needs the JSON-RPC id the runtime assigned to the listen request - capture it with an `McpObserver` ([tutorial, Step 5](/docs/tutorials/build-your-first-mcp-client)).
+:::
+
+## What arrives where
+
+| Transport | Mid-request notifications | Out-of-band notifications |
+| --- | --- | --- |
+| stdio | yes (same read loop) | yes — read loop is persistent |
+| Streamable HTTP | yes (SSE body of the POST) | only while a `subscriptions/listen` POST is open |
+| SSE (legacy) | yes | yes, on the persistent SSE channel |
+
+Invalidation of the [response cache](/docs/clients/response-caching) rides on these same messages: without a live subscription, an HTTP client's cached lists simply age out via `ttlMs`.
+
+## Related pages
+
+- [Notifications](/docs/clients/notifications)
+- [Response Caching](/docs/clients/response-caching)
+- [Concurrency](/docs/clients/concurrency)
+- [Server Subscriptions](/docs/servers/subscriptions)
+- [Caching & Subscriptions Tutorial](/docs/tutorials/caching-and-subscriptions)

@@ -1,20 +1,68 @@
 ---
 id: progress
-title: Progress
-description: Report operation progress to the client
+title: Progress Notifications
+description: Report long-running tool progress in v2 — progressToken from RequestContext, report_progress on the runtime, and notifications/progress delivery.
 ---
 
-The server can report progress on long-running operations using progress tokens.
+Long-running requests (imports, searches, builds) can emit out-of-band status with
+`notifications/progress`. Progress is the v2 successor to deprecated
+[logging](/docs/servers/logging) for user-visible status — and unlike list-changed notifications it
+needs no subscription: it belongs to one request.
+
+## Opt in per request
+
+The client attaches a `progressToken` in the request's `_meta`. The runtime surfaces it as
+`RequestContext.progress_token`; if it's `None`, the client doesn't want progress and you should
+skip the work entirely.
+
+## Reporting
+
+The runtime convenience method builds the notification for you:
 
 ```rust
-// In a long-running handler:
-runtime.notify_progress(ProgressNotificationParams {
-    progress_token: ProgressToken::String("task-123".into()),
-    progress: 0.5,
-    total: Some(1.0),
-    message: Some("Processing...".into()),
-    meta: None,
-}).await?;
+async fn handle_call_tool_request(
+    &self,
+    params: CallToolRequestParams,
+    context: &RequestContext,
+    runtime: std::sync::Arc<dyn McpServer>,
+) -> std::result::Result<ServerResult, CallToolError> {
+    let token = context.progress_token.clone();
+
+    // Long work can proceed while updates ride out for the same request.
+    let total = 4.0;
+    for step in 0..4 {
+        do_step(&params, step).await.map_err(CallToolError::new)?;
+        let _ = runtime
+            .report_progress(token.clone(), (step + 1) as f64, Some(total), Some(format!("step {}", step + 1)))
+            .await;
+    }
+
+    Ok(ServerResult::from(CallToolResult::text_content(vec!["done".into()])))
+}
 ```
 
-Progress tokens are typically provided by the client in the request. Use them to give feedback on tool execution or resource loading.
+`report_progress(progress_token, progress, total, message)` is a thin wrapper over
+`notify_progress(ProgressNotificationParams { .. })`; both skip silently when the token is `None`.
+Values: `progress: f64` is monotonically increasing, `total: Option<f64>` is the value it
+approaches (optional), `message` is human-readable status. The notification carries
+`progressToken` matching the original request so clients can correlate.
+
+:::note
+Progress is **request-scoped**: on stdio it interleaves on the shared stream while the request is
+in flight; on HTTP it is attached to the response stream of the originating POST. There is no
+`Mcp-Session-Id` and no resumability — if the connection dies, the progress stream dies with it,
+and the client simply retries the request.
+:::
+
+## Client side
+
+Clients register a token and handle `handle_progress_notification` on `ClientHandler` — see
+[Client Notifications](/docs/clients/notifications).
+
+## Related pages
+
+- [Logging](/docs/servers/logging)
+- [Subscriptions](/docs/servers/subscriptions)
+- [Request Context](/docs/servers/request-context)
+- [Tools](/docs/servers/tools)
+- [Client Notifications](/docs/clients/notifications)

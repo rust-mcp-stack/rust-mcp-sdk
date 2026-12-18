@@ -1,49 +1,140 @@
 ---
 id: actix
 title: Actix Backend
-description: Using rust-mcp-actix for HTTP servers
+description: The turnkey rust-mcp-actix server — create_actix_server, ActixServerOptions, ActixRuntime, and the ssl feature
 ---
 
-Add `rust-mcp-actix` to your dependencies:
+`rust-mcp-actix` is the turnkey backend built on **actix-web 4**. It mirrors the Axum crate one-to-one: the same `mcp_http` core does all protocol work, so `POST /mcp`, the request gates, DNS-rebinding protection, health checks, and shutdown behavior are identical. Only the host framework differs. Default bind: `127.0.0.1:8080`, protocol 2026-07-28.
 
-```toml
+```toml title="Cargo.toml"
 [dependencies]
-rust-mcp-actix = "1.0"
-rust-mcp-sdk = { version = "1.0", default-features = false, features = ["server", "macros"] }
+rust-mcp-sdk = "2.0.0"
+rust-mcp-actix = "2.0.0"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing-subscriber = "0.3"
 ```
 
-## Creating an Actix MCP Server
+## Minimal server
+
+Derived from `crates/rust-mcp-actix/examples/hello-world-server.rs` (schema types come from the SDK's re-export, `rust_mcp_sdk::schema`):
 
 ```rust
 use rust_mcp_actix::{create_actix_server, ActixServerOptions};
+use rust_mcp_sdk::{
+    error::SdkResult, mcp_icon,
+    mcp_server::ServerHandler,
+    schema::*,
+    McpServer, RequestContext, ServerDetails, ToMcpServerHandler,
+};
+use std::sync::Arc;
 
-let server = create_actix_server(
-    server_info,
-    handler.to_mcp_server_handler(),
-    ActixServerOptions {
-        host: "127.0.0.1".into(),
-        port: 8080,
-        event_store: Some(Arc::new(InMemoryEventStore::default())),
-        task_store: Some(Arc::new(InMemoryTaskStore::new(None))),
-        auth: None,
-        health_endpoint: Some("/health".into()),
-        sse_support: true,
-        ..Default::default()
-    },
-);
-server.start().await?;
+struct HelloHandler;
+
+#[async_trait::async_trait]
+impl ServerHandler for HelloHandler {
+    async fn handle_list_tools_request(
+        &self,
+        _params: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> std::result::Result<ListToolsResult, RpcError> {
+        Ok(ListToolsResult {
+            tools: vec![],
+            meta: None,
+            next_cursor: None,
+            cache_scope: ListToolsResultCacheScope::Private,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+        })
+    }
+
+    async fn handle_call_tool_request(
+        &self,
+        params: CallToolRequestParams,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> std::result::Result<ServerResult, CallToolError> {
+        let text_content: ContentBlock = TextContent::new(
+            format!("Hello from Actix MCP! You asked: {}", params.name),
+            None,
+            None,
+        )
+        .into();
+        Ok(ServerResult::CallToolResult(CallToolResult {
+            content: vec![text_content],
+            is_error: None,
+            meta: None,
+            result_type: "complete".to_string(),
+            structured_content: None,
+        }))
+    }
+}
+
+#[tokio::main]
+async fn main() -> SdkResult<()> {
+    tracing_subscriber::fmt::init();
+
+    let server_details = ServerDetails {
+        server_info: Implementation {
+            name: "Hello World MCP Server (Actix)".into(),
+            version: "0.1.0".into(),
+            title: Some("Hello World MCP (Actix)".into()),
+            description: Some("test server, by Rust MCP SDK + Actix".into()),
+            icons: vec![mcp_icon!(
+                src = "https://raw.githubusercontent.com/rust-mcp-stack/rust-mcp-sdk/main/assets/rust-mcp-icon.png",
+                mime_type = "image/png",
+                sizes = ["128x128"],
+                theme = "dark"
+            )],
+            website_url: Some("https://github.com/rust-mcp-stack/rust-mcp-sdk".into()),
+        },
+        capabilities: ServerCapabilities {
+            tools: Some(ServerCapabilitiesTools { list_changed: None }),
+            ..Default::default()
+        },
+        meta: None,
+        instructions: Some("server instructions...".into()),
+    };
+
+    let server = create_actix_server(
+        server_details,
+        HelloHandler.to_mcp_server_handler(),
+        ActixServerOptions {
+            host: "127.0.0.1".into(),
+            health_endpoint: Some("/health".into()),
+            ..Default::default()
+        },
+    );
+
+    server.start().await
+}
 ```
 
-`ActixServerOptions` mirrors `AxumServerOptions` field-for-field.
+## ActixServerOptions
 
-## Feature Comparison
+`create_actix_server(server_details, handler, options)` takes the same three arguments as its axum twin, and `ActixServerOptions` has **the identical field set** to [`AxumServerOptions`](/docs/http-backends/axum#axumserveroptions) — `host`/`port`, the `custom_*` endpoint paths, `sse_support`, `transport_options`, `enable_json_response`, `ping_interval`, `session_id_generator`, `max_request_body_size`, `max_listen_streams`, `auth`, `dns_rebinding`, `health_endpoint`/`health_handler`, `message_observer`, and the three `enable_ssl`/`ssl_*` fields — with the same defaults. The tables on the Axum page apply verbatim here.
 
-| Feature | Axum | Actix |
-|---------|------|-------|
-| Streamable HTTP | ✅ | ✅ |
-| SSE | ✅ | ✅ |
-| Resumability | ✅ | ✅ |
-| Tasks | ✅ | ✅ |
-| Auth | ✅ | ✅ |
-| Health Check | ✅ | ✅ |
-| DNS Rebinding Protection | ✅ | ✅ |
+Differences worth knowing:
+
+| | Axum | Actix |
+|---|---|---|
+| BYO mount | `mcp_routes(state, &mount, http_handler)` | `mcp_scope(state, http_handler, &mount)` — handler as `Arc`, **different argument order** |
+| TLS features | `ssl`, `tls-no-provider` | `ssl` only |
+| Runtime handle | `AxumRuntime` | `ActixRuntime` (same `await_server` / `graceful_shutdown` shape) |
+
+The actix mount takes the handler wrapped in an `Arc` because actix-web builds its `Scope` per worker and needs shared ownership across workers; the axum router instead consumes the handler once at construction. On TLS, actix has only the single `ssl` feature and — unlike axum, which panics when `enable_ssl` is set without the feature — actix silently falls back to plain HTTP, so double-check your build flags. See [TLS](/docs/http-backends/tls) for details.
+
+## Lifecycle and ActixRuntime
+
+`start()` blocks until shutdown; `start_runtime()` hands back an `ActixRuntime` that also implements `McpHttpServer`. As in v2 generally, `sessions()` is empty and `runtime_by_session()` always fails — no long-lived sessions exist, so the default `notify_*` methods cannot deliver; server-originated events belong on an open `subscriptions/listen` stream. Graceful shutdown stops listen streams first, then the actix server.
+
+## Related pages
+
+- [HTTP Backends Overview](/docs/http-backends/overview)
+- [Axum Backend](/docs/http-backends/axum)
+- [BYO Server](/docs/http-backends/byo-server)
+- [HTTP Mounting and Status Codes](/docs/http-backends/http-mounting)
+- [TLS](/docs/http-backends/tls)

@@ -1,0 +1,20 @@
+---
+id: hello-world-mcp-server-stdio-core
+title: Hello World Server (Stdio Core)
+description: Stdio MCP server using ServerHandlerCore raw message dispatch
+---
+
+Location: `crates/rust-mcp-sdk/examples/hello-world-mcp-server-stdio-core.rs`
+
+The same hello-world capabilities (tools, resources, resource template) served over stdio, but implemented with `ServerHandlerCore`. Instead of per-method handlers you dispatch raw request/notification/error messages yourself, for full control over message routing.
+
+```bash
+cargo run --example hello-world-mcp-server-stdio-core -p rust-mcp-sdk
+```
+
+## Related pages
+
+- [Hello World Server (Stdio)](/docs/examples/servers/hello-world-mcp-server-stdio)
+- [ServerHandlerCore](/docs/servers/server-handler-core)
+- [Simple Client (Stdio Core)](/docs/examples/clients/simple-mcp-client-stdio-core)
+- [Examples Overview](/docs/examples/overview)

@@ -1,0 +1,21 @@
+---
+id: workos
+title: WorkOS AuthKit Example
+description: OAuth-protected MCP server using the WorkOS AuthKit provider
+---
+
+Location: `crates/rust-mcp-extra/examples/workos-auth.rs`
+
+Secures an MCP server with `WorkOsAuthProvider` (AuthKit). Set the `AUTH_SERVER` environment variable to your AuthKit domain, then start the Axum-based server. The shared example handler under `examples/common/` exposes a `show_auth_info` tool that returns the verified user's claims.
+
+```bash
+export AUTH_SERVER=https://your-app.authkit.app
+cargo run --example workos-auth -p rust-mcp-extra
+```
+
+## Related pages
+
+- [WorkOS Provider](/docs/auth/providers/workos)
+- [Keycloak Example](/docs/examples/auth/keycloak)
+- [Token Verification](/docs/auth/server-auth/token-verification)
+- [Examples Overview](/docs/examples/overview)

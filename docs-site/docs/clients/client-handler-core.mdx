@@ -1,26 +1,145 @@
 ---
 id: client-handler-core
 title: ClientHandlerCore Trait
-description: Raw client handler for full message-level control
+description: Raw JSON-RPC dispatch for clients that need full control over server messages
 ---
 
-`ClientHandlerCore` gives you full control over every JSON-RPC message:
+`ClientHandlerCore` (`rust_mcp_sdk::mcp_client::ClientHandlerCore`) is the low-level counterpart of `ClientHandler`. Instead of one method per message type, you receive the raw envelope and match on it yourself. Reach for it when you need to inspect or respond to custom protocol messages, handle unknown notifications explicitly, or implement protocol behaviour the default trait does not cover.
 
 ```rust
 #[async_trait]
 pub trait ClientHandlerCore: Send + Sync + 'static {
     async fn handle_request(
-        &self, request: ServerJsonrpcRequest, runtime: &dyn McpClient,
+        &self,
+        request: ServerJsonrpcRequest,
+        runtime: &dyn McpClient,
     ) -> Result<ResultFromClient, RpcError>;
 
     async fn handle_notification(
-        &self, notification: NotificationFromServer, runtime: &dyn McpClient,
+        &self,
+        notification: NotificationFromServer,
+        runtime: &dyn McpClient,
     ) -> Result<(), RpcError>;
 
     async fn handle_error(
-        &self, error: &RpcError, runtime: &dyn McpClient,
+        &self,
+        error: &RpcError,
+        runtime: &dyn McpClient,
+    ) -> Result<(), RpcError>;
+
+    // default: logs via tracing when the client is not shut down
+    async fn handle_process_error(
+        &self,
+        error_message: String,
+        runtime: &dyn McpClient,
     ) -> Result<(), RpcError>;
 }
 ```
 
-Use `.to_mcp_client_handler()` (shared by both conversion traits) and `client_runtime_core::create_client()`.
+:::note
+`handle_request`, `handle_notification`, and `handle_error` have **no defaults** on `ClientHandlerCore` — all three must be implemented. Only `handle_process_error` ships with a default.
+:::
+
+## The envelope types
+
+`ServerJsonrpcRequest` is the server→client request envelope. Its four variants mirror what `ClientHandler` splits apart:
+
+```rust
+use rust_mcp_sdk::schema::{
+    schema_utils::{NotificationFromServer, ResultFromClient, ServerJsonrpcRequest},
+    RpcError,
+};
+use rust_mcp_sdk::{mcp_client::ClientHandlerCore, McpClient};
+
+pub struct MyCoreHandler;
+
+#[async_trait]
+impl ClientHandlerCore for MyCoreHandler {
+    async fn handle_request(
+        &self,
+        request: ServerJsonrpcRequest,
+        runtime: &dyn McpClient,
+    ) -> std::result::Result<ResultFromClient, RpcError> {
+        match request {
+            ServerJsonrpcRequest::CreateMessageRequest { request, .. } => {
+                // request.params: CreateMessageRequestParams
+                Err(RpcError::internal_error()
+                    .with_message("sampling not implemented".to_string()))
+            }
+            ServerJsonrpcRequest::ListRootsRequest { .. } => {
+                Err(RpcError::internal_error()
+                    .with_message("roots not implemented".to_string()))
+            }
+            ServerJsonrpcRequest::ElicitRequest { request, .. } => {
+                Err(RpcError::internal_error()
+                    .with_message("elicitation not implemented".to_string()))
+            }
+            ServerJsonrpcRequest::CustomRequest(custom) => {
+                Err(RpcError::method_not_found()
+                    .with_message(format!("no handler for {}", custom.method)))
+            }
+        }
+    }
+
+    async fn handle_notification(
+        &self,
+        notification: NotificationFromServer,
+        _runtime: &dyn McpClient,
+    ) -> std::result::Result<(), RpcError> {
+        println!("Notification from server: \"{}\"", notification.method());
+        Ok(())
+    }
+
+    async fn handle_error(
+        &self,
+        _error: &RpcError,
+        _runtime: &dyn McpClient,
+    ) -> std::result::Result<(), RpcError> {
+        Ok(())
+    }
+}
+```
+
+A `ServerJsonrpcRequest` carries the JSON-RPC `id` assigned by the sender. During MRTR processing the runtime synthesises this envelope itself from each entry of the server's `inputRequests` map, using the map key as the request id — your handler still sees the same envelope whether the request arrived embedded in a turn-around or (on a legacy deployment) as a standalone message.
+
+Your return value is a `ResultFromClient` (`CreateMessageResult`, `ListRootsResult`, `ElicitResult`, or `CustomResult`), which the runtime wraps into the matching `ClientJsonrpcRequest::Standard(...)` response envelope. Client→server requests you make yourself are sent as `ClientJsonrpcRequest`, an enum with `Standard(ClientRequest)` and `Custom(JsonrpcRequest)` variants.
+
+## Creating a core client
+
+Core clients use the `client_runtime_core` module, which accepts `impl ClientHandlerCore` instead of `impl ClientHandler`:
+
+```rust
+use rust_mcp_sdk::mcp_client::{client_runtime_core, McpClientOptions, ToMcpClientHandlerCore};
+
+let client = client_runtime_core::create_client(McpClientOptions::new(
+    client_details,
+    transport,
+    MyCoreHandler {}.to_mcp_client_handler(),
+));
+```
+
+or for Streamable HTTP:
+
+```rust
+let client = client_runtime_core::with_transport_options(
+    client_details,
+    StreamableTransportOptions {
+        mcp_url: "http://127.0.0.1:3001/mcp".into(),
+        request_options: RequestOptions { ..RequestOptions::default() },
+    },
+    MyCoreHandler {},
+    None,
+);
+```
+
+:::tip
+Prefer `ClientHandler` unless you have a concrete reason to touch raw envelopes. `ClientHandlerCore` clients get no default notification behaviour — every message is your responsibility.
+:::
+
+## Related pages
+
+- [ClientHandler Trait](/docs/clients/client-handler)
+- [Clients Overview](/docs/clients/overview)
+- [Notifications](/docs/clients/notifications)
+- [MRTR Retry Loop](/docs/clients/mrtr-retry-loop)
+- [Handler Traits](/docs/core-concepts/handler-traits)

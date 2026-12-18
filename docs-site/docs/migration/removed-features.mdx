@@ -1,0 +1,50 @@
+---
+id: removed-features
+title: Removed Features
+description: v1 features gone in v2 with no direct equivalent, and the v2 pattern to use instead
+---
+
+These 1.x (MCP 2025-11-25) capabilities were removed in v2.0.0 with **no direct equivalent**. The renames, tables and code migrations live in the [v1 to v2 migration guide](/docs/migration/v1-to-v2); this page explains what to adopt instead.
+
+## Initialize handshake
+
+**v1:** the client sent `initialize`, the server answered with `InitializeResult`, then both sides tracked negotiated state (`wait_for_initialization()`, `is_initialized()`, `set_client_details()`).
+
+**v2:** no handshake. Every request declares protocol version, capabilities and identity in `_meta`; the server reads them from `RequestContext` and must not remember anything from previous requests. Use `server/discover` (`client.request_discover()`) when you want the server's `ServerDetails`, and per-request state (`requestState`, cursors) to carry continuity.
+
+## ping
+
+**v1:** both `McpClient::ping()` and `McpServer::ping()` sent a `ping` RPC; handlers could override `handle_ping_request`.
+
+**v2:** the `ping` method does not exist. Liveness checks are plain transport connectivity plus a `server/discover` or `tools/list` call.
+
+## Batching
+
+**v1:** `send_batch()` on `McpDispatch`, `McpClient` and `McpServer` sent JSON-RPC batch arrays.
+
+**v2:** batching is removed from the protocol — batch variants are gone from the envelope types. Group your work into separate concurrent calls; the client runtime supports [multi-client concurrency](/docs/clients/concurrency).
+
+## Sessions, Mcp-Session-Id, and resumability
+
+**v1:** Streamable HTTP servers issued an `Mcp-Session-Id`, exposed `GET`/`DELETE /mcp` streams, and could replay missed messages through `InMemoryEventStore` / `InMemorySessionStore` and `Last-Event-ID` on SSE reconnects. `McpAppState` carried the stores; `terminate_session()` ended a session.
+
+**v2:** the transport is stateless and **POST-only** (`GET`/`DELETE /mcp` return `405`). The header, the stores, `make_resumable`/`store_event`, `parse_session_id_header()` and the session-related `McpHttpError` variants are removed. Continuity belongs in the request itself — carry state via MRTR `requestState` (sign it with `RequestStateCodec`) and paginate lists with cursors (`next_cursor`). For push updates use [`subscriptions/listen`](/docs/servers/subscriptions) instead of a permanent server-side session stream.
+
+## Tasks system
+
+**v1:** long-running work used MCP Tasks: `Tool.execution`, `CallToolRequestParams.task`, task stores on the server options and HTTP runtime options, and task RPCs (`GetTask`, `GetTaskPayload`, `CancelTask`, `ListTasks`) plus `task_status` notifications.
+
+**v2:** the task system is entirely removed — no stores, no types, no handler methods. Run work synchronously with progress notifications (a `progressToken` in `_meta`, streamed via `subscriptions/listen`), or make the tool MRTR-aware and return `InputRequiredResult` while work continues.
+
+## Standalone server→client requests
+
+**v1:** servers could fire RPCs at any moment: `request_elicitation()`, `request_root_list()`, `create_message()`/`request_message_creation()`.
+
+**v2:** these mid-stream RPCs are gone. The server returns `ServerResult::InputRequiredResult` inside the current response; the client answers and retries the same request (MRTR). The auto-retrying `call_tool()` / `get_prompt()` / `read_resource()` handle the loop; `ClientHandler`'s `handle_elicit_request`, `handle_list_roots_request` and `handle_create_message_request` still fire — see [MRTR](/docs/servers/mrtr) and the [client retry loop](/docs/clients/mrtr-retry-loop). Roots/sampling themselves are [deprecated](/docs/migration/deprecated-features).
+
+## Related pages
+
+- [v1.x to v2.0.0 Migration Guide](/docs/migration/v1-to-v2)
+- [Deprecated Features](/docs/migration/deprecated-features)
+- [Stateless vs Sessions](/docs/core-concepts/stateless-vs-sessions)
+- [Migration Overview](/docs/migration/overview)

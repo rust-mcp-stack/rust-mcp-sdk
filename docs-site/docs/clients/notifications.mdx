@@ -1,51 +1,81 @@
 ---
 id: notifications
 title: Client Notifications
-description: Handling notifications from the server
+description: Which notifications an MCP client receives and how they arrive in a stateless world
 ---
 
-Clients receive notifications when server resources, prompts, or tools change:
+In a stateless protocol, "who can push to whom" changed. A client only receives server notifications on a channel it already has open: the stdio pipe, the per-request HTTP response stream, or a dedicated subscriptions/listen stream. Everything below documents what `NotificationFromServer` can carry and where your handler methods are invoked from.
+
+## What you can receive
+
+`ClientHandler` provides a default (`Ok(())`, i.e. ignore) for each; override what matters:
+
+| Notification | Handler method | Payload |
+| --- | --- | --- |
+| `notifications/cancelled` | `handle_cancelled_notification` | `CancelledNotificationParams { request_id, reason }` |
+| `notifications/progress` | `handle_progress_notification` | `ProgressNotificationParams { progress_token, progress, … }` |
+| `notifications/message` | `handle_logging_message_notification` | level, logger, data (deprecated SEP-2577) |
+| `notifications/tools/list_changed` | `handle_tool_list_changed_notification` | `Option<NotificationParams>` |
+| `notifications/prompts/list_changed` | `handle_prompt_list_changed_notification` | `Option<NotificationParams>` |
+| `notifications/resources/list_changed` | `handle_resource_list_changed_notification` | `Option<NotificationParams>` |
+| `notifications/resources/updated` | `handle_resource_updated_notification` | `ResourceUpdatedNotificationParams { uri }` |
+| subscription ack | `handle_subscriptions_acknowledged_notification` | `SubscriptionsAcknowledgedNotificationParams` |
+| custom | `handle_custom_notification` | `CustomNotification { method, params }` |
+
+There is no `initialized`, task-status, roots-list-changed, or `ping` notification on this protocol version.
+
+## How they reach you
+
+**stdio.** The runtime owns a persistent read loop over the child process; messages that are not responses to a pending request are dispatched to your handler as they arrive, at any time.
+
+**Streamable HTTP.** There is no GET stream. During a request, the server may interleave notifications into the same `text/event-stream` response before the final JSON-RPC result — the runtime routes them to your handler while your request future is still awaiting. Outside any request, the only way to receive anything is `subscriptions/listen`: an open long-lived POST (see [Subscriptions](/docs/clients/subscriptions-listen)).
 
 ```rust
-async fn handle_resource_updated_notification(
-    &self, params: ResourceUpdatedNotificationParams, _runtime: &dyn McpClient,
-) -> Result<(), RpcError> {
-    println!("Resource updated: {}", params.uri);
-    Ok(())
-}
+use async_trait::async_trait;
+use rust_mcp_sdk::mcp_client::ClientHandler;
+use rust_mcp_sdk::schema::*;
+use rust_mcp_sdk::McpClient;
 
-async fn handle_resource_list_changed_notification(
-    &self, params: Option<NotificationParams>, _runtime: &dyn McpClient,
-) -> Result<(), RpcError> {
-    println!("Resource list changed, consider refreshing");
-    Ok(())
-}
+pub struct MyClientHandler;
 
-async fn handle_prompt_list_changed_notification(
-    &self, params: Option<NotificationParams>, _runtime: &dyn McpClient,
-) -> Result<(), RpcError> {
-    println!("Prompt list changed");
-    Ok(())
-}
+#[async_trait]
+impl ClientHandler for MyClientHandler {
+    async fn handle_tool_list_changed_notification(
+        &self,
+        _params: Option<NotificationParams>,
+        runtime: &dyn McpClient,
+    ) -> std::result::Result<(), RpcError> {
+        // Refresh cached catalogue; response cache invalidates itself too.
+        let count = runtime.request_tool_list(None).await?.tools.len();
+        println!("tool list changed — {count} tools now");
+        Ok(())
+    }
 
-async fn handle_tool_list_changed_notification(
-    &self, params: Option<NotificationParams>, _runtime: &dyn McpClient,
-) -> Result<(), RpcError> {
-    println!("Tool list changed");
-    Ok(())
-}
-
-async fn handle_cancelled_notification(
-    &self, params: CancelledNotificationParams, _runtime: &dyn McpClient,
-) -> Result<(), RpcError> {
-    println!("Request {:?} cancelled by server", params.request_id);
-    Ok(())
-}
-
-async fn handle_task_status_notification(
-    &self, params: TaskStatusNotificationParams, _runtime: &dyn McpClient,
-) -> Result<(), RpcError> {
-    println!("Task {} status: {:?}", params.task_id, params.status);
-    Ok(())
+    async fn handle_cancelled_notification(
+        &self,
+        params: CancelledNotificationParams,
+        _runtime: &dyn McpClient,
+    ) -> std::result::Result<(), RpcError> {
+        println!("server cancelled request {:?}: {:?}", params.request_id, params.reason);
+        Ok(())
+    }
 }
 ```
+
+:::warning
+Handler code runs on the runtime's reader task. Keep it quick and non-blocking; spawn work into `tokio::spawn` if it may stall the message flow, otherwise later notifications queue up behind it.
+:::
+
+## What you can send
+
+Clients may emit `CancelledNotification` — `notify_cancellation(CancelledNotificationParams { .. })` — and custom notifications (`notify_custom`). `notify_progress` exists as a convenience that sends a `notifications/progress` custom notification on the wire for servers that track client-side progress. There is no `initialized`, no `roots/list_changed`, and no task status from clients.
+
+Errors during handling go through `handle_error` / `handle_process_error`, both of which default to swallowing the failure quietly (the process-error default logs via `tracing::info` unless the runtime is shut down).
+
+## Related pages
+
+- [Subscriptions](/docs/clients/subscriptions-listen)
+- [ClientHandler Trait](/docs/clients/client-handler)
+- [Response Caching](/docs/clients/response-caching)
+- [Logging](/docs/clients/logging)
+- [Transports Overview](/docs/transports/overview)

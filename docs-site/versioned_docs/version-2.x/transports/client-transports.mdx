@@ -1,0 +1,152 @@
+---
+id: client-transports
+title: Client Transports
+description: Building the client side — ClientStreamableTransport, StreamableTransportOptions, per-request auth headers with RequestHeaderProvider, and stdio subprocess launch
+---
+
+# Client Transports
+
+A client picks its transport once and then forgets about it: `ClientRuntime` exposes the same `request_tool_list`, `request_tool_call`, `request_resource_read` and `request_prompt` calls whether bytes go down a pipe or over HTTPS. This page covers the three client-side transports and the options that shape them.
+
+## Streamable HTTP
+
+`ClientStreamableTransport` POSTs each JSON-RPC message to your MCP URL and reads the reply from that same response. Build it from `StreamableTransportOptions`, which nests a `RequestOptions`:
+
+```toml
+[dependencies]
+rust-mcp-sdk = { version = "2.0.0", features = ["client", "streamable-http"] }
+tokio = { version = "1", features = ["full"] }
+async-trait = "0.1"
+reqwest = "0.12"
+```
+
+```rust
+use rust_mcp_sdk::{
+    error::SdkResult,
+    mcp_client::{client_runtime, ClientHandler},
+    schema::{ClientCapabilities, Implementation},
+    ClientDetails, McpClient, RequestOptions, StreamableTransportOptions,
+};
+use std::collections::HashMap;
+
+#[derive(Default)]
+struct MyClientHandler;
+#[async_trait::async_trait]
+impl ClientHandler for MyClientHandler {}
+
+#[tokio::main]
+async fn main() -> SdkResult<()> {
+    let client_details = ClientDetails {
+        client_info: Implementation {
+            name: "my-mcp-client".into(),
+            version: "0.1.0".into(),
+            title: None,
+            description: None,
+            icons: vec![],
+            website_url: None,
+        },
+        capabilities: ClientCapabilities::default(),
+    };
+
+    let transport_options = StreamableTransportOptions {
+        mcp_url: "http://127.0.0.1:8080/mcp".into(),
+        request_options: RequestOptions {
+            request_timeout: std::time::Duration::from_secs(30),
+            custom_headers: Some(HashMap::from([(
+                "authorization".to_string(),
+                "Bearer my-token".to_string(),
+            )])),
+            ..RequestOptions::default()
+        },
+    };
+
+    // `with_transport_options` builds the transport and the runtime together.
+    let client = client_runtime::with_transport_options(
+        client_details,
+        transport_options,
+        MyClientHandler,
+        None,
+    );
+
+    client.clone().start().await?;
+    let tools = client.request_tool_list(None).await?.tools;
+    println!("{} tools", tools.len());
+    client.shut_down().await?;
+    Ok(())
+}
+```
+
+`RequestOptions` fields and what happens when you leave them at `None`:
+
+| Field | Default | Notes |
+|---|---|---|
+| `request_timeout` | 60 s | per-request wait for a response |
+| `max_line_length` | 16 MiB | ceiling for one incoming message |
+| `channel_capacity` | 36 | incoming-message buffer |
+| `retry_delay` | 1 s | used when `None` |
+| `max_retries` | 5 | used when `None` |
+| `custom_headers` | none | static headers on every request; names/values are validated at construction, and a bad one returns `TransportError::Configuration` |
+| `request_header_provider` | none | see below |
+
+`ClientStreamableTransport::new(&options)` is available if you want to construct the transport yourself and pass it to `client_runtime::create_client(McpClientOptions::new(...))` alongside a `Transport`. `shut_down()` waits up to 5 s for the POST worker task to drain and returns `TransportError::ShutdownTimeout` if it does not.
+
+## Per-request headers with `RequestHeaderProvider`
+
+`custom_headers` are static. For headers that depend on *which* message is being sent — a rotating bearer token, a trace header keyed to the tool, a billing tenant — install a provider:
+
+```rust
+use reqwest::header::{HeaderMap, HeaderValue};
+use rust_mcp_sdk::RequestHeaderProvider;
+use std::sync::Arc;
+
+let provider: RequestHeaderProvider = Arc::new(|payload: &str| {
+    let parsed: serde_json::Value = serde_json::from_str(payload).ok()?;
+    let tenant = parsed.get("params")?.get("tenant")?.as_str()?;
+    let mut headers = HeaderMap::new();
+    headers.insert("x-tenant", HeaderValue::from_str(tenant).ok()?);
+    Some(headers)
+});
+```
+
+Pass it as `request_header_provider: Some(provider)`. It receives the raw JSON-RPC payload of each outgoing POST and returns headers merged on top of `custom_headers`, so it wins on name conflicts.
+
+:::note Don't fight the runtime's own headers
+When you go through `client_runtime::with_transport_options`, the runtime *replaces* your provider with a chain that first emits the SEP-2243 standard headers (`Mcp-Method`, `Mcp-Name`), then `Mcp-Param-*` mirrors for tools annotated with `x-mcp-header`, and finally your provider — your headers still take precedence. It also inserts `MCP-Protocol-Version` into `custom_headers` unless you already set it. Set `custom_headers` directly if you need to override the version string.
+:::
+
+## Stdio
+
+For a server you launch yourself there is no URL at all — see [Stdio](/docs/transports/stdio) for the full walkthrough. In one line:
+
+```rust
+let transport = StdioTransport::create_with_server_launch(
+    "npx",
+    vec!["-y".into(), "@modelcontextprotocol/server-everything@latest".into()],
+    None,
+    TransportOptions::default(),
+)?;
+```
+
+The four arguments are `command`, `args`, optional `env`, and `TransportOptions`. On Windows the command is wrapped in `cmd.exe /c`.
+
+## Legacy SSE
+
+`ClientSseTransport::new(server_url, ClientSseTransportOptions::default())` speaks the 2024/2025 `GET /sse` + `POST /messages` pair. It exists for third-party servers that never upgraded; the SDK's own servers reject its message endpoint with `410`. See [Legacy SSE Transport](/docs/transports/sse-legacy).
+
+## Choosing
+
+| | Streamable HTTP | Stdio | Legacy SSE |
+|---|---|---|---|
+| Remote server | yes | no | yes (old servers only) |
+| Auth headers | `custom_headers` / provider | child-process env | `custom_headers` |
+| Reconnect/retry knobs | `retry_delay`, `max_retries` | process restart | `retry_delay`, `max_retries` |
+| Recommended | **yes** | yes, for local | no |
+
+## Related pages
+
+- [Transport Overview](/docs/transports/overview)
+- [Client Overview](/docs/clients/overview)
+- [Stdio Transport](/docs/transports/stdio)
+- [Legacy SSE Transport](/docs/transports/sse-legacy)
+- [OAuth Flow (Client)](/docs/auth/client-auth/oauth-flow)
+- [Build Your First MCP Client](/docs/tutorials/build-your-first-mcp-client)

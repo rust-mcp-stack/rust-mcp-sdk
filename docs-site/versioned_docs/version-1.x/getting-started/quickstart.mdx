@@ -11,7 +11,7 @@ import TabItem from '@theme/TabItem';
 
 By the end of this guide you'll have a working MCP server with one mcp tool : `say_hello`, running locally and tested with the MCP Inspector.
 
-**Prerequisites:** [the SDK installed](/docs/getting-started/installation) (Rust 1.80+).
+**Prerequisites:** [the SDK installed](/docs/1.x/getting-started/installation) (Rust 1.80+).
 
 ## Step 1 - Create the project
 
@@ -57,7 +57,7 @@ impl SayHelloTool {
 ```
 
 :::tip[More tools later?]
-When your server grows beyond a single tool, register them all with [`tool_box!`](/docs/macros/tool-box) - it generates a dispatch enum so you don't have to match tool names by hand. See [Build Your First MCP Server](/docs/tutorials/build-your-first-mcp-server) for a full multi-tool walkthrough.
+When your server grows beyond a single tool, register them all with [`tool_box!`](/docs/1.x/macros/tool-box) - it generates a dispatch enum so you don't have to match tool names by hand. See [Build Your First MCP Server](/docs/1.x/tutorials/build-your-first-mcp-server) for a full multi-tool walkthrough.
 :::
 
 ## Step 4: Create a handler for handling MCP Messages
@@ -124,7 +124,7 @@ impl ServerHandler for HelloMcpHandler {
 }
 ```
 
-> **Note:** Matching tools by hand keeps the quickstart minimal - perfectly fine for a single tool. For real-world servers, let [`tool_box!`](/docs/macros/tool-box) generate this dispatch (including argument parsing and richer error handling) for you - see [Build Your First MCP Server](/docs/tutorials/build-your-first-mcp-server).
+> **Note:** Matching tools by hand keeps the quickstart minimal - perfectly fine for a single tool. For real-world servers, let [`tool_box!`](/docs/1.x/macros/tool-box) generate this dispatch (including argument parsing and richer error handling) for you - see [Build Your First MCP Server](/docs/1.x/tutorials/build-your-first-mcp-server).
 
 ## Step 5: Create and start the Server!
 
@@ -407,12 +407,12 @@ npx -y @modelcontextprotocol/inspector@latest \
 
 Your server works. Now grow it - each page continues from the one before:
 
-1. **[Add a Resource](/docs/getting-started/add-a-resource)** - expose data the LLM can read
-2. **[Add a Prompt](/docs/getting-started/add-a-prompt)** - add a reusable prompt template
-3. **[Build a Client](/docs/getting-started/build-a-client)** - connect to any MCP server programmatically
+1. **[Add a Resource](/docs/1.x/getting-started/add-a-resource)** - expose data the LLM can read
+2. **[Add a Prompt](/docs/1.x/getting-started/add-a-prompt)** - add a reusable prompt template
+3. **[Build a Client](/docs/1.x/getting-started/build-a-client)** - connect to any MCP server programmatically
 
 Or jump to a scenario:
 
-- 🔐 Need authentication? → [Add OAuth to Your Server](/docs/tutorials/add-oauth-to-your-server)
-- 🧩 Have an existing Axum/Actix app? → [Embed MCP (BYO)](/docs/tutorials/embed-mcp-byo)
-- ⏳ Long-running operations? → [Tasks](/docs/tutorials/long-running-tasks)
+- 🔐 Need authentication? → [Add OAuth to Your Server](/docs/1.x/tutorials/add-oauth-to-your-server)
+- 🧩 Have an existing Axum/Actix app? → [Embed MCP (BYO)](/docs/1.x/tutorials/embed-mcp-byo)
+- ⏳ Long-running operations? → [Tasks](/docs/1.x/tutorials/long-running-tasks)

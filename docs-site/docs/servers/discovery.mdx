@@ -1,0 +1,76 @@
+---
+id: discovery
+title: Discovery
+description: Capability advertisement via server/discover — supported protocol versions, serverInfo stamping, and what clients must check.
+---
+
+`server/discover` is a regular stateless request any client may send at any time to learn who the
+server is, what it supports, and which protocol versions it speaks. There is no handshake to
+complete before your first `tools/call`.
+
+## What the server advertises
+
+You declare identity and capabilities once, in `ServerDetails`:
+
+```rust
+use rust_mcp_sdk::{
+    mcp_icon,
+    schema::{Implementation, ServerCapabilities, ServerCapabilitiesTools},
+    ServerDetails,
+};
+
+let server_details = ServerDetails {
+    server_info: Implementation {
+        name: "my-server".into(),
+        version: "1.0.0".into(),
+        title: Some("My Server".into()),
+        icons: vec![mcp_icon!(src = "https://example.com/icon.png", mime_type = "image/png")],
+        ..Default::default()
+    },
+    capabilities: ServerCapabilities {
+        tools: Some(ServerCapabilitiesTools { list_changed: Some(true) }),
+        ..Default::default()
+    },
+    instructions: Some("Use the tools patiently.".into()),
+    meta: None,
+};
+```
+
+Note what is *not* there: `ServerDetails` has no `protocol_version` field. Version negotiation is
+per-request — the client states the version in the request's `_meta`, and the runtime validates it
+(rejecting unsupported versions with `-32022` and a `{ supported, requested }` data object).
+`server/discover` lists the versions you support instead of locking both sides into a negotiated one.
+
+## The default response
+
+`ServerHandler::handle_discover_request` has a working default that builds a `DiscoverResult` from
+`runtime.server_details()`:
+
+- `capabilities` and `instructions` — copied from `ServerDetails`.
+- `supported_versions` — from `crate::utils::supported_protocol_versions()`, currently exactly
+  `["2026-07-28"]`.
+- `result_type: "complete"`, `cache_scope: DiscoverResultCacheScope::Private`, `ttl_ms: 0` —
+  override the handler to change caching (see [Response Caching](/docs/servers/response-caching)).
+
+The runtime then auto-stamps `_meta["io.modelcontextprotocol/serverInfo"]` on the response with your
+`Implementation` — you never add it manually.
+
+## Capabilities drive validation
+
+The advertised `capabilities` are not just decoration. Before dispatch, the runtime compares the
+client's `_meta.clientCapabilities` against what your handler declares required via
+`required_capabilities_for_method` / `required_capabilities_for_tool_call`
+([Request Context](/docs/servers/request-context)) and fails with
+`-32021 MISSING_REQUIRED_CLIENT_CAPABILITY` when a declared capability is missing - validation that is
+per-request and self-contained.
+
+A `ServerHandlerCore` implementation must answer `server/discover` itself — the compiled reference
+is `examples/common/example_server_handler_core.rs`.
+
+## Related pages
+
+- [Servers Overview](/docs/servers/overview)
+- [Request Context](/docs/servers/request-context)
+- [Response Caching](/docs/servers/response-caching)
+- [ServerHandler Trait](/docs/servers/server-handler)
+- [Header Validation](/docs/servers/header-validation)

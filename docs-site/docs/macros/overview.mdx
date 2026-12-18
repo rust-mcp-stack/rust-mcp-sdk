@@ -1,32 +1,62 @@
 ---
 id: overview
 title: Macros Overview
-description: Procedural macros for MCP development
+description: Procedural and declarative macros in rust-mcp-sdk 2.0 — mcp_tool, mcp_prompt, mcp_resource, mcp_elicit, JsonSchema, tool_box and mcp_icon
 ---
 
-The `macros` feature provides procedural macros that simplify common MCP tasks.
+Declaring MCP primitives by hand means repeatedly wiring serde structs, JSON Schema maps, and
+`rust_mcp_schema` types together. The macros do that wiring for you: you annotate a struct once,
+and the macro generates the schema object, accessors, and dispatch helpers that protocol
+2026-07-28 expects. All of it happens at compile time — the generated code is the same
+`Tool`, `Resource`, or `ElicitRequestFormParams` value you could construct manually.
 
-Enable with:
+## Enabling macros
+
+The procedural macros live in the separate `rust-mcp-macros` crate and are enabled through the
+`macros` feature of `rust-mcp-sdk` (on by default):
 
 ```toml
 [dependencies]
-rust-mcp-sdk = { version = "1.0", features = ["macros"] }
+rust-mcp-sdk = { version = "2.0.0", features = ["macros"] }
 ```
 
-## Available Macros
+Import them through the SDK re-export:
 
-| Macro | Purpose |
-|-------|---------|
-| `mcp_tool` | Generate `Tool` from a struct |
-| `mcp_prompt` | Generate `Prompt` from a struct with message templates |
-| `mcp_elicit` | Generate elicitation schemas |
-| `mcp_resource` | Generate static `Resource` definitions |
-| `mcp_resource_template` | Generate parameterized `ResourceTemplate` definitions |
-| `JsonSchema` | Derive macro for JSON Schema generation |
+```rust
+use rust_mcp_sdk::macros::{mcp_tool, mcp_prompt, mcp_resource, mcp_elicit, JsonSchema};
+```
 
-The `tool_box!` and `mcp_icon!` macros are plain `macro_rules!` exported from the SDK crate root - they are always available and do not require the `macros` feature.
+## The procedural macros
 
-| Macro | Purpose |
-|-------|---------|
-| `tool_box!` | Generate an enum from multiple tools |
-| `mcp_icon!` | Convenient `Icon` builder |
+| Macro | Generates |
+|-------|-----------|
+| [`#[mcp_tool]`](/docs/macros/mcp-tool) | `Tool` definition + `tool()`, `tool_name()`, `request_params()` from a params struct |
+| [`#[mcp_prompt]`](/docs/servers/prompts) | `Prompt` + argument parsing (`from_arguments`) and template rendering (`render`) |
+| [`#[mcp_resource]`](/docs/macros/mcp-resource) | Static `Resource` definition + `RESOURCE_URI` constant |
+| [`#[mcp_resource_template]`](/docs/macros/mcp-resource) | Parameterized `ResourceTemplate` + `RESOURCE_URI_TEMPLATE` constant |
+| [`#[mcp_elicit]`](/docs/macros/mcp-elicit) | Form/URL elicitation params and typed result parsing for MRTR flows |
+| [`#[derive(JsonSchema)]`](/docs/macros/json-schema) | `json_schema()` — JSON Schema for the other macros and for tool input schemas |
+
+:::note
+`#[mcp_tool]` has no `execution` attribute. Tool behavior is described only by the `*_hint`
+annotation attributes.
+:::
+
+## Declarative macros from the SDK crate root
+
+Two helpers are plain `macro_rules!` macros exported directly by `rust-mcp-sdk`. They are always
+available and do **not** require the `macros` feature:
+
+| Macro | Generates |
+|-------|-----------|
+| [`tool_box!`](/docs/macros/tool-box) | An enum over your `mcp_tool` structs with `TryFrom<CallToolRequestParams>` dispatch |
+| [`mcp_icon!`](/docs/macros/mcp-icon) | A `schema::Icon` value with shorthand syntax |
+
+## Related pages
+
+- [mcp_tool](/docs/macros/mcp-tool)
+- [ToolBox](/docs/macros/tool-box)
+- [mcp_elicit](/docs/macros/mcp-elicit)
+- [mcp_resource](/docs/macros/mcp-resource)
+- [mcp_icon](/docs/macros/mcp-icon)
+- [JsonSchema derive](/docs/macros/json-schema)

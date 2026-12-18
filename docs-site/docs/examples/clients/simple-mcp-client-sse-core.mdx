@@ -1,13 +1,24 @@
 ---
 id: simple-mcp-client-sse-core
-title: Simple Client (SSE Core)
-description: MCP client connecting via SSE with ClientHandlerCore
+title: Simple Client (SSE Legacy Core)
+description: Legacy SSE client using ClientHandlerCore raw dispatch
 ---
 
 Location: `crates/rust-mcp-sdk/examples/simple-mcp-client-sse-core.rs`
 
-SSE client using `ClientHandlerCore`.
+The legacy SSE client built on `ClientHandlerCore` for raw message dispatch: the core handler is adapted via `to_mcp_client_handler()` and passed to the standard `client_runtime`, pointed at `http://127.0.0.1:3001/sse` (a server-everything started with the `sse` argument).
 
 ```bash
 cargo run --example simple-mcp-client-sse-core -p rust-mcp-sdk
 ```
+
+:::caution Legacy transport
+SSE exists only for backward compatibility with pre-2026-07-28 servers; v2 SDK servers no longer accept messages over it. Use [Streamable HTTP](/docs/transports/streamable-http) instead.
+:::
+
+## Related pages
+
+- [Simple Client (SSE Legacy)](/docs/examples/clients/simple-mcp-client-sse)
+- [SSE Legacy Transport](/docs/transports/sse-legacy)
+- [ClientHandlerCore](/docs/clients/client-handler-core)
+- [Examples Overview](/docs/examples/overview)

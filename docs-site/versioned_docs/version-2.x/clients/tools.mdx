@@ -1,0 +1,102 @@
+---
+id: tools
+title: Client Tools
+description: Discovering, listing with cursor pagination, and calling tools from an MCP client
+---
+
+Tool discovery and invocation are plain request/response exchanges — on the stateless `2026-07-28` protocol there is no session to establish first. The typical flow is: `request_discover` (optional), `request_tool_list`, then a tool call.
+
+## Listing tools
+
+`request_tool_list` takes optional pagination parameters and returns one page plus a cursor:
+
+```rust
+use rust_mcp_sdk::schema::*;
+
+let page = client.request_tool_list(None).await?;
+for tool in &page.tools {
+    println!("{} — {}", tool.name, tool.description.clone().unwrap_or_default());
+}
+
+// follow a cursor manually
+let next = client
+    .request_tool_list(Some(PaginatedRequestParams {
+        cursor: page.next_cursor.clone(),
+        meta: Default::default(),
+    }))
+    .await?;
+```
+
+To skip cursor bookkeeping, use the `ClientRuntime` auto-pagination helper. It follows `nextCursor` for you (up to 64 pages by default, with cycle detection) and returns a flat vector:
+
+```rust
+let all_tools: Vec<Tool> = client.list_all_tools(None, None).await?;
+```
+
+:::tip SEP-2243
+`request_tool_list` also validates each tool's `x-mcp-header` annotations and registers them, so matching tool arguments can be mirrored into `Mcp-Param-*` HTTP headers on subsequent calls. Tools whose header requirements cannot be satisfied are filtered out of the returned list.
+:::
+
+## Calling tools
+
+Build `CallToolRequestParams` directly — note the required `meta` field (the runtime replaces it with the canonical per-request metadata anyway) and the MRTR slots you normally leave empty:
+
+```rust
+let arguments = serde_json::json!({ "a": 100, "b": 28 })
+    .as_object()
+    .unwrap()
+    .clone();
+
+let request = CallToolRequestParams {
+    name: "add".to_string(),
+    arguments: Some(arguments),
+    meta: RequestMetaObject::default(),
+    input_responses: None,
+    request_state: None,
+};
+```
+
+There are two ways to send it, and the difference matters:
+
+| Method | Behaviour |
+| --- | --- |
+| `client.request_tool_call(request)` | Single round. A `input_required` turn-around fails conversion to `CallToolResult`. |
+| `client.call_tool(request)` | MRTR auto-driver on `ClientRuntime`: fulfils input requests via your handler and retries, up to 10 rounds. Requires the concrete `Arc<ClientRuntime>`, not `&dyn McpClient`. |
+
+Prefer `call_tool` unless you need manual control; see [MRTR Retry Loop](/docs/clients/mrtr-retry-loop).
+
+## Reading the result
+
+`CallToolResult` carries an ordered list of content blocks, an `is_error` flag, and optional `structured_content`:
+
+```rust
+let result: CallToolResult = client.call_tool(request).await?;
+
+if result.is_error.unwrap_or(false) {
+    // tool reported a failure *inside* the result (not a JSON-RPC error)
+    for block in &result.content {
+        if let ContentBlock::TextContent(text) = block {
+            eprintln!("tool error: {}", text.text);
+        }
+    }
+} else {
+    // convenience helper for the common "first block is text" case
+    println!("{}", result.content.first().unwrap().as_text_content()?.text);
+}
+
+// typed output, when the tool declares an outputSchema
+if let Some(structured) = &result.structured_content {
+    println!("{structured}");
+}
+```
+
+`ContentBlock` variants are `TextContent`, `ImageContent`, `AudioContent`, `ResourceLink`, and `EmbeddedResource`.
+
+## Related pages
+
+- [Clients Overview](/docs/clients/overview)
+- [MRTR Retry Loop](/docs/clients/mrtr-retry-loop)
+- [Response Caching](/docs/clients/response-caching)
+- [Notifications](/docs/clients/notifications)
+- [Server Tools](/docs/servers/tools)
+- [Quickstart](/docs/getting-started/quickstart)

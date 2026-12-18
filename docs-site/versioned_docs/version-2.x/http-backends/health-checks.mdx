@@ -1,0 +1,72 @@
+---
+id: health-checks
+title: Health Checks
+description: The optional /health endpoint on MCP HTTP backends, the HealthHandler trait, and custom readiness payloads for orchestrator probes
+---
+
+The health endpoint is not part of the MCP spec — it is a quality-of-life addition for the infrastructure around your server: load balancers (nginx, Traefik, Cloudflare) and container orchestrators (Kubernetes, Docker Swarm, ECS) that periodically ask "are you alive?". Both backends mount one when you set `health_endpoint`; it is **disabled by default** (`None`).
+
+## Enabling it
+
+```rust
+AxumServerOptions {
+    health_endpoint: Some("/health".into()),
+    ..Default::default()
+}
+```
+
+Any path works, and `ActixServerOptions` uses the same field. In BYO mode, `McpMountOptions::health_endpoint` mounts the route the same way. The route is `GET`-only.
+
+Without a custom handler, the response is a static `200` JSON body carrying status and build metadata:
+
+```json
+{ "status": "ok", "server": "rust-mcp-sdk", "version": "2.0.0" }
+```
+
+No middleware chain runs for health requests — not DNS protection, not auth — so probes from your orchestrator never need credentials or a pinned `Host`. Keep that in mind: serve the endpoint on an internal interface if even the version string is sensitive, or replace the handler (below) to return `404` when unauthenticated.
+
+## Custom handlers
+
+Implement `HealthHandler` (in `rust_mcp_sdk::mcp_http`) to do real checks — database pings, dependency probes — and set it via `health_handler`:
+
+```rust
+use rust_mcp_sdk::mcp_http::{self, GenericBodyExt};
+
+struct DeepHealth;
+
+impl mcp_http::HealthHandler for DeepHealth {
+    fn call(
+        &self,
+        _req: mcp_http::http::Request<&str>,
+    ) -> mcp_http::http::Response<mcp_http::GenericBody> {
+        let ok = /* your probe, e.g. db.try_ping().is_ok() */ true;
+        let status = serde_json::json!({
+            "status": if ok { "ok" } else { "degraded" },
+            "checks": { "database": ok },
+        });
+        let code = if ok { mcp_http::http::StatusCode::OK }
+                   else { mcp_http::http::StatusCode::SERVICE_UNAVAILABLE };
+        mcp_http::GenericBody::from_value(&status).into_json_response(code, None)
+    }
+}
+```
+
+The trait method is synchronous and receives the raw request — keep it fast; a slow `/health` makes Kubernetes restart a perfectly busy pod. A runnable variant lives at `crates/rust-mcp-sdk/examples/streamable_http_healthcheck.rs`, which returns metadata with a custom payload on Axum.
+
+## Wire it to probes
+
+- Kubernetes: point `livenessProbe`/`readinessProbe` `httpGet.path` at your chosen path.
+- Docker: `HEALTHCHECK CMD curl -f http://localhost:8080/health || exit 1`.
+- Load balancers: same path as the backend health check.
+
+Returning `503` from a custom handler is the conventional signal for "process is up but not ready", which lets a readiness probe drain traffic while a separate liveness probe leaves the container alone. The built-in static handler always answers `200`, so it proves only that the HTTP stack is accepting connections. Note also that `message_observer` only sees MCP traffic, never health probes — wire your own metrics if you need deeper signals.
+
+For metrics and log-side observability — including the `message_observer` hook — see [Monitoring](/docs/deployment/monitoring).
+
+## Related pages
+
+- [Axum Backend](/docs/http-backends/axum)
+- [Actix Backend](/docs/http-backends/actix)
+- [HTTP Mounting and Status Codes](/docs/http-backends/http-mounting)
+- [Monitoring](/docs/deployment/monitoring)
+- [Production Checklist](/docs/deployment/production-checklist)

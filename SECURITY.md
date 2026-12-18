@@ -2,11 +2,11 @@
 
 ## Supported Versions
 
-| Version | Supported |
-|---------|-----------|
-| 1.0.x   | Yes       |
-| 0.10.x  | Yes       |
-| < 0.10  | No        |
+| Version | Protocol | Supported |
+|---------|----------|-----------|
+| 2.x     | MCP 2026-07-28 | Yes |
+| 1.x     | MCP 2025-11-25 (LTS) | Yes (critical security fixes until at least 2027-07-28) |
+| < 1.0   | —        | No  |
 
 ## Reporting a Vulnerability
 

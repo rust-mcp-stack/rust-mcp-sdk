@@ -1,74 +1,73 @@
 ---
 id: server-handler
 title: ServerHandler Trait
-description: The recommended handler trait for MCP servers
+description: The recommended high-level handler trait for v2 MCP servers — typed per-method handlers with request context and defaults.
 ---
 
-`ServerHandler` is the recommended trait for most projects. It provides default implementations for all MCP operations - you override only the methods relevant to your application.
-
-## Key Methods
-
-```rust
-#[async_trait]
-pub trait ServerHandler: Send + Sync + 'static {
-    async fn on_initialized(&self, runtime: Arc<dyn McpServer>) {}
-    // Has a default implementation - only override it to customize initialization.
-    async fn handle_initialize_request(
-        &self, params: InitializeRequestParams, runtime: Arc<dyn McpServer>
-    ) -> Result<InitializeResult, RpcError> { /* default impl */ }
-    async fn handle_ping_request(
-        &self, _params: Option<RequestParams>, runtime: Arc<dyn McpServer>
-    ) -> Result<Result, RpcError>;
-    async fn handle_list_tools_request(
-        &self, _request: Option<PaginatedRequestParams>, runtime: Arc<dyn McpServer>
-    ) -> Result<ListToolsResult, RpcError>;
-    async fn handle_call_tool_request(
-        &self, params: CallToolRequestParams, runtime: Arc<dyn McpServer>
-    ) -> Result<CallToolResult, CallToolError>;
-    async fn handle_list_resources_request(
-        &self, _request: Option<PaginatedRequestParams>, runtime: Arc<dyn McpServer>
-    ) -> Result<ListResourcesResult, RpcError>;
-    async fn handle_read_resource_request(
-        &self, params: ReadResourceRequestParams, runtime: Arc<dyn McpServer>
-    ) -> Result<ReadResourceResult, RpcError>;
-    async fn handle_list_prompts_request(
-        &self, _request: Option<PaginatedRequestParams>, runtime: Arc<dyn McpServer>
-    ) -> Result<ListPromptsResult, RpcError>;
-    async fn handle_get_prompt_request(
-        &self, params: GetPromptRequestParams, runtime: Arc<dyn McpServer>
-    ) -> Result<GetPromptResult, RpcError>;
-    async fn handle_complete_request(
-        &self, params: CompleteRequestParams, runtime: Arc<dyn McpServer>
-    ) -> Result<CompleteResult, RpcError>;
-    // ... plus notification handlers, logging, progress, etc.
-}
-```
-
-## Custom Handler Example
+`ServerHandler` is the recommended way to implement server logic. Instead of matching on raw
+method strings, you override one typed `async fn` per protocol method. Every method has a safe
+default, so a tool-only server implements just `handle_list_tools_request` and
+`handle_call_tool_request`.
 
 ```rust
-#[async_trait]
-impl ServerHandler for MyHandler {
-    async fn handle_list_tools_request(
-        &self, _request: Option<PaginatedRequestParams>, _runtime: Arc<dyn McpServer>,
-    ) -> Result<ListToolsResult, RpcError> {
-        Ok(ListToolsResult {
-            tools: vec![MyTool::tool()],
-            meta: None, next_cursor: None,
-        })
-    }
+use rust_mcp_sdk::mcp_server::ServerHandler;
+use rust_mcp_sdk::ToMcpServerHandler;
 
-    async fn handle_call_tool_request(
-        &self, params: CallToolRequestParams, _runtime: Arc<dyn McpServer>,
-    ) -> Result<CallToolResult, CallToolError> {
-        match params.name.as_str() {
-            "my_tool" => Ok(CallToolResult::text_content(vec![TextContent::new(
-                "result".into(), None, None,
-            )])),
-            _ => Err(CallToolError::unknown_tool(params.name)),
-        }
-    }
-}
+let handler = MyHandler {}.to_mcp_server_handler();
 ```
 
-Convert to a runtime handler with `.to_mcp_server_handler()`.
+`to_mcp_server_handler()` (from the `ToMcpServerHandler` trait, blanket-implemented for every
+`ServerHandler`) wraps your type into the `Arc<dyn McpServerHandler>` that `McpServerOptions`
+expects, adding the runtime's cross-cutting behavior: capability gating, header validation
+metadata, discovery and subscription defaults.
+
+## Request handlers
+
+All request handlers receive the validated [`&RequestContext`](/docs/servers/request-context) and
+an `Arc<dyn McpServer>` runtime handle for sending notifications:
+
+| Method | Returns | Default |
+| --- | --- | --- |
+| `handle_list_tools_request(params, context, runtime)` | `Result<ListToolsResult, RpcError>` | method-not-found |
+| `handle_call_tool_request(params, context, runtime)` | `Result<ServerResult, CallToolError>` | `CallToolResult` with `isError` and "Unknown tool" text |
+| `handle_call_tool_request_mrtr(params, context, runtime)` | `Result<ServerResult, RpcError>` | delegates to `handle_call_tool_request` |
+| `handle_list_resources_request` / `handle_list_resource_templates_request` | `Result<ListResourcesResult, RpcError>` / `Result<ListResourceTemplatesResult, RpcError>` | method-not-found |
+| `handle_read_resource_request(params, context, runtime)` | `Result<ServerResult, RpcError>` | method-not-found |
+| `handle_list_prompts_request` | `Result<ListPromptsResult, RpcError>` | method-not-found |
+| `handle_get_prompt_request(params, context, runtime)` | `Result<ServerResult, RpcError>` | method-not-found |
+| `handle_complete_request(params, context, runtime)` | `Result<CompleteResult, RpcError>` | method-not-found |
+| `handle_discover_request(params, context, runtime)` | `Result<DiscoverResult, RpcError>` | builds from `runtime.server_details()` |
+| `handle_subscriptions_listen_request(request_id, params, context, runtime)` | `Result<SubscriptionsListenResult, RpcError>` | stores filter, acknowledges |
+| `handle_custom_request(request, context, runtime)` | `Result<GenericResult, RpcError>` | method-not-found |
+
+Note the three handlers that return `ServerResult` instead of a concrete result:
+`tools/call`, `resources/read`, and `prompts/get` are the methods that can answer with a
+[MRTR](/docs/servers/mrtr) `InputRequiredResult`, so their return type is the full result envelope.
+
+Returning `Err(RpcError::method_not_found())` (the default) makes the runtime respond with JSON-RPC
+error `-32601`; returning `Ok(...)` yields the success envelope. The framework auto-stamps
+`_meta["io.modelcontextprotocol/serverInfo"]` on responses — you don't add it yourself.
+
+## Capability and header hooks
+
+Three synchronous hooks feed the runtime's validation layers:
+
+- `required_capabilities_for_method(method)` and `required_capabilities_for_tool_call(tool_name)`
+  declare which client capabilities must be present in `_meta.clientCapabilities`. The runtime
+  rejects the request with `-32021 MISSING_REQUIRED_CLIENT_CAPABILITY` before your handler runs.
+- `tool_header_annotations(tool_name)` returns the `x-mcp-header` parameter annotations used by
+  [HTTP header validation](/docs/servers/header-validation).
+
+## Notification and error handlers
+
+`handle_cancelled_notification(params, runtime)` and `handle_custom_notification(notification)`
+default to `Ok(())` — notifications never produce a response. `handle_error(error, runtime)` runs
+when the runtime produces an error it needs to report; override it to log or observe failures.
+
+## Related pages
+
+- [Servers Overview](/docs/servers/overview)
+- [ServerHandlerCore](/docs/servers/server-handler-core)
+- [Tools](/docs/servers/tools)
+- [Request Context](/docs/servers/request-context)
+- [Discovery](/docs/servers/discovery)

@@ -1,0 +1,131 @@
+---
+id: client-handler
+title: ClientHandler Trait
+description: The recommended high-level handler trait for MCP clients, with safe defaults for every server message
+---
+
+`ClientHandler` (`rust_mcp_sdk::mcp_client::ClientHandler`) is the recommended way to react to messages arriving *from* the server. Every method has a default implementation, so you override only what your client actually supports.
+
+```rust
+#[async_trait]
+pub trait ClientHandler: Send + Sync + 'static {
+    // Server-initiated requests (default: method_not_found error)
+    async fn handle_elicit_request(
+        &self,
+        params: ElicitRequestParams,
+        runtime: &dyn McpClient,
+    ) -> Result<ElicitResult, RpcError>;
+
+    async fn handle_create_message_request(
+        &self,
+        params: CreateMessageRequestParams,
+        runtime: &dyn McpClient,
+    ) -> Result<CreateMessageResult, RpcError>;
+
+    async fn handle_list_roots_request(
+        &self,
+        params: Option<ListRootsRequestParams>,
+        runtime: &dyn McpClient,
+    ) -> Result<ListRootsResult, RpcError>;
+
+    async fn handle_custom_request(
+        &self,
+        request: CustomRequest,
+        runtime: &dyn McpClient,
+    ) -> Result<ListRootsResult, RpcError>;
+
+    // Server notifications (default: Ok(()))
+    async fn handle_tool_list_changed_notification(
+        &self, params: Option<NotificationParams>, runtime: &dyn McpClient,
+    ) -> Result<(), RpcError>;
+    // … prompt/resource list changed, resource updated, progress,
+    //   cancelled, logging message, subscriptions acknowledged, custom
+}
+```
+
+:::note
+The request defaults return `Err(RpcError::method_not_found())`, while notification defaults return `Ok(())` — an unhandled notification is silently ignored, an unhandled request fails the exchange.
+:::
+
+## Requests arrive via MRTR, not standalone RPC
+
+On protocol `2026-07-28` there are no standalone server→client RPCs. Elicitation, sampling, and roots requests reach your handler as **input requests embedded in an `input_required` result** during a mid-request turn-around (see [MRTR Retry Loop](/docs/clients/mrtr-retry-loop)). When you call the auto-driver `client.call_tool(...)`, the runtime's internal handler dispatches each entry of the server's `inputRequests` map to the matching method above:
+
+- `InputRequest::ElicitRequest` → `handle_elicit_request`
+- `InputRequest::CreateMessageRequest` → `handle_create_message_request`
+- `InputRequest::ListRootsRequest` → `handle_list_roots_request`
+
+If you never use an MRTR auto-driver, your request handlers are simply never called.
+
+## Capabilities
+
+Capabilities you handle must be declared in `ClientDetails::capabilities`; they are stamped into every request's `_meta`, and servers enforce them with error code `-32021` (`MISSING_REQUIRED_CLIENT_CAPABILITY`):
+
+```rust
+let capabilities = ClientCapabilities {
+    elicitation: Some(ClientElicitation {
+        form: Some(Default::default()),
+        url: Some(Default::default()),
+    }),
+    ..Default::default()
+};
+```
+
+## Wiring the handler in
+
+Use `to_mcp_client_handler()` to box your handler for `McpClientOptions::new` with `create_client`; `with_transport_options` takes the handler directly:
+
+```rust
+let client = client_runtime::create_client(McpClientOptions::new(
+    client_details,
+    transport,
+    MyClientHandler {}.to_mcp_client_handler(),
+));
+```
+
+## Example: accepting elicitation
+
+```rust
+pub struct MyClientHandler;
+
+#[async_trait]
+impl ClientHandler for MyClientHandler {
+    async fn handle_elicit_request(
+        &self,
+        params: ElicitRequestParams,
+        _runtime: &dyn McpClient,
+    ) -> Result<ElicitResult, RpcError> {
+        match params {
+            ElicitRequestParams::FormParams(form) => {
+                println!("Server asks: {}", form.message);
+                let mut content = std::collections::BTreeMap::new();
+                content.insert(
+                    "name".to_string(),
+                    ElicitResultContent::Primitive(ElicitResultContentPrimitive::String(
+                        "Alice".into(),
+                    )),
+                );
+                Ok(ElicitResult {
+                    action: ElicitResultAction::Accept,
+                    content: Some(content),
+                })
+            }
+            ElicitRequestParams::UrlParams(url) => {
+                println!("Visit {} to continue", url.url);
+                Ok(ElicitResult {
+                    action: ElicitResultAction::Accept,
+                    content: None,
+                })
+            }
+        }
+    }
+}
+```
+
+## Related pages
+
+- [ClientHandlerCore Trait](/docs/clients/client-handler-core)
+- [Elicitation](/docs/clients/elicitation)
+- [Notifications](/docs/clients/notifications)
+- [MRTR Retry Loop](/docs/clients/mrtr-retry-loop)
+- [Handler Traits](/docs/core-concepts/handler-traits)

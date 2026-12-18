@@ -1,0 +1,205 @@
+---
+id: stdio
+title: Stdio Transport
+description: Line-delimited JSON-RPC over a child process — server-side StdioTransport and client-side process launching
+---
+
+# Stdio Transport
+
+`StdioTransport` speaks newline-delimited JSON-RPC over standard input and standard output. It is the default choice for every local integration: the MCP client starts the server as a subprocess, writes requests to its stdin, and reads responses from its stdout. There is one client and one server, and the process boundary *is* the connection — no ports, no URLs, no sessions.
+
+```toml
+[dependencies]
+rust-mcp-sdk = "2.0.0"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+async-trait = "0.1"
+```
+
+The `stdio` feature is on by default; the underlying type is re-exported from `rust-mcp-sdk` (it lives in `rust-mcp-transport`).
+
+## One type, two roles
+
+`StdioTransport<R>` is generic over the message it *receives*, which makes the same struct work in both directions:
+
+- `StdioTransport::new(options)` — **server side**. Uses the current process's stdin/stdout.
+- `StdioTransport::create_with_server_launch(command, args, env, options)` — **client side**. Spawns the given command and connects to its pipes.
+
+Both return `TransportResult<Self>` and take a `TransportOptions`.
+
+### Server side
+
+```rust
+use async_trait::async_trait;
+use rust_mcp_sdk::{
+    error::SdkResult, macros,
+    mcp_server::{server_runtime, McpServerOptions, ServerHandler},
+    schema::{
+        schema_utils::CallToolError, CallToolRequestParams, CallToolResult, Implementation,
+        ListToolsResult, ListToolsResultCacheScope, PaginatedRequestParams, RpcError,
+        ServerCapabilities, ServerCapabilitiesTools, ServerResult,
+    },
+    McpServer, RequestContext, ServerDetails, StdioTransport, ToMcpServerHandler, TransportOptions,
+};
+
+#[macros::mcp_tool(name = "say_hello", description = "returns a greeting")]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, macros::JsonSchema)]
+pub struct SayHelloTool {}
+
+#[derive(Default)]
+struct HelloHandler;
+
+#[async_trait]
+impl ServerHandler for HelloHandler {
+    async fn handle_list_tools_request(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: std::sync::Arc<dyn McpServer>,
+    ) -> std::result::Result<ListToolsResult, RpcError> {
+        Ok(ListToolsResult {
+            tools: vec![SayHelloTool::tool()],
+            cache_scope: ListToolsResultCacheScope::Private,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+            meta: None,
+            next_cursor: None,
+        })
+    }
+
+    async fn handle_call_tool_request(
+        &self,
+        params: CallToolRequestParams,
+        _context: &RequestContext,
+        _runtime: std::sync::Arc<dyn McpServer>,
+    ) -> std::result::Result<ServerResult, CallToolError> {
+        if params.name == "say_hello" {
+            Ok(ServerResult::from(CallToolResult::text_content(vec![
+                "Hello from Rust MCP SDK!".into(),
+            ])))
+        } else {
+            Err(CallToolError::unknown_tool(params.name))
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> SdkResult<()> {
+    let server_details = ServerDetails {
+        server_info: Implementation {
+            name: "hello-rust-mcp".into(),
+            version: "0.1.0".into(),
+            title: Some("Hello World MCP Server".into()),
+            description: Some("A minimal Rust MCP server".into()),
+            icons: vec![],
+            website_url: Some("https://github.com/rust-mcp-stack/rust-mcp-sdk".into()),
+        },
+        capabilities: ServerCapabilities {
+            tools: Some(ServerCapabilitiesTools {
+                list_changed: Some(true),
+            }),
+            ..Default::default()
+        },
+        instructions: None,
+        meta: None,
+    };
+
+    // Current process's stdin/stdout become the transport.
+    let transport = StdioTransport::new(TransportOptions::default())?;
+
+    let server = server_runtime::create_server(McpServerOptions {
+        server_details,
+        transport,
+        handler: HelloHandler.to_mcp_server_handler(),
+        message_observer: None,
+    });
+
+    server.start().await
+}
+```
+
+:::caution stdout is a protocol channel
+Because stdout carries JSON-RPC, `println!` anywhere in a stdio server corrupts the stream. Log to `stderr` instead — the transport exposes stderr as its `IoStream` and `tracing_subscriber` writes there by default.
+:::
+
+### Client side
+
+```rust
+use rust_mcp_sdk::{
+    error::SdkResult,
+    mcp_client::{client_runtime, ClientHandler, McpClientOptions},
+    schema::*,
+    ClientDetails, StdioTransport, ToMcpClientHandler, TransportOptions,
+};
+
+#[derive(Default)]
+struct MyClientHandler;
+#[async_trait::async_trait]
+impl ClientHandler for MyClientHandler {}
+
+#[tokio::main]
+async fn main() -> SdkResult<()> {
+    let client_details = ClientDetails {
+        client_info: Implementation {
+            name: "my-client".into(),
+            version: "0.1.0".into(),
+            title: None,
+            description: None,
+            icons: vec![],
+            website_url: None,
+        },
+        capabilities: ClientCapabilities::default(),
+    };
+
+    // Spawn the server and connect to its pipes.
+    let transport = StdioTransport::create_with_server_launch(
+        "npx",
+        vec![
+            "-y".to_string(),
+            "@modelcontextprotocol/server-everything@latest".to_string(),
+        ],
+        None,
+        TransportOptions::default(),
+    )?;
+
+    let client = client_runtime::create_client(McpClientOptions::new(
+        client_details,
+        transport,
+        MyClientHandler {}.to_mcp_client_handler(),
+    ));
+
+    client.clone().start().await?;
+    let tools = client.request_tool_list(None).await?.tools;
+    for tool in tools {
+        println!("{}", tool.name);
+    }
+    client.shut_down().await?;
+    Ok(())
+}
+```
+
+On Windows the launch command is wrapped as `cmd.exe /c <command> <args…>`; on Unix the child is placed in its own process group.
+
+## Options and shutdown behaviour
+
+`TransportOptions` (in `rust-mcp-transport`) has three fields, all with defaults:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `timeout` | 60 s | how long a dispatched request waits for its response |
+| `max_line_length` | 16 MiB | ceiling for one incoming newline-delimited message; oversized lines are dropped with a warning and the stream resumes on the next line |
+| `channel_capacity` | 36 | buffer depth of the incoming-message channel |
+
+`shut_down()` signals a cancellation token, which stops the reader/writer tasks and marks the transport closed. The child process is spawned with `kill_on_drop(true)`, so dropping the transport's process handle terminates it — and because `StdioTransport` does not hold the `Child` itself, the transport also clears its pending-request map when the child exits, so any awaiting caller wakes up rather than hanging.
+
+Two `Transport` methods are deliberately unsupported on stdio and return `TransportError::Internal`: `keep_alive` (a pipe tells you when the peer died — no heartbeat needed) and `consume_string_payload` (used only by the HTTP transports to inject a body).
+
+## Related pages
+
+- [Transport Overview](/docs/transports/overview)
+- [Client Transports](/docs/transports/client-transports)
+- [Custom Transports](/docs/transports/custom-transports)
+- [Build Your First MCP Client](/docs/tutorials/build-your-first-mcp-client)
+- [Running a Server](/docs/deployment/running)
+- [Cargo Features](/docs/deployment/cargo-features)

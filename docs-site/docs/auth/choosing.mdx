@@ -1,60 +1,100 @@
 ---
 id: choosing
 title: Choosing an Auth Approach
-description: Decision tree to pick the right authentication pattern for your MCP server
+description: Decision tree for protecting an MCP server or authenticating an MCP client with the 2.0 SDK
 ---
 
-# Choosing an Auth Approach
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
 
-rust-mcp-sdk supports several authentication patterns. Which one you need depends on your infrastructure.
+Authentication has two independent halves in this SDK: **server auth** (verifying tokens that arrive) and **client auth** (obtaining tokens to send). You often need both — a hosted MCP server plus clients that connect to it — but they are configured separately.
 
 ## Decision tree
 
-```
-Do you run your own identity provider?
-  ├── YES → Does it support Dynamic Client Registration (DCR)?
-  │          ├── YES → RemoteAuthProvider  (Keycloak, WorkOS, Scalekit)
-  │          └── NO  → OAuthProxy          (coming soon - not yet in v1.0.0)
-  │
-  └── NO → Do tokens come from an external system you don't control?
-             ├── YES → Token Verification  (validate JWTs or call introspection)
-             └── NO  → You probably don't need auth yet
+1. **Should your server be protected at all?**
+   - Local stdio tools and throwaway demos: no auth. Anything reachable over HTTP: assume yes — see the [production checklist](/docs/deployment/production-checklist).
+2. **Do you control (or can you point at) an OAuth 2.0 / OIDC identity provider?**
+   - **Yes, a known provider** → use a ready-made integration: [Keycloak](/docs/auth/providers/keycloak), [WorkOS AuthKit](/docs/auth/providers/workos), or [Scalekit](/docs/auth/providers/scalekit) from `rust-mcp-extra`.
+   - **Yes, a generic OIDC server** (Auth0, Entra ID, an OIDC-compliant service) → use [RemoteAuthProvider](/docs/auth/server-auth/remote-auth-provider) and feed it the provider's discovery document.
+   - **Tokens are minted by a system you can't change** (internal JWT issuer, API keys exchanged for JWTs) → implement the `OauthTokenVerifier` trait yourself; see [Token Verification](/docs/auth/server-auth/token-verification).
+   - **No** → don't invent an auth server inside the MCP server. Put a gateway or use a hosted IdP.
+3. **On the client side:**
+   - Interactive user login required → full OAuth flow with discovery + PKCE: [Client OAuth Flow](/docs/auth/client-auth/oauth-flow).
+   - Machine-to-machine with pre-issued credentials → static configuration of `client_id` / `client_secret` on `McpAuthConfig` (client-credentials grant): [Client Auth Config](/docs/auth/client-auth/client-config).
+   - You already hold a bearer token from elsewhere → skip `McpAuthClient` entirely and set the `Authorization` header via `RequestOptions::custom_headers`.
+
+## Server auth: RemoteAuthProvider vs custom verifier
+
+These are layers, not alternatives. `RemoteAuthProvider` handles **discovery metadata and the 401 challenge**; an `OauthTokenVerifier` decides **whether a bearer token is valid**.
+
+| Pick | When |
+|------|------|
+| `RemoteAuthProvider` + `GenericOauthTokenVerifier` (rust-mcp-extra) | Any OIDC server with a `.well-known` document; you want JWKS + optional introspection |
+| `RemoteAuthProvider` + custom `Box<dyn OauthTokenVerifier>` | Standard discovery, non-standard validation (e.g. a proprietary format) |
+| A provider type of your own implementing `AuthProvider` | You need custom endpoints beyond the two metadata documents |
+
+The provider integrations in `rust-mcp-extra` (`KeycloakAuthProvider`, `WorkOsAuthProvider`, `ScalekitAuthProvider`) are pre-built `AuthProvider` implementations — same wiring, less configuration.
+
+## Wiring it into a backend
+
+Both HTTP backends protect the MCP endpoint by putting an `AuthProvider` in the server options. The auth provider also serves `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource` automatically.
+
+<Tabs groupId="backend">
+<TabItem value="axum" label="Axum" default>
+
+```toml
+# Cargo.toml
+[dependencies]
+rust-mcp-sdk = { version = "2.0.0", features = ["auth"] }
+rust-mcp-axum = "2.0.0"
+rust-mcp-extra = { version = "2.0.0", features = ["auth"] }
+tokio = { version = "1", features = ["full"] }
 ```
 
-## Approach comparison
+```rust
+use rust_mcp_axum::{create_axum_server, AxumServerOptions};
+use std::sync::Arc;
+// auth: Some(Arc::new(auth_provider)) inside AxumServerOptions
+```
 
-| Approach | Use case | DCR | Complexity | Docs |
-|----------|----------|-----|------------|------|
-| **RemoteAuthProvider** | Your own IdP with DCR (Keycloak, WorkOS, Scalekit) | ✅ Auto | Medium | [RemoteAuthProvider](/docs/auth/server-auth/remote-auth-provider) |
-| **OAuthProxy** *(coming soon)* | Your own IdP without DCR | Proxy | High | [OAuthProxy](/docs/auth/server-auth/oauth-proxy) |
-| **Token Verification** | Accept tokens from external systems | N/A | Low | [Token Verification](/docs/auth/server-auth/token-verification) |
+See [Axum](/docs/http-backends/axum) for the full server setup.
+
+</TabItem>
+<TabItem value="actix" label="Actix-web">
+
+```toml
+# Cargo.toml
+[dependencies]
+rust-mcp-sdk = { version = "2.0.0", features = ["auth"] }
+rust-mcp-actix = "2.0.0"
+rust-mcp-extra = { version = "2.0.0", features = ["auth"] }
+tokio = { version = "1", features = ["full"] }
+```
+
+```rust
+use rust_mcp_actix::{create_actix_server, ActixServerOptions};
+use std::sync::Arc;
+// auth: Some(Arc::new(auth_provider)) inside ActixServerOptions
+```
+
+See [Actix](/docs/http-backends/actix) for the full server setup.
+
+</TabItem>
+</Tabs>
 
 :::note
-`OAuthProxy` is still work-in-progress and not included in v1.0.0. Until it ships, pair `RemoteAuthProvider` with a DCR-capable IdP.
+`auth` is part of `rust-mcp-sdk`'s default features; name it explicitly only when you use `default-features = false`.
 :::
 
-## Provider support matrix
+## A word on providers without an integration
 
-| Provider | Crate | DCR | Docs |
-|----------|-------|-----|------|
-| **Keycloak** | `rust-mcp-extra` | ✅ | [Keycloak](/docs/auth/providers/keycloak) |
-| **WorkOS AuthKit** | `rust-mcp-extra` | ✅ | [WorkOS](/docs/auth/providers/workos) |
-| **Scalekit** | `rust-mcp-extra` | ✅ | [Scalekit](/docs/auth/providers/scalekit) |
-| **Custom OIDC** | `rust-mcp-sdk` (core) | if supported | [RemoteAuthProvider](/docs/auth/server-auth/remote-auth-provider) |
+If your IdP isn't Keycloak, WorkOS, or Scalekit, you almost never need a custom `AuthProvider`: point `RemoteAuthProvider` at the provider's OIDC discovery URL via `AuthMetadataBuilder::from_discovery_url` and it works — that's exactly how the [Keycloak tutorial](/docs/tutorials/add-oauth-to-your-server) server is built.
 
-## Client-side auth
+## Related pages
 
-If you're building an MCP **client** that needs to authenticate:
-
-- Use the built-in OAuth client flow → [Client OAuth Flow](/docs/auth/client-auth/oauth-flow)
-- DCR auto-registers your client → [DCR](/docs/auth/client-auth/dcr)
-- PKCE secures the authorization code exchange → handled automatically
-- Tokens are persisted via a pluggable store → [Token Store](/docs/auth/client-auth/token-store)
-
-## Extra: ID generators and token verifiers
-
-The `rust-mcp-extra` crate provides utilities beyond auth providers:
-- **ID generators** - NanoId, TimeBase64, RandomBase62, Snowflake - for session IDs
-- **Token verifiers** - pluggable JWT validation
-
-→ [rust-mcp-extra overview](/docs/auth/providers/rust-mcp-extra)
+- [Authentication Overview](/docs/auth/overview)
+- [RemoteAuthProvider](/docs/auth/server-auth/remote-auth-provider)
+- [Token Verification](/docs/auth/server-auth/token-verification)
+- [Client OAuth Flow](/docs/auth/client-auth/oauth-flow)
+- [Client Auth Config](/docs/auth/client-auth/client-config)
+- [rust-mcp-extra](/docs/auth/providers/rust-mcp-extra)

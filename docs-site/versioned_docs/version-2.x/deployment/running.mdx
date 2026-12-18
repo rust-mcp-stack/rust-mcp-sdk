@@ -1,0 +1,127 @@
+---
+id: running
+title: Running MCP Servers
+description: Building and running rust-mcp-sdk servers — stdio binaries launched by the client vs long-running HTTP deployments
+---
+
+Rust MCP servers run in one of two shapes, and the deployment story differs for each. A **stdio**
+server is a child process your MCP client spawns and talks to over stdin/stdout; an **HTTP**
+(streamable) server is a long-running web service behind a host and port. Both are built the same
+way:
+
+```bash
+cargo build --release
+# binary lands in ./target/release/<crate-name>
+```
+
+:::tip
+Treat `RUST_LOG` as your primary runtime knob — the SDK logs through `tracing`, so
+`RUST_LOG=info` (or `debug`) controls verbosity for both transport types.
+:::
+
+## Stdio: shipped as a binary, spawned by the client
+
+Nobody "runs" a stdio server directly — the MCP client launches it. Build the release binary and
+point the client's config at its **absolute path** (relative paths break depending on how the
+client itself is started):
+
+```json
+{
+  "mcpServers": {
+    "my-server": {
+      "command": "/opt/bin/my-mcp-server",
+      "args": [],
+      "env": {
+        "RUST_LOG": "info",
+        "MY_SERVER_API_KEY": "sk-..."
+      }
+    }
+  }
+}
+```
+
+The `env` map is how per-installation configuration reaches the process; read it with
+`std::env::var` in `main`. Distributing means shipping a binary (or `cargo install`-ing from a
+registry or git repo) — there is no port to firewall and no daemon to supervise, but there is also
+exactly one client per process. See [Stdio Transport](/docs/transports/stdio).
+
+## HTTP: a service you operate
+
+With the Axum backend, `main` binds a host and port (defaults in `AxumServerOptions` are
+`127.0.0.1:8080`; the MCP endpoint is `/mcp`):
+
+```rust
+use rust_mcp_axum::{create_axum_server, AxumServerOptions};
+
+#[tokio::main]
+async fn main() -> rust_mcp_sdk::error::SdkResult<()> {
+    let host = std::env::var("MCP_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+    let port: u16 = std::env::var("MCP_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(8080);
+
+    let server = create_axum_server(server_details, handler, AxumServerOptions {
+        host,
+        port,
+        health_endpoint: Some("/health".into()),
+        ..Default::default()
+    });
+    server.start().await
+}
+```
+
+(Real code needs `server_details` and `handler` — copy the shape from
+`examples/quick-start-streamable-http.rs`.)
+
+Clients connect at `http://<host>:<port>/mcp` — see
+[the HTTP deployment tutorial](/docs/tutorials/deploy-your-server-over-http).
+
+### systemd sketch
+
+```ini
+[Unit]
+Description=My MCP server
+After=network.target
+
+[Service]
+ExecStart=/opt/bin/my-mcp-server
+Environment=MCP_HOST=127.0.0.1 MCP_PORT=8080 RUST_LOG=info
+User=mcp
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### Docker multi-stage sketch
+
+```dockerfile
+FROM rust:1.88-slim AS build
+WORKDIR /app
+COPY . .
+RUN cargo build --release
+
+FROM debian:bookworm-slim
+RUN useradd -r mcp
+COPY --from=build /app/target/release/my-mcp-server /usr/local/bin/
+USER mcp
+ENV MCP_HOST=0.0.0.0 MCP_PORT=8080
+EXPOSE 8080
+CMD ["my-mcp-server"]
+```
+
+:::note
+Binding `0.0.0.0` exposes the server to every interface — for anything beyond localhost, put TLS
+and (if needed) OAuth in front. The [production checklist](/docs/deployment/production-checklist)
+covers the rest.
+:::
+
+## Related pages
+
+- [Production Checklist](/docs/deployment/production-checklist)
+- [Cargo Features](/docs/deployment/cargo-features)
+- [MCP Inspector](/docs/deployment/mcp-inspector)
+- [Monitoring](/docs/deployment/monitoring)
+- [Axum Backend](/docs/http-backends/axum)
+- [Stdio Transport](/docs/transports/stdio)

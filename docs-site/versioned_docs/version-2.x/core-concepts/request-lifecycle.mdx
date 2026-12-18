@@ -1,0 +1,57 @@
+---
+id: request-lifecycle
+title: Request Lifecycle
+description: Trace one tools/call request end-to-end over Streamable HTTP - header gates, _meta validation, dispatch, response stamping, and MRTR
+---
+
+# Request Lifecycle: one `tools/call`, end to end
+
+Let's follow a single `tools/call` request through the SDK over Streamable HTTP. The two files that own this path are `crates/rust-mcp-sdk/src/mcp_http/http_utils.rs` (the validation gates) and `crates/rust-mcp-sdk/src/mcp_http/mcp_http_handler.rs` (the HTTP entry point).
+
+## 1. POST /mcp arrives
+
+`McpHttpHandler::handle_streamable_http` forwards to `internal_handle_streamable_http`, which routes by HTTP method. Only `POST` is dispatched - `GET` and `DELETE` immediately return **405 Method Not Allowed**, because the 2026-07-28 wire protocol is POST-only. `POST` goes to `handle_http_post`, which first checks content negotiation: the client must `Accept` both `application/json` and `text/event-stream` (else 406), and send `Content-Type: application/json` (else 415). A malformed `MCP-Protocol-Version` header value is rejected with 400 by `validate_mcp_protocol_version_header`.
+
+## 2. The stateless gate: `validate_stateless_request` (SEP-2575)
+
+Before anything is dispatched, `validate_stateless_request(headers, payload)` inspects the raw JSON-RPC envelope. Notifications (no `id`) pass through; requests must satisfy three rules or receive an immediate JSON-RPC error response echoing their `id`:
+
+- `params._meta` must contain `io.modelcontextprotocol/protocolVersion` **and** `io.modelcontextprotocol/clientCapabilities` → else *Invalid params* (`-32602`, HTTP 400).
+- The `MCP-Protocol-Version` header, when present, must equal the `_meta` version → else **`HEADER_MISMATCH` (`-32020`, HTTP 400)**.
+- The declared version must be one the server supports → else **`UNSUPPORTED_PROTOCOL_VERSION` (`-32022`, HTTP 400)**, with `data` listing `supported` and echoing `requested`.
+
+## 3. The SEP-2243 header gate: `validate_standard_headers`
+
+Next, routing headers are checked against the body: `Mcp-Method` must be present and equal the JSON-RPC `method`; for requests that target something (`tools/call` name, `prompts/get` name, `resources/read` uri), `Mcp-Name` must match the target. Failures are `-32020`/400. For annotated tools, `validate_custom_headers` additionally verifies `Mcp-Param-*` headers (with strict `=?base64?…?=` decoding) mirror the body arguments.
+
+## 4. Dispatch
+
+`process_incoming_message` (or `process_incoming_message_return` in JSON-response mode) spins up a **fresh `ServerRuntime` per request** - the physical proof of statelessness - and feeds the payload through the transport. `ServerRuntimeInternalHandler::handle_request` matches on `ClientJsonrpcRequest::Standard(...)`, builds a `RequestContext` from `_meta`, enforces per-method and per-tool client capabilities (`required_capabilities_for_method` / `required_capabilities_for_tool_call` → `-32021` when unmet), and awaits your `handle_call_tool_request_mrtr` / `handle_call_tool_request`.
+
+## 5. The response
+
+Your handler returns a `ServerResult` (e.g. `CallToolResult` with `result_type: "complete"`, plus optional `ttl_ms` and `cache_scope` caching directives). Before it leaves the runtime, `stamp_server_info` auto-injects `_meta["io.modelcontextprotocol/serverInfo"]` into the result - you never stamp your identity per response yourself. The serialized JSON-RPC response's error code (if any) is mapped to an HTTP status by `status_for_rpc_error_code` (`-32601`→404; `-32602`/`-32020`/`-32021`/`-32022`→400; otherwise 200), and written back as `application/json` or an SSE stream.
+
+## 6. Optional: the MRTR round
+
+If your handler returns `ServerResult::InputRequiredResult` with `input_requests` (elicitation, roots, sampling) and an optional `request_state`, that's a *successful* response, not an error - and the runtime only permits it on `tools/call`, `prompts/get`, and `resources/read`. The client's MRTR driver (`ClientRuntime::call_tool`) answers the requests via its `ClientHandler`, re-issues the **same** `tools/call` with `input_responses` (and the echoed `requestState`), and loops - up to 10 rounds with a 30-second timeout per round - until a final `CallToolResult` arrives. Notifications, which have no `id` and produce no response body, bypass the validation gates' error path and are answered with `202 Accepted`.
+
+```
+client                          HTTP gates                    handler
+  │ POST /mcp (Mcp-Method, _meta) │                              │
+  ├──────────────────────────────►│ validate_stateless_request   │
+  │                               │ validate_standard_headers    │
+  │                               ├──────────── dispatch ───────►│
+  │                               │◄──── ServerResult (+serverInfo stamped)
+  │◄──────── 200 JSON ────────────┤                              │
+  │ (if input_required: retry with input_responses, ≤10 rounds)  │
+```
+
+## Related pages
+
+- [How It Works](/docs/core-concepts/how-it-works)
+- [Error Codes](/docs/core-concepts/error-codes)
+- [Protocol Negotiation](/docs/core-concepts/protocol-negotiation)
+- [Header Validation](/docs/servers/header-validation)
+- [Server MRTR](/docs/servers/mrtr) and [Client MRTR Retry Loop](/docs/clients/mrtr-retry-loop)
+- [Streamable HTTP Transport](/docs/transports/streamable-http)

@@ -1,98 +1,91 @@
 ---
 id: transports
 title: Transports
-description: Choose the right transport for your MCP server or client
+description: Choosing between stdio, Streamable HTTP, and the legacy SSE transport
 ---
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
 
 # Transports
 
-The transport determines *how* JSON-RPC messages travel between client and server. rust-mcp-sdk supports three transports. Pick the one that matches your deployment.
+A transport moves JSON-RPC messages between client and server; it does not interpret them. The SDK builds all three into `rust-mcp-sdk` 2.0.0 by default (features `stdio`, `streamable-http`, `sse`), and the same handler code runs unchanged on any of them.
 
-## Decision table
+## Quick chooser
 
-| | Stdio | Streamable HTTP | SSE |
-|---|---|---|---|
-| **Concurrent clients** | 1 | ✅ Unlimited | ✅ Unlimited |
-| **Remote access** | ❌ Local only | ✅ | ✅ |
-| **Resumability** | ❌ N/A | ✅ with `EventStore` | ✅ with `EventStore` |
-| **Health checks** | ❌ N/A | ✅ | ✅ |
-| **DNS rebinding protection** | ❌ N/A | ✅ | ✅ |
-| **Process management** | SDK spawns child | You manage process | You manage process |
-| **Best for** | Desktop tools, Claude Desktop, Cursor | Services, agents, production | Legacy clients only |
-| **Use in new projects?** | ✅ For local tools | ✅ **Recommended** | ❌ Deprecated |
+| Situation | Transport |
+|---|---|
+| Local tool in Claude Desktop / MCP Inspector / child process | **stdio** |
+| Remote or networked server, production deployment | **Streamable HTTP** |
+| Talking to an old 2025-11-25-era server that only speaks HTTP+SSE | SSE (legacy, compat only) |
 
-> **Note:** SSE and Streamable HTTP are served by the *same* HTTP server (`sse_support: true`, the default), so server-level features - health checks, DNS rebinding protection, and resumability via an `EventStore` - apply to both. Stdio has no HTTP layer or reconnect model, so none of those apply to it.
+<Tabs groupId="transport">
+<TabItem value="stdio" label="Stdio" default>
 
-## Stdio
-
-Client launches the server as a child process. Messages flow over stdin/stdout.
+The default for local integrations. The client spawns the server as a child process and exchanges newline-delimited JSON over stdin/stdout. On the server side it is one line:
 
 ```rust
-// Server side
-let transport = StdioTransport::new(TransportOptions::default())?;
+use rust_mcp_sdk::{StdioTransport, TransportOptions};
 
-// Client side - launches the server automatically
-let transport = StdioTransport::create_with_server_launch(
-    "npx",
-    vec!["-y".into(), "@modelcontextprotocol/server-everything@2026.8.18".into()],
-    None,
-    TransportOptions::default(),
-)?;
+let transport = StdioTransport::new(TransportOptions::default())?;
 ```
 
-## Streamable HTTP
+On the client side, `StdioTransport::create_with_server_launch("npx", vec!["-y".into(), "@modelcontextprotocol/server-everything@latest".into()], None, TransportOptions::default())` both spawns and connects. No ports, no URLs, no sessions - process lifetime *is* the connection.
 
-The modern transport. Client connects over HTTP to a running server. Supports multiple concurrent clients, streaming responses, resumability, and health checks.
+</TabItem>
+<TabItem value="http" label="Streamable HTTP (recommended)">
+
+The recommended remote transport, served by the built-in HTTP stack (`crates/rust-mcp-sdk/src/mcp_http/`) or the `rust-mcp-axum` / `rust-mcp-actix` backends (both `2.0.0`). Key 2026-07-28 properties:
+
+- **POST-only.** The `/mcp` endpoint answers `GET` and `DELETE` with `405` - there is no server→client stream and no session to delete.
+- **Stateless.** Every request carries its `_meta`; responses may come back as plain `application/json` (single-shot) or as an SSE response stream for that one request. `subscriptions/listen` is the one request that intentionally holds its stream open.
+- **Header-routed.** `Mcp-Method`, `Mcp-Name`, and `MCP-Protocol-Version` headers mirror the body (SEP-2243/SEP-2575), so load balancers can route without parsing JSON.
+
+Server side with Axum - endpoint at `http://127.0.0.1:8080/mcp`:
 
 ```rust
-// Server side - use rust-mcp-axum or rust-mcp-actix
 let server = rust_mcp_axum::create_axum_server(
     server_details,
     handler.to_mcp_server_handler(),
-    AxumServerOptions::default(),
+    rust_mcp_axum::AxumServerOptions {
+        host: "127.0.0.1".to_string(),
+        ..Default::default()
+    },
 );
 server.start().await?;
-// → http://127.0.0.1:8080/mcp
-
-// Client side - pass transport options directly to the runtime
-let client = client_runtime::with_transport_options(
-    client_details,
-    StreamableTransportOptions {
-        mcp_url: "http://127.0.0.1:8080/mcp".into(),
-        request_options: RequestOptions { ..Default::default() },
-    },
-    handler,
-    None,
-    None,
-    None,
-);
-client.clone().start().await?;
 ```
 
-## SSE (Server-Sent Events)
-
-Legacy transport, supported for backward compatibility. The client holds open a persistent SSE event stream (`text/event-stream`) over which the server can push messages. New projects should use Streamable HTTP.
-
-When you create an HTTP server with `sse_support: true` (the default), both Streamable HTTP and SSE endpoints are available. SSE-only clients connect to `/sse` instead of `/mcp`.
-
-## Resumability
-
-With an `EventStore`, a disconnected client can reconnect and replay messages it missed while offline - this works over both Streamable HTTP and SSE:
+Client side:
 
 ```rust
-AxumServerOptions {
-    event_store: Some(Arc::new(InMemoryEventStore::default())),
-    ..Default::default()
-}
+use rust_mcp_sdk::{StreamableTransportOptions, RequestOptions};
+
+let transport_options = StreamableTransportOptions {
+    mcp_url: "http://127.0.0.1:8080/mcp".into(),
+    request_options: RequestOptions::default(),
+};
 ```
 
-The client reconnects with the same session ID, and the server replays events it missed while disconnected.
+</TabItem>
+<TabItem value="sse" label="SSE (legacy)">
 
-## Combining transports
+:::caution
+The separate HTTP+SSE transport is **not part of MCP 2026-07-28**. Keep it only for interoperating with older clients/servers; it has no v2 feature parity and no upgrade path - plan on Streamable HTTP for anything new.
+:::
 
-You can run stdio-based tools (launched by clients) AND a Streamable HTTP service (for remote access) from the same handler code. The handler trait is transport-agnostic - only `main()` changes.
+What works today: the server keeps its `GET /sse` connect endpoint (it hands back a `/messages` URL), and the client-side `ClientSseTransport` can connect to *other* legacy servers. The legacy `POST /messages` endpoint on this SDK responds `410 Gone` with the JSON-RPC error *"SSE transport is no longer supported"*, and there is no session tracking or `Last-Event-ID` resumability.
 
-## Next
+</TabItem>
+</Tabs>
 
-- [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http) - tutorial
-- [Streamable HTTP reference](/docs/transports/streamable-http) | [Rediscover SSE](/docs/http-backends/sse)
+## Custom transports
+
+Transports plug in through the `TransportDispatcher` trait in `rust-mcp-transport` (v2.0.0) - implement it to carry MCP over any bidirectional byte stream. See [Custom Transports](/docs/transports/custom-transports).
+
+## Related pages
+
+- [How It Works](/docs/core-concepts/how-it-works)
+- [Request Lifecycle](/docs/core-concepts/request-lifecycle) - what a POST to `/mcp` goes through
+- [Transport Overview](/docs/transports/overview), [Streamable HTTP](/docs/transports/streamable-http), [SSE Legacy](/docs/transports/sse-legacy)
+- [HTTP Backends](/docs/http-backends/overview)
+- [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http)

@@ -1,49 +1,76 @@
 ---
 id: cargo-features
-title: Cargo Features Selection
-description: Optimize dependencies for deployment
+title: Cargo Features
+description: Feature matrix for rust-mcp-sdk and companion crates — what each feature enables and when to trim defaults
 ---
 
-## Server Only
+Every crate in the workspace is feature-gated so you can compile only the transport, roles, and
+TLS stack you actually deploy. All versions below refer to the `2.x` release line.
+
+## rust-mcp-sdk
+
+Defaults — everything is on: `client`, `server`, `auth`, `macros`, `stdio`, `sse`,
+`streamable-http`.
+
+| Feature | Enables | Notes |
+|---------|---------|-------|
+| `server` | `mcp_server` module: runtimes, `ServerHandler`, `McpServerOptions` | required for servers |
+| `client` | `mcp_client` module: runtimes, `ClientHandler` | required for clients |
+| `macros` | re-exports `rust-mcp-macros` as `rust_mcp_sdk::macros` | pulls `rust-mcp-macros/sdk`; `tool_box!`/`mcp_icon!` do **not** need it |
+| `stdio` | `StdioTransport` (via `rust-mcp-transport/stdio`) | the local-process transport |
+| `streamable-http` | streamable HTTP client/server transport | pulls `reqwest`, `tokio-stream`, `http-body*` |
+| `sse` | legacy SSE transport | pull `tokio-stream`, `http-body*`; keep only if you must serve old clients |
+| `auth` | OAuth client/server support (`jsonwebtoken`, `url`, `reqwest`) | HTTP servers behind OAuth need it |
+
+Sensible starting points:
 
 ```toml
-[dependencies]
-rust-mcp-sdk = { version = "1.0", default-features = false, features = ["server", "macros", "stdio", "streamable-http"] }
+# stdio server only
+rust-mcp-sdk = { version = "2.0.0", default-features = false, features = ["server", "macros", "stdio"] }
+# HTTP client only
+rust-mcp-sdk = { version = "2.0.0", default-features = false, features = ["client", "streamable-http"] }
 ```
 
-## Client Only
+`rust-mcp-transport` mirrors the three transports (`stdio`, `sse`, `streamable-http`; all on by
+default) — you normally select through `rust-mcp-sdk` and never touch it directly.
 
-```toml
-[dependencies]
-rust-mcp-sdk = { version = "1.0", default-features = false, features = ["client", "stdio"] }
-```
+## Backend crates
 
-## Minimal HTTP Server
+| Crate | Features |
+|-------|----------|
+| `rust-mcp-axum` | `ssl` — rustls via `axum-server`; `tls-no-provider` — TLS types without a default crypto provider (you install one, e.g. in a cloud build) |
+| `rust-mcp-actix` | `ssl` — rustls 0.23 for `actix-web` |
 
-```toml
-[dependencies]
-rust-mcp-sdk = { version = "1.0", default-features = false, features = ["server", "macros"] }
-rust-mcp-axum = "1.0"
-```
+Both depend on `rust-mcp-sdk` with `server`, `streamable-http`, `sse`, and `auth` already enabled
+for you. Enabling `ssl` and then calling `axum_server::...` without a process-wide crypto provider
+is the classic "no process-level CryptoProvider" panic — setup is on
+[TLS](/docs/http-backends/tls).
 
-## Features Reference
+## rust-mcp-macros
 
-| Feature | Transitive Dependencies |
-|---------|----------------------|
-| `server` | Core MCP types, handler traits |
-| `client` | Core MCP types, handler traits |
-| `macros` | `rust-mcp-macros` proc macros |
-| `stdio` | Stdio transport |
-| `streamable-http` | HTTP transport types |
-| `sse` | SSE transport types |
-| `auth` | OAuth provider traits, DCR, PKCE |
+Standalone features: `default = []` and `sdk`. The `sdk` feature (set automatically by
+`rust-mcp-sdk/macros`) makes generated code reference `rust_mcp_sdk::schema`; without it the
+macros emit bare `rust_mcp_schema` paths. Use them through the SDK — standalone usage of the
+proc-macros is not a supported configuration.
 
-Note that the HTTP backend crates define their own features - for example, `rust-mcp-axum` provides `ssl` (TLS with rustls crypto provider) and `tls-no-provider` (TLS without a installed crypto provider).
+## rust-mcp-extra
 
-## Release Build
+Defaults: `auth` (Keycloak/WorkOS/Scalekit-style provider helpers, which enable `rust-mcp-sdk/auth`)
+plus the id generators `nano_id`, `snowflake_id`, `random_62_id`, `time_64_id`.
 
-```bash
-cargo build --release
-```
+## MSRV and dependency policy
 
-Use `--release` for production builds. The release binary is significantly smaller and faster.
+- **MSRV: Rust 1.89.0.** MSRV bumps only accompany major ecosystem upgrades, with 30-day notice.
+- Dependencies are reviewed weekly by Dependabot, must pass the full CI pipeline (clippy, tests,
+  doc-tests, `cargo audit`), and major bumps land within 30 days — see
+  [`docs/dependency-policy.md`](https://github.com/rust-mcp-stack/rust-mcp-sdk).
+- Each crate versions independently on crates.io; pin exact versions in deployables
+  (`rust-mcp-sdk = "2.0.0"`, see [Production Checklist](/docs/deployment/production-checklist)).
+
+## Related pages
+
+- [Installation](/docs/getting-started/installation)
+- [Running MCP Servers](/docs/deployment/running)
+- [TLS](/docs/http-backends/tls)
+- [Production Checklist](/docs/deployment/production-checklist)
+- [Macros Overview](/docs/macros/overview)

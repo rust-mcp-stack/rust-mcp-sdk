@@ -1,0 +1,223 @@
+---
+title: Add a Tool
+description: Extend the demo server with a second tool - typed parameters, tool annotations, error handling, and tool_box registration
+---
+
+# Add a Tool
+
+In the [Quickstart](/docs/getting-started/quickstart) you built `hello-mcp` with a single zero-argument tool. Now we add a second tool, `sum`, that takes typed parameters - and along the way cover the three things every real tool needs: an **input schema**, **annotations** that tell clients how the tool behaves, and **error handling**. This follows the patterns in the repository's [`examples/common/tools.rs`](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-sdk/examples/common/tools.rs).
+
+## A typed tool with the `mcp_tool` macro
+
+The ergonomic path is a plain Rust struct annotated with `#[mcp_tool]`. Struct fields become the tool's input schema; doc comments become parameter descriptions:
+
+```rust title="src/tools.rs"
+use rust_mcp_sdk::{
+    macros::{mcp_tool, JsonSchema},
+    schema::{schema_utils::CallToolError, CallToolResult, TextContent},
+};
+
+// highlight-start
+// Quickstart's SayHelloTool moves here unchanged - the #[mcp_tool]
+// attribute and derives work exactly the same with fields.
+#[mcp_tool(
+    name = "say_hello",
+    description = "returns \"Hello from Rust MCP SDK!\" message"
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct SayHelloTool {}
+// highlight-end
+
+#[mcp_tool(
+    name = "sum",
+    title = "Sum of Two Integers",
+    description = "Adds two integers and returns the result",
+    read_only_hint = true,
+    idempotent_hint = true,
+    open_world_hint = false,
+    destructive_hint = false
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct SumTool {
+    /// The first addend.
+    pub a: i32,
+    /// The second addend.
+    pub b: i32,
+}
+
+impl SayHelloTool {
+    pub fn call_tool(&self) -> Result<CallToolResult, CallToolError> {
+        Ok(CallToolResult::text_content(vec![TextContent::from(
+            "Hello from Rust MCP SDK!",
+        )]))
+    }
+}
+
+impl SumTool {
+    pub fn call_tool(&self) -> Result<CallToolResult, CallToolError> {
+        Ok(CallToolResult::text_content(vec![TextContent::from(
+            (self.a + self.b).to_string(),
+        )]))
+    }
+}
+```
+
+The macro generates `tool()` (a fully populated `rust_mcp_schema::Tool`), `tool_name()`, and `request_params()`, and the `JsonSchema` derive builds the input schema from the field types - no hand-written JSON Schema anywhere.
+
+### Tool annotations
+
+The hint attributes above map to the protocol's `ToolAnnotations`, which describe behavior rather than shape, so clients can warn users before invoking something risky:
+
+| Attribute | Meaning |
+|---|---|
+| `title` | Human-readable display name (precedence: `title`, then `annotations.title`, then `name`) |
+| `destructive_hint` | Performs destructive operations (deletes, overwrites) |
+| `idempotent_hint` | Repeated calls with the same args have the same effect |
+| `read_only_hint` | Does not modify its environment |
+| `open_world_hint` | Interacts with the wider environment (network, files) vs. an isolated sandbox |
+
+You can also attach `icons` and a JSON `meta` string to any tool - see the [Macros Overview](/docs/macros/mcp-tool).
+
+## Registering both tools with `tool_box!`
+
+Matching tool names by hand is fine for one tool, but the SDK's `tool_box!` macro is the ergonomic path as soon as you have two. It generates a dispatch enum that knows how to list itself, parse arguments from an incoming request, and route to each variant's `call_tool()`:
+
+```rust title="src/tools.rs" (continued)
+use rust_mcp_sdk::tool_box;
+
+tool_box!(HelloTools, [SayHelloTool, SumTool]);
+```
+
+Then the handler in `src/main.rs` becomes a name-free match:
+
+```rust title="src/handler.rs"
+use crate::tools::HelloTools;
+use async_trait::async_trait;
+use rust_mcp_sdk::{
+    mcp_server::ServerHandler,
+    schema::{
+        schema_utils::CallToolError, CallToolRequestParams, ListToolsResult,
+        ListToolsResultCacheScope, PaginatedRequestParams, RpcError, ServerResult,
+    },
+    McpServer, RequestContext,
+};
+use std::sync::Arc;
+
+pub struct HelloMcpHandler;
+
+#[async_trait]
+impl ServerHandler for HelloMcpHandler {
+    async fn handle_list_tools_request(
+        &self,
+        _params: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ListToolsResult, RpcError> {
+        Ok(ListToolsResult {
+            tools: HelloTools::tools(), // every registered tool, one call
+            cache_scope: ListToolsResultCacheScope::Private,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+            meta: None,
+            next_cursor: None,
+        })
+    }
+
+    async fn handle_call_tool_request(
+        &self,
+        params: CallToolRequestParams,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ServerResult, CallToolError> {
+        // try_from matches params.name and deserializes the arguments
+        // into the right variant in one step
+        let tool = HelloTools::try_from(params).map_err(CallToolError::new)?;
+        match tool {
+            HelloTools::SayHelloTool(t) => t.call_tool().map(|r| r.into()),
+            HelloTools::SumTool(t) => t.call_tool().map(|r| r.into()),
+        }
+    }
+}
+```
+
+Note the `.map(|r| r.into())`: in v2 the handler returns the `ServerResult` union rather than `CallToolResult`, which is what allows a handler to answer `input_required` mid-request instead of only with a final result. Update `main.rs` to move `HelloHandler` into `src/handler.rs` and add `mod handler; mod tools;` in its place.
+
+## Error handling
+
+There are two distinct error channels, and picking the right one matters:
+
+- **`CallToolError`** (the handler's error type) is converted into a normal `CallToolResult` with `isError: true`. The model sees the message and can react - use it for *tool-level* failures:
+
+  ```rust
+  Err(CallToolError::unknown_tool(params.name))          // no such tool
+  Err(CallToolError::new(deserialize_error))             // bad arguments
+  Err(CallToolError::from_message("database offline"))   // runtime failure
+  ```
+
+- **`RpcError`** produces a JSON-RPC protocol error, which clients treat as a transport-level failure, not model feedback. You will only see this path from `handle_call_tool_request_mrtr`, the MRTR-aware variant used when a tool must return `InputRequiredResult` or reject a tampered `requestState` - see [MRTR](/docs/servers/mrtr).
+
+A tool that *needs more input from the user* (a confirmation, a missing field) should not error at all - it returns `ServerResult::InputRequiredResult` and the client's `call_tool()` re-issues the request with answers attached. That flow is its own page: [MRTR & Input Required](/docs/tutorials/mrtr-input-required).
+
+## Without the macro
+
+If you would rather not use `#[mcp_tool]`, keep the typed struct with just the derives and build the `Tool` metadata yourself:
+
+```rust
+use rust_mcp_sdk::macros::JsonSchema;
+use rust_mcp_sdk::schema::{Tool, ToolInputSchema};
+
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct SumTool {
+    pub a: i32,
+    pub b: i32,
+}
+
+pub fn sum_tool() -> Tool {
+    let extra = serde_json::json!({
+        "properties": {
+            "a": { "type": "integer", "description": "The first addend" },
+            "b": { "type": "integer", "description": "The second addend" }
+        },
+        "required": ["a", "b"]
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+
+    Tool {
+        name: "sum".to_string(),
+        title: None,
+        description: Some("Adds two integers and returns the result".to_string()),
+        input_schema: ToolInputSchema::new(None, Some(extra)),
+        output_schema: None,
+        annotations: None,
+        icons: vec![],
+        meta: None,
+    }
+}
+```
+
+Same wire format, more typing - the macro exists because you will write this a lot. Dispatch without `tool_box!` is simply `serde_json::from_value` on `params.arguments`:
+
+```rust
+let tool: SumTool = serde_json::from_value(params.arguments.unwrap_or_default().into())
+    .map_err(CallToolError::new)?;
+```
+
+## Try it
+
+```bash
+cargo build --release
+npx -y @modelcontextprotocol/inspector@latest ./target/release/hello-mcp
+```
+
+List tools: both `say_hello` and `sum` appear, `sum` showing its `a`/`b` integer schema and its read-only annotation. Call `sum` with `{"a": 40, "b": 2}` and you get `42`; call an unknown name and you get an `isError` result naming the missing tool.
+
+## Related pages
+
+- [Quickstart](/docs/getting-started/quickstart)
+- [Add a Resource](/docs/getting-started/add-a-resource)
+- [Tools (Servers)](/docs/servers/tools)
+- [The `mcp_tool` Macro](/docs/macros/mcp-tool)
+- [The `tool_box!` Macro](/docs/macros/tool-box)
+- [MRTR & Input Required](/docs/tutorials/mrtr-input-required)

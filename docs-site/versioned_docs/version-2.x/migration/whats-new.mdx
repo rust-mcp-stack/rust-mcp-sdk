@@ -1,0 +1,49 @@
+---
+id: whats-new
+title: What's New in v2.0.0
+description: Highlights of the 2.0.0 release implementing MCP 2026-07-28
+---
+
+**v2.0.0** was released **2026-08-27** (tag `rust-mcp-sdk-v2.0.0`) after a `2.0.0-beta.x` channel, implementing the MCP **2026-07-28** stateless protocol. All six workspace crates shipped together at 2.0.0. Highlights:
+
+## Stateless 2026-07-28 protocol
+
+The `initialize` handshake, `ping`, batching, sessions (`Mcp-Session-Id`), SSE resumability and the tasks system are gone. Every request self-describes via `_meta` (protocol version, capabilities, identity), surfaced to handlers as `RequestContext`. See [V2 Protocol Overview](/docs/core-concepts/v2-protocol-overview) and [Stateless vs Sessions](/docs/core-concepts/stateless-vs-sessions).
+
+## server/discover replaces initialize
+
+Clients learn who a server is with one `server/discover` request (`client.request_discover()`), returning `ServerDetails` - capabilities, versions, icons, instructions. No negotiation, no stored client state.
+
+## MRTR - mid-request turn-around
+
+Servers that need input return `InputRequiredResult` with `input_requests`; the client answers and retries the same request, automatically (`call_tool`, `get_prompt`, `read_resource` drive the loop, up to 10 rounds). `requestState` gives servers continuity; `RequestStateCodec` signs it. See [MRTR](/docs/servers/mrtr).
+
+## Caching and pagination directives (SEP-2549)
+
+All list/read results carry `cache_scope`, `result_type` and `ttl_ms`; clients get a response cache honoring them (`ResponseCacheConfig`), and pagination is cursor-based. See [Response Caching](/docs/servers/response-caching).
+
+## SEP-2243 header validation
+
+Streamable HTTP requests are validated against `Mcp-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers, and `x-mcp-header` tool-parameter annotations are mirrored into `Mcp-Param-*` headers - so proxies and load balancers can route on MCP semantics. See [Header Validation](/docs/servers/header-validation).
+
+## Auth hardening (SEP-2352 / SEP-2468)
+
+Issuer-bound credential storage (SEP-2352) and RFC 9207 `iss` verification plus discovery metadata issuer checks (SEP-2468) close cross-issuer confusion attacks; scope step-up handling follows SEP-2350. See [Auth Choosing Guide](/docs/auth/choosing).
+
+## Conformance
+
+Passed the official MCP conformance suite on `--spec-version 2026-07-28`: **110/110 server** and **440/440 client** scenarios, gated in CI.
+
+## Also new
+
+- **`subscriptions/listen`** - one filtered long-lived notification stream replaces `subscribe`/`unsubscribe` ([server](/docs/servers/subscriptions) / [client](/docs/clients/subscriptions-listen))
+- **Multi-client concurrency** - the stateless HTTP runtime serves many concurrent clients per connection, no session bookkeeping ([concurrency](/docs/clients/concurrency))
+- **Health checks** - optional `/health` endpoint with pluggable `HealthHandler` ([health checks](/docs/http-backends/health-checks))
+- **Message observer** - `McpObserver` telemetry hooks carried over into v2 ([observer](/docs/servers/message-observer))
+- **Crate split recap** - `rust-mcp-schema` is now a standalone crate/repo (2.0.0, module `mcp_2026_07_28`); this repo publishes `rust-mcp-sdk`, `rust-mcp-transport`, `rust-mcp-macros`, `rust-mcp-axum`, `rust-mcp-actix`, `rust-mcp-extra`
+
+## Related pages
+
+- [v1.x to v2.0.0 Migration Guide](/docs/migration/v1-to-v2)
+- [Changelog](/docs/migration/changelog)
+- [1.x LTS Policy](/docs/migration/lts-1x-policy)

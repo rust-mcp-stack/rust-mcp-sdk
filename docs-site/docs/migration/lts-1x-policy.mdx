@@ -1,0 +1,56 @@
+---
+id: lts-1x-policy
+title: 1.x LTS Policy
+description: Support policy for the 1.x LTS line (MCP 2025-11-25) and the current 2.x line
+---
+
+The SDK is maintained in two version lines.
+
+| Version | Protocol | Status |
+|---|---|---|
+| **2.x** (current, `main`) | MCP **2026-07-28** | Active development |
+| **1.x** (`release-1.x` branch) | MCP **2025-11-25** | LTS - security fixes only |
+
+## 2.x is the only line with new work
+
+v2.0.0 (released 2026-08-27, tag `rust-mcp-sdk-v2.0.0`) implements the stateless 2026-07-28 protocol. All new features, protocol updates and dependency modernization land here. There is no backwards compatibility with 1.x; upgrade with the [v1 to v2 guide](/docs/migration/v1-to-v2).
+
+## What the 1.x LTS receives
+
+The `release-1.x` branch targets MCP 2025-11-25 and receives **critical security fixes until at least 2027-07-28** (one year after the 2.0 stable release). In scope:
+
+- Security vulnerabilities (CVEs)
+- Build regressions on current stable Rust
+- Critical protocol compliance gaps, verified via the conformance suite
+
+## What it does not receive
+
+- New 2026-07-28 features (MRTR, `server/discover`, caching directives, subscriptions, ...)
+- Non-critical bug fixes
+- Dependency upgrades beyond security
+
+**No feature backports** means 1.x applications will not pick up v2 protocol behaviour even in point releases; if your deployment must speak 2026-07-28, migrate rather than wait.
+
+## Why an LTS line exists
+
+Organizations that deployed MCP servers during the 2025-11-25 era often cannot upgrade their transport infrastructure, identity providers or client fleet overnight. The `release-1.x` branch exists so those deployments keep receiving security patches while the migration is planned, without freezing the 2.x line to old protocol behaviour. If you are deploying something new, start on 2.x; if you must stay on 1.x, pin your manifests:
+
+```toml
+[dependencies]
+rust-mcp-sdk = "1"
+rust-mcp-axum = "1"
+```
+
+1.x point releases (1.0.1, 1.1.0) shipped before the split; everything after 2026-08-27 on `release-1.x` is security-only by policy.
+
+## Semver
+
+All crates follow Semantic Versioning: major for breaking API changes, minor for non-breaking features, patch for fixes. The published crates (`rust-mcp-sdk`, `rust-mcp-transport`, `rust-mcp-macros`, `rust-mcp-axum`, `rust-mcp-actix`, `rust-mcp-extra`) move together at `2.0.x`; `rust-mcp-schema` is versioned `2.0.x` in its own repository.
+
+The authoritative policy is [VERSIONING.md](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/VERSIONING.md) in the repository root; the docs site additionally keeps a rolling [versioned 1.x documentation snapshot](https://rust-mcp-stack.github.io/rust-mcp-sdk/docs/1.x/getting-started/welcome).
+
+## Related pages
+
+- [Migration Overview](/docs/migration/overview)
+- [v1.x to v2.0.0 Migration Guide](/docs/migration/v1-to-v2)
+- [Changelog](/docs/migration/changelog)

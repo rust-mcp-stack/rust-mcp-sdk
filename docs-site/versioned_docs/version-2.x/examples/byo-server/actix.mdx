@@ -1,0 +1,22 @@
+---
+id: actix
+title: BYO Server (Actix)
+description: Mount MCP endpoints on an existing Actix-web application
+---
+
+Location: `crates/rust-mcp-actix/examples/byo-server.rs`
+
+Embeds MCP in an app that already runs Actix-web: `mcp_scope()` with `McpMountOptions` returns an Actix `Scope` you attach next to your own routes, backed by the shared `McpAppState` and `McpHttpHandler` from `rust-mcp-sdk`.
+
+```bash
+cargo run --example byo-server -p rust-mcp-actix
+```
+
+The same crate also ships `hello-world-server` (`cargo run --example hello-world-server -p rust-mcp-actix`) using the all-in-one `create_actix_server()` builder.
+
+## Related pages
+
+- [BYO Server (Axum)](/docs/examples/byo-server/axum)
+- [BYO Server Guide](/docs/http-backends/byo-server)
+- [Actix Backend](/docs/http-backends/actix)
+- [Examples Overview](/docs/examples/overview)

@@ -1,32 +1,91 @@
 ---
 id: resources
 title: Client Resources
-description: Reading server resources from a client
+description: Listing, reading, and subscribing to server resources from an MCP client
 ---
 
+Resources are the read side of a server: URIs that resolve to text or binary content. Clients list them with cursor pagination, read individual URIs, and learn about updates through notifications.
+
+## Listing resources and templates
+
 ```rust
-// List resources
+use rust_mcp_sdk::schema::*;
+
 let resources = client.request_resource_list(None).await?;
-for resource in resources.resources {
-    println!("{} ({})", resource.name, resource.uri);
+for resource in &resources.resources {
+    println!("{} — {}", resource.uri, resource.name);
 }
 
-// Read a specific resource
+let templates = client.request_resource_template_list(None).await?;
+for template in &templates.resource_templates {
+    println!("{} ({})", template.uri_template, template.name);
+}
+```
+
+Both list methods accept `Option<PaginatedRequestParams>`; when `next_cursor` is `Some`, pass it back in a `cursor` field to fetch the following page. The `ClientRuntime` also offers auto-pagination helpers that collapse every page into one vector (64-page cap, cycle detection):
+
+```rust
+let all: Vec<Resource> = client.list_all_resources(None, None).await?;
+let all_templates: Vec<ResourceTemplate> =
+    client.list_all_resource_templates(None, None).await?;
+```
+
+## Reading a resource
+
+```rust
 let result = client
     .request_resource_read(ReadResourceRequestParams {
-        uri: "hello.txt".into(),
-        meta: None,
+        uri: "file:///hello.txt".into(),
+        meta: RequestMetaObject::default(),
+        input_responses: None,
+        request_state: None,
     })
     .await?;
 
-for contents in result.contents {
-    match contents {
+for content in &result.contents {
+    match content {
         ReadResourceContent::TextResourceContents(text) => {
-            println!("Text: {}", text.text);
+            println!("{}: {}", text.uri, text.text);
         }
         ReadResourceContent::BlobResourceContents(blob) => {
-            println!("Blob: {} bytes (base64)", blob.blob.len());
+            println!("{}: {} base64 bytes", blob.uri, blob.blob.len());
         }
     }
 }
 ```
+
+`request_resource_read` is a single round-trip. If the server may answer with an `input_required` turn-around (eliciting parameters before it will expose a resource), call the MRTR auto-driver instead:
+
+```rust
+let result = client.read_resource(params).await?;
+```
+
+`read_resource` is an inherent method on `ClientRuntime` (`create_client` returns `Arc<ClientRuntime>`, so calling it through the Arc works directly). It fulfils embedded input requests through your `ClientHandler` and retries up to 10 rounds.
+
+## Reacting to updates
+
+With a live subscription channel (see [Subscriptions](/docs/clients/subscriptions-listen)), the server pushes `notifications/resources/updated` when a subscribed URI changes and `notifications/resources/list_changed` when the set of resources changes:
+
+```rust
+async fn handle_resource_updated_notification(
+    &self,
+    params: ResourceUpdatedNotificationParams,
+    _runtime: &dyn McpClient,
+) -> Result<(), RpcError> {
+    println!("refresh needed: {}", params.uri);
+    Ok(())
+}
+```
+
+## Caching
+
+When a response cache is configured, `resources/list` results are cached per cursor and `resources/read` results per URI, honouring the server's `ttlMs`/`cacheScope` hints; list-changed and updated notifications invalidate the affected entries automatically. See [Response Caching](/docs/clients/response-caching).
+
+## Related pages
+
+- [Clients Overview](/docs/clients/overview)
+- [Subscriptions](/docs/clients/subscriptions-listen)
+- [Response Caching](/docs/clients/response-caching)
+- [MRTR Retry Loop](/docs/clients/mrtr-retry-loop)
+- [Server Resources](/docs/servers/resources)
+- [Add a Resource](/docs/getting-started/add-a-resource)

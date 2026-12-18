@@ -1,36 +1,77 @@
 ---
 id: roots
 title: Client Roots
-description: Providing filesystem roots to the server
+description: Exposing filesystem roots to servers through MRTR listRoots requests (deprecated by SEP-2577)
 ---
 
-If the client wants to expose filesystem roots, declare the `roots` capability and handle the request:
+:::caution Deprecated (SEP-2577)
+Roots (`roots/list`) is deprecated by SEP-2577 in the 2026-07-28 protocol. The capability and handler remain fully functional through MRTR input requests; prefer passing paths as tool arguments in new designs.
+:::
+
+Roots tell a server which directories or files the client considers relevant — typically project folders a file-system server is allowed to touch. The server asks, the client answers; the client never pushes.
+
+## Arrival via MRTR
+
+Like elicitation and sampling, `ListRootsRequest` is never a standalone server→client RPC on the stateless protocol. A server embeds it in an `input_required` result; the runtime's auto-driver routes it to `handle_list_roots_request` and returns your `ListRootsResult` as the input response keyed by the server's request key.
+
+## Declare the capability
+
+In v2 the roots capability is an open JSON object, so you declare exactly what you support:
 
 ```rust
-let client_details = InitializeRequestParams {
-    capabilities: ClientCapabilities {
-        roots: Some(ClientRoots::default()),
-        ..Default::default()
-    },
-    // client_info: Implementation { name: "my-client".into(), version: "0.1.0".into(), .. },
-    // protocol_version: "2025-11-25".into(),
+use rust_mcp_sdk::schema::ClientCapabilities;
+
+let mut roots = serde_json::Map::new();
+roots.insert("listChanged".into(), serde_json::Value::Bool(false));
+
+let capabilities = ClientCapabilities {
+    roots: Some(roots),
     ..Default::default()
 };
 ```
 
+There is no client→server "roots changed" notification: a server that needs current roots re-asks through MRTR.
+
+## Answering the request
+
+`ListRootsResult` is simply `{ roots: Vec<Root> }` — there is no `_meta` on this result. Each `Root` has a `uri` (currently required to start with `file://`), an optional display `name`, and optional `meta`:
+
 ```rust
-async fn handle_list_roots_request(
-    &self, params: Option<RequestParams>, _runtime: &dyn McpClient,
-) -> Result<ListRootsResult, RpcError> {
-    Ok(ListRootsResult {
-        roots: vec![Root {
-            uri: "file:///home/user/projects".into(),
-            name: Some("My Projects".into()),
-            meta: None,
-        }],
-        meta: None,
-    })
+use async_trait::async_trait;
+use rust_mcp_sdk::mcp_client::ClientHandler;
+use rust_mcp_sdk::schema::*;
+use rust_mcp_sdk::McpClient;
+
+pub struct MyClientHandler;
+
+#[async_trait]
+impl ClientHandler for MyClientHandler {
+    async fn handle_list_roots_request(
+        &self,
+        _params: Option<ListRootsRequestParams>,
+        _runtime: &dyn McpClient,
+    ) -> std::result::Result<ListRootsResult, RpcError> {
+        Ok(ListRootsResult {
+            roots: vec![Root {
+                uri: "file:///home/user/projects".into(),
+                name: Some("My Projects".into()),
+                meta: None,
+            }],
+        })
+    }
 }
 ```
 
-Notify the server when roots change with `client.notify_roots_list_changed().await?`.
+Returning `Err(RpcError::method_not_found())` (the default) makes the server's MRTR round fail; a server that requires roots will report the error to whoever called the tool.
+
+:::tip
+Serve an empty `roots` vec rather than an error when your client genuinely has no roots — many servers treat an empty list as "operate anywhere", which you should consciously accept or reject.
+:::
+
+## Related pages
+
+- [ClientHandler Trait](/docs/clients/client-handler)
+- [MRTR Retry Loop](/docs/clients/mrtr-retry-loop)
+- [Sampling](/docs/clients/sampling)
+- [Elicitation](/docs/clients/elicitation)
+- [Deprecated Features](/docs/migration/deprecated-features)

@@ -1,0 +1,77 @@
+---
+id: streamable-http
+title: Streamable HTTP Transport
+description: The recommended remote transport on 2026-07-28 — a single POST-only /mcp endpoint, JSON or streaming replies, and horizontal scaling
+---
+
+# Streamable HTTP Transport
+
+Streamable HTTP is the remote transport for 2026-07-28. It is a single endpoint and a single method: **`POST /mcp`**. One request body in, one reply out. The stateless protocol makes this possible — because the request carries its own protocol version and capabilities in `params._meta`, the server needs no memory of the client that sent it.
+
+```rust
+let server = rust_mcp_axum::create_axum_server(
+    server_details,
+    handler.to_mcp_server_handler(),
+    rust_mcp_axum::AxumServerOptions {
+        host: "127.0.0.1".to_string(),
+        port: 8080,
+        ..Default::default()
+    },
+);
+server.start().await?;
+// endpoint: http://127.0.0.1:8080/mcp
+```
+
+Backends are covered under [HTTP Backends](/docs/http-backends/overview); the routing behaviour itself lives in `rust-mcp-sdk`'s `mcp_http` module so it is identical on Axum, Actix, and any custom framework.
+
+## Only `POST` is accepted
+
+There is no server→client GET stream and no session to delete: both methods answer **`405 Method Not Allowed`** with a JSON-RPC error body (`"GET is not supported in this protocol version"`, and the same for `DELETE`). Any other method is rejected the same way. There is no `Mcp-Session-Id` header anywhere on the wire.
+
+Notifications still arrive as `POST`, and since `subscriptions/listen` is a *request* that deliberately keeps its response open, server→client events ride on the response body of that one request rather than on a separate stream.
+
+## The request gates, in order
+
+`handle_http_post` runs a fixed sequence before dispatch. Each gate's status code is what the SDK returns in practice:
+
+| # | Gate | Failure |
+|---|---|---|
+| 1 | `Accept` must list both `application/json` **and** `text/event-stream` | `406 Not Acceptable` |
+| 2 | `Content-Type` must start with `application/json` | `415 Unsupported Media Type` |
+| 3 | `MCP-Protocol-Version` header — absent is fine; present must be printable ASCII | `400 Bad Request` |
+| 4 | `params._meta` carries `protocolVersion` + `clientCapabilities`, header and `_meta` agree, version is supported | `400`, JSON-RPC `-32602` / `-32020` / `-32022` |
+| 5 | SEP-2243 `Mcp-Method` / `Mcp-Name` match the body | `400`, `-32020` |
+| 6 | SEP-2243 `Mcp-Param-*` match annotated tool arguments | `400`, `-32020` |
+
+Gates 4–6 reply with a JSON-RPC envelope that echoes the rejected request's `id`. A body that is not valid UTF-8 is rejected by the framework layer with `400` before any of this; a body over `max_request_body_size` (4 MiB by default) is rejected with `413`. See [Header Validation](/docs/servers/header-validation) and [Error Codes](/docs/core-concepts/error-codes).
+
+## Two reply shapes
+
+`AxumServerOptions::enable_json_response` (and its Actix equivalent) picks the shape:
+
+- **`true` — single-shot JSON.** The reply is read once and returned as `application/json`, then the stream closes. Status is `200`, or the SEP-2575 mapping of the error code (`-32601` → `404`; `-32602`, `-32020`, `-32021`, `-32022` → `400`). An empty stream yields `422`. This is the simplest shape and a good default for tool-calling servers.
+- **`false` (default) — SSE response body.** The reply is framed as `text/event-stream` with `Connection: keep-alive` and `X-Accel-Buffering: no`, so the server may emit several events before ending — progress notifications for a long-running request, or the multiple messages of `subscriptions/listen`. Only the *first* message decides the status, using the same error-code mapping; a payload with no `id` (a pure notification) gets `202 Accepted`.
+
+:::note
+Either way the stream belongs to *this* request. When the response ends, the exchange is over. There is no reconnection protocol - no resumability, no `Last-Event-ID` - and a dropped stream means the client re-sends the request.
+:::
+
+## Horizontal scaling
+
+Because a request is self-describing, scaling is a plain HTTP problem:
+
+- Put any round-robin or least-connections load balancer in front. Requests from the same client do not need to land on the same instance.
+- There is no session store to share and no sticky-session setting to configure.
+- Shared state that survives restarts — response caches, tool registries — is your application's business, not the transport's.
+- The one exception is a `subscriptions/listen` stream, which is a long-lived connection pinned to whichever instance accepted it. `max_listen_streams` (default 1024) caps how many one instance holds, and exceeding it returns `429 Too Many Requests` with `-32603`.
+
+For the full production picture see [Production Checklist](/docs/deployment/production-checklist).
+
+## Related pages
+
+- [Transport Overview](/docs/transports/overview)
+- [HTTP Mounting and Status Codes](/docs/http-backends/http-mounting)
+- [Client Transports](/docs/transports/client-transports)
+- [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http)
+- [Legacy SSE Transport](/docs/transports/sse-legacy)
+- [Stateless vs Sessions](/docs/core-concepts/stateless-vs-sessions)

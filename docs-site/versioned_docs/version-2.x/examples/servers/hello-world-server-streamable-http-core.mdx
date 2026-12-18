@@ -1,0 +1,20 @@
+---
+id: hello-world-server-streamable-http-core
+title: Hello World Server (Streamable HTTP Core)
+description: Streamable HTTP MCP server using ServerHandlerCore raw dispatch
+---
+
+Location: `crates/rust-mcp-sdk/examples/hello-world-server-streamable-http-core.rs`
+
+The hello-world server over Streamable HTTP via `create_axum_server`, implemented with `ServerHandlerCore`. You keep raw message-level control (request/notification/error dispatch) while the Axum backend owns the HTTP surface on `http://127.0.0.1:8080/mcp`.
+
+```bash
+cargo run --example hello-world-server-streamable-http-core -p rust-mcp-sdk
+```
+
+## Related pages
+
+- [Hello World Server (Streamable HTTP)](/docs/examples/servers/hello-world-server-streamable-http)
+- [ServerHandlerCore](/docs/servers/server-handler-core)
+- [Simple Client (Streamable HTTP Core)](/docs/examples/clients/simple-mcp-client-streamable-http-core)
+- [Examples Overview](/docs/examples/overview)

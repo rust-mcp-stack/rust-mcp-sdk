@@ -1,0 +1,65 @@
+---
+id: stateless-vs-sessions
+title: Stateless vs. Sessions
+description: The 2026-07-28 stateless request model - explicit handles instead of session state, retries, resumability and tasks
+---
+
+# Stateless vs. Sessions
+
+Every HTTP request stands on its own: no handshake to complete first, no `Mcp-Session-Id` to keep, and no server-side memory of the conversation. Any request can land on any process. This page is the translation guide for instincts built on the session-era model.
+
+## No handshake
+
+There is no `initialize` request and no `initialized` notification. A client can open a brand-new connection and send `tools/call` as its very first message. The information that used to be exchanged once at the start is now **attached to every request** in `params._meta`:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "method": "tools/call",
+  "params": {
+    "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": { "elicitation": {} },
+      "io.modelcontextprotocol/clientInfo": { "name": "my-client", "version": "1.0" }
+    },
+    "name": "search",
+    "arguments": { "q": "stateless" }
+  }
+}
+```
+
+The SDK turns that blob into a validated [`RequestContext`](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-sdk/src/mcp_traits/request_context.rs) and hands it to every `ServerHandler` method. On the client side, you fill a `ClientDetails` once at construction and the runtime stamps `_meta` on every outgoing request for you.
+
+## What session state was used for - and what replaces it
+
+| Session-era pattern | Stateless replacement |
+|---|---|
+| `initialize` capability negotiation | `server/discover` + per-request `clientCapabilities` in `_meta`; servers check capabilities per request (`-32021`) |
+| `Mcp-Session-Id` sticky routing | none needed - any request can land on any instance |
+| Server→client RPCs (elicitation, roots, sampling) | MRTR: return `InputRequiredResult`, client retries the same request with `inputResponses` |
+| Conversation continuity ("what was I doing?") | **explicit handles** carried in the request itself |
+| SSE resumability (`Last-Event-ID`, event store) | removed - response caching (SEP-2549) + `subscriptions/listen` cover the use cases |
+| Tasks (long-running work tied to a session) | removed; re-issue requests and let the server return `InputRequiredResult`/cached results |
+
+The key discipline: instead of server-side state keyed by a session ID, pass **explicit handles** that the client echoes back:
+
+- `requestState` - an opaque blob in `InputRequiredResult` that the client returns verbatim on the MRTR retry. Because the client round-trips it, treat it as **untrusted input**; the SDK ships `RequestStateCodec` (HMAC-SHA256 signing + optional `with_max_age` expiry) so any two server instances can verify it without shared memory.
+- **Cursors** - `next_cursor` in paginated list results. Fetching page 2 is a fresh request with `params.cursor` set; no session required.
+- **Pagination tokens / progress tokens** - likewise opaque values that travel in-band with each request.
+
+## Resumability and retries
+
+There is no event store, no `Last-Event-ID` and no server-side session map. If a request fails, you retry it - so make retries safe: keep tool calls **idempotent** where possible, or give the server an idempotency key in the tool arguments (or in a custom `_meta` field). The caching fields (`ttlMs`, `cacheScope`) make repeated identical reads cheap, and `resultType` tells the client whether a result is `"complete"` or a partial page.
+
+## A useful test
+
+Ask of any design: *"would this still work if the next request hit a different process?"* The protocol assumes round-robin from the first byte - which is also why the `Mcp-Method`/`Mcp-Name` routing headers exist.
+
+## Related pages
+
+- [Request Lifecycle](/docs/core-concepts/request-lifecycle) - how `_meta` is validated on the wire
+- [V2 Protocol Overview](/docs/core-concepts/v2-protocol-overview) - the full coverage matrix
+- [Migration Overview](/docs/migration/overview) and [Removed Features](/docs/migration/removed-features)
+- [MRTR: Input Required](/docs/tutorials/mrtr-input-required)
+- [Caching and Subscriptions](/docs/tutorials/caching-and-subscriptions)

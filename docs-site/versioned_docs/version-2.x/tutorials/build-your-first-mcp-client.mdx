@@ -1,0 +1,363 @@
+---
+id: build-your-first-mcp-client
+title: Build Your First MCP Client
+description: A complete Rust MCP client on protocol 2026-07-28 - stdio and Streamable HTTP transports, discovery with capability checks, MRTR auto-retry and manual round-trips, cancellation, and concurrent calls
+---
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+# Build Your First MCP Client
+
+The [Quickstart](/docs/getting-started/quickstart) poked `hello-mcp` with the Inspector; now write the real thing. This tutorial builds one client binary that connects over **both** transports, verifies what the server claims before trusting it, drives a Multi Round-Trip exchange two ways - automatic and manual - cancels a request the server is already working on, and runs concurrent calls on a single connection.
+
+Clients in `rust-mcp-sdk` are as stateless as servers: no handshake to complete, no session to tear down. Add this as a second binary in the `hello-mcp` project from the server tutorial:
+
+```bash
+mkdir -p src/bin && $EDITOR src/bin/mcp-client.rs
+cargo run --bin mcp-client
+```
+
+## Step 1 - Identity and handler
+
+`ClientDetails` is the client's identity plus capabilities, constructed once:
+
+```rust
+use rust_mcp_sdk::{
+    schema::{ClientCapabilities, Implementation},
+    ClientDetails,
+};
+
+let client_details = ClientDetails {
+    client_info: Implementation {
+        name: "demo-rust-mcp-client".into(),
+        version: "0.1.0".into(),
+        title: None,
+        description: None,
+        icons: vec![],
+        website_url: None,
+    },
+    // The server answers elicitation requests from inside MRTR only if we
+    // advertise elicitation - see Step 4.
+    capabilities: ClientCapabilities {
+        elicitation: Some(ClientElicitation::default()),
+        ..Default::default()
+    },
+};
+```
+
+Everything a server pushes to you lands on a `ClientHandler`; an empty impl is legal, so start with one and override per section:
+
+```rust
+pub struct DemoHandler;
+#[async_trait::async_trait]
+impl rust_mcp_sdk::mcp_client::ClientHandler for DemoHandler {}
+```
+
+## Step 2 - Choose a transport
+
+<Tabs groupId="transport">
+<TabItem value="stdio" label="Stdio (launch a server)" default>
+
+A stdio client owns the server process: it spawns the binary, speaks JSON-RPC over its stdin/stdout, and cleans up on `shut_down`. `create_with_server_launch` takes command, args, an optional environment map, and transport options:
+
+```rust
+use rust_mcp_sdk::{
+    mcp_client::{client_runtime, McpClientOptions, ToMcpClientHandler},
+    StdioTransport, TransportOptions,
+};
+
+let transport = StdioTransport::create_with_server_launch(
+    "./target/debug/hello-mcp", // built by Step "main" of the server tutorial
+    vec![],
+    None,
+    TransportOptions::default(),
+)?;
+
+let client = client_runtime::create_client(McpClientOptions::new(
+    client_details.clone(), // Step 5 reuses it for request _meta
+    transport,
+    DemoHandler.to_mcp_client_handler(),
+));
+```
+
+Swap in any stdio server: `("npx", vec!["-y".into(), "@modelcontextprotocol/server-everything@latest".into()])` works identically.
+
+</TabItem>
+<TabItem value="http" label="Streamable HTTP">
+
+For a deployed server - the kind you build in [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http) - skip the transport object entirely; `with_transport_options` takes a `StreamableTransportOptions` and builds it for you. Note it accepts the handler directly - no `to_mcp_client_handler()`:
+
+```rust
+use rust_mcp_sdk::{
+    mcp_client::client_runtime, RequestOptions, StreamableTransportOptions,
+};
+
+let transport_options = StreamableTransportOptions {
+    mcp_url: "http://127.0.0.1:8080/mcp".into(),
+    request_options: RequestOptions::default(),
+};
+
+let client = client_runtime::with_transport_options(
+    client_details,
+    transport_options,
+    DemoHandler {},
+    None, // optional message observer for telemetry
+);
+```
+
+One endpoint, any number of concurrent clients - every POST is a complete exchange.
+
+</TabItem>
+</Tabs>
+
+Both tabs converge: `client.clone().start().await?` launches the background pump, and from then on every call is independent.
+
+## Step 3 - Discover, verify capabilities, then list and call
+
+Never call a tool the server never advertised. `server/discover` is where you learn what exists - check the version list and the capability flags first:
+
+```rust
+use rust_mcp_sdk::McpClient; // trait: request_discover, request_tool_list, ...
+use rust_mcp_sdk::schema::*;
+
+client.clone().start().await?;
+
+let discover = client.request_discover(RequestParams::default()).await?;
+assert!(discover.supported_versions.iter().any(|v| v == "2026-07-28"));
+assert!(discover.capabilities.tools.is_some(), "no tools to call here");
+
+let tools = client.request_tool_list(None).await?.tools;
+for (i, tool) in tools.iter().enumerate() {
+    println!("  {}. {} : {}", i + 1, tool.name, tool.description.clone().unwrap_or_default());
+}
+
+let result = client
+    .call_tool(CallToolRequestParams {
+        name: "sum".to_string(),
+        arguments: Some(
+            serde_json::json!({ "a": 100, "b": 28 }).as_object().unwrap().clone(),
+        ),
+        input_responses: None,
+        request_state: None,
+        meta: RequestMetaObject::default(),
+    })
+    .await?;
+println!("Result: {}", result.content.first().unwrap().as_text_content()?.text);
+```
+
+`meta: RequestMetaObject::default()` is a placeholder - the runtime overwrites it on the wire with your protocol version, capabilities, and client info. You never stamp `_meta` by hand unless you use `send()` (see Step 5).
+
+## Step 4 - MRTR: automatic and manual
+
+When a server needs something mid-call it answers `input_required` instead of erroring ([SEP-2322](/docs/servers/mrtr)). The concrete server for this step is `weather_forecast` from the [MRTR tutorial](/docs/tutorials/mrtr-input-required) - it elicits the missing `city` and `date` as a form.
+
+**Automatic.** `client.call_tool` - the *inherent* method on `ClientRuntime` - is the MRTR driver: it routes each embedded input request to your `ClientHandler`, attaches the answers plus the server's `requestState` to a fresh copy of the request, and re-issues it - up to 10 rounds, 30 seconds each - then hands you a plain `CallToolResult`:
+
+```rust
+// handler override - fires only while an auto-driver round is in flight
+// (std::result::Result because the `schema::*` glob from Step 3 shadows `Result`)
+async fn handle_elicit_request(
+    &self,
+    params: ElicitRequestParams,
+    _runtime: &dyn McpClient,
+) -> std::result::Result<ElicitResult, RpcError> {
+    let ElicitRequestParams::FormParams(form) = params else {
+        return Ok(ElicitResult { action: ElicitResultAction::Accept, content: None });
+    };
+    // Answer each requested string field - a real UI prompts the user here.
+    let mut content = std::collections::BTreeMap::new();
+    for (field, _) in &form.requested_schema.properties {
+        let answer = match field.as_str() {
+            "city" => "Lisbon",
+            "date" => "2026-09-21",
+            _ => "unknown",
+        };
+        content.insert(
+            field.clone(),
+            ElicitResultContent::Primitive(ElicitResultContentPrimitive::String(answer.into())),
+        );
+    }
+    Ok(ElicitResult { action: ElicitResultAction::Accept, content: Some(content) })
+}
+```
+
+Then your call site is one `await`, exactly as in Step 3 - the retry machinery is invisible.
+
+:::caution The naming trap
+The `McpClient` **trait** methods `request_tool_call`, `request_prompt`, and `request_resource_read` are single-shot, and the trait's `call_tool` family is deprecated. The retrying drivers are inherent methods on the concrete `ClientRuntime`. Code that reaches the trait - e.g. through `&dyn McpClient` - gets no retries.
+:::
+
+**Manual.** For full control, use `request_tool_call_once` (raw `ServerResult`, no driver) and run your own bounded loop:
+
+```rust
+let mut params = CallToolRequestParams::new("weather_forecast", RequestMetaObject::default());
+for _ in 0..4 {
+    params = match client.request_tool_call_once(params.clone()).await? {
+        ServerResult::CallToolResult(done) => {
+            println!("Forecast: {}", done.content.first().unwrap().as_text_content()?.text);
+            break params;
+        }
+        ServerResult::InputRequiredResult(pending) => {
+            let requests = pending.input_requests.ok_or_else(|| {
+                RpcError::invalid_params().with_message("no inputRequests".to_string())
+            })?;
+            let mut responses = InputResponses(std::collections::BTreeMap::new());
+            for (key, req) in requests.0 {
+                let InputRequest::ElicitRequest(_) = req else { continue };
+                // Your own UI / policy decides the answers:
+                let mut content = std::collections::BTreeMap::new();
+                content.insert(
+                    "city".to_string(),
+                    ElicitResultContent::Primitive(ElicitResultContentPrimitive::String("Tokyo".into())),
+                );
+                content.insert(
+                    "date".to_string(),
+                    ElicitResultContent::Primitive(ElicitResultContentPrimitive::String("2026-10-01".into())),
+                );
+                responses.0.insert(key, InputResponse::ElicitResult(ElicitResult {
+                    action: ElicitResultAction::Accept,
+                    content: Some(content),
+                }));
+            }
+            let mut retry = params.clone().with_input_responses(responses);
+            if let Some(state) = pending.request_state {
+                retry = retry.with_request_state(state);
+            }
+            retry
+        }
+        other => return Err(RpcError::internal_error()
+            .with_message(format!("unexpected result: {other:?}")).into()),
+    };
+}
+```
+
+Echo `request_state` **unchanged** - it is the server's resume token, opaque to you ([Issuer of trust is the server](/docs/servers/mrtr)).
+
+## Step 5 - Cancel a request already in flight
+
+:::note You need a slow tool
+This step targets a tool named `slow_job` that takes a few seconds to finish. The `hello-mcp` server from [Build Your First MCP Server](/docs/tutorials/build-your-first-mcp-server) only has `say_hello` and `sum`, so add a tool whose handler sleeps (`tokio::time::sleep(...)`) before returning — or use any server you already have with a slow operation — otherwise there is nothing in flight to cancel.
+:::
+
+`notifications/cancelled` names a request id to abandon - but you cannot pick that id. The runtime generates every request id itself and passing an explicit id to `send()` panics, so the way to cancel a running call is to *observe* its generated id: attach an `McpObserver` when you create the client (Step 2 - add `.with_message_observer(capture.clone())` to `McpClientOptions`), and it fires *after* the id is stamped:
+
+```rust
+use rust_mcp_sdk::{
+    schema::{
+        schema_utils::{ClientMessage, MessageFromClient, RequestFromClient, ServerMessage},
+        ClientJsonrpcRequest, ClientRequest, RequestId,
+    },
+    McpObserver,
+};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[derive(Default)]
+struct SlowJobIdCapture(Mutex<Option<RequestId>>);
+
+impl McpObserver<ServerMessage, ClientMessage> for SlowJobIdCapture {
+    fn on_send(&self, message: &ClientMessage) {
+        if let ClientMessage::Request(ClientJsonrpcRequest::Standard(
+            ClientRequest::CallToolRequest(req),
+        )) = message
+        {
+            if req.params.name == "slow_job" {
+                *self.0.lock().unwrap() = Some(req.id.clone());
+            }
+        }
+    }
+}
+
+let capture = Arc::new(SlowJobIdCapture::default());
+// client creation (Step 2) then looks like:
+//   McpClientOptions::new(client_details, transport, DemoHandler.to_mcp_client_handler())
+//       .with_message_observer(capture.clone())
+
+let meta = RequestMetaObject::new(
+    ProtocolVersion::latest().to_string(),
+    client_details.capabilities.clone(),
+)
+.with_client_info(client_details.client_info.clone());
+
+let params = CallToolRequestParams::new("slow_job", meta); // a server tool that takes a while
+let msg = MessageFromClient::RequestFromClient(RequestFromClient::CallToolRequest(params));
+let busy_client = client.clone();
+let reply = tokio::spawn(async move {
+    // request id MUST be None for requests; and send() does not stamp _meta,
+    // so params.meta is what goes on the wire
+    busy_client.send(msg, None, Some(Duration::from_secs(30))).await
+});
+
+// wait for the observer to record the generated id, then abandon that request:
+let mut job_id = None;
+for _ in 0..100 {
+    if let Some(id) = capture.0.lock().unwrap().take() {
+        job_id = Some(id);
+        break;
+    }
+    tokio::time::sleep(Duration::from_millis(10)).await;
+}
+let job_id = job_id.ok_or_else(|| {
+    RpcError::internal_error().with_message("call finished before cancellation".to_string())
+})?;
+
+client
+    .notify_cancellation(CancelledNotificationParams {
+        meta: None,
+        reason: Some("user aborted".to_string()),
+        request_id: job_id,
+    })
+    .await?;
+let outcome = reply.await??; // Option<ServerMessage> - whatever the server chose to send back
+```
+
+Cancellation is a *courtesy signal*: the server decides whether to honor it, via `handle_cancelled_notification` - whose default is a no-op - and your `send()` still waits for the server's eventual response (or its timeout) for the cancelled request ([Cancellation](/docs/transports/cancellation)). A handler already past its check is finished regardless - budget for that in UI.
+
+## Step 6 - Concurrent calls on one client
+
+A `ClientRuntime` is an `Arc` you can hand to any number of tasks - requests multiplex by id over the shared transport. This is the soak pattern the SDK's own tests use (8 clients x 20 requests):
+
+```rust
+let mut handles = Vec::new();
+for i in 0..8 {
+    let client = client.clone();
+    handles.push(tokio::spawn(async move {
+        let params = CallToolRequestParams {
+            name: "sum".into(),
+            arguments: Some(
+                serde_json::json!({ "a": i, "b": 1 }).as_object().unwrap().clone(),
+            ),
+            input_responses: None,
+            request_state: None,
+            meta: RequestMetaObject::default(),
+        };
+        // a timeout around every call: slow servers must not wedge the pool
+        let called = tokio::time::timeout(Duration::from_secs(10), client.call_tool(params)).await;
+        (i, called.map(|r| r.map(|c| c.content.len())))
+    }));
+}
+for h in handles {
+    let (i, outcome) = h.await?;
+    println!("worker {i}: {:?}", outcome);
+}
+```
+
+Each task runs its own MRTR rounds if the server turn-arounds; there is no cross-talk because request ids are assigned per message.
+
+## Finish
+
+```rust
+client.shut_down().await?;
+```
+
+`shut_down` stops the pump, closes the transport, and for a launched stdio server terminates the child process. There is no `session/logout` - nothing else to clean up.
+
+## Related pages
+
+- [Build a Client](/docs/getting-started/build-a-client)
+- [MRTR Retry Loop](/docs/clients/mrtr-retry-loop)
+- [Concurrency](/docs/clients/concurrency)
+- [Client Transports](/docs/transports/client-transports)
+- [Cancellation](/docs/transports/cancellation)
+- [MRTR & Input Required (tutorial)](/docs/tutorials/mrtr-input-required)

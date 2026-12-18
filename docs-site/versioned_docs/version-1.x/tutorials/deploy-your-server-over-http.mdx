@@ -13,9 +13,9 @@ Stdio is great for local tools. For remote access, multiple concurrent clients, 
 
 This tutorial covers both backends (Axum and Actix-web) with tabs. The handler code is identical, only `main()` changes.
 
-**What you'll build:** the weather server from [Build Your First MCP Server](/docs/tutorials/build-your-first-mcp-server), served over Streamable HTTP with resumability, health checks, and SSE fallback for older clients. Any handler works - the steps below apply to whatever server you already have.
+**What you'll build:** the weather server from [Build Your First MCP Server](/docs/1.x/tutorials/build-your-first-mcp-server), served over Streamable HTTP with resumability, health checks, and SSE fallback for older clients. Any handler works - the steps below apply to whatever server you already have.
 
-**Prerequisites:** a working server (from [Quickstart](/docs/getting-started/quickstart) or [Server tutorial](/docs/tutorials/build-your-first-mcp-server)).
+**Prerequisites:** a working server (from [Quickstart](/docs/1.x/getting-started/quickstart) or [Server tutorial](/docs/1.x/tutorials/build-your-first-mcp-server)).
 
 ## Step 1 - Pick your backend
 
@@ -237,7 +237,7 @@ npx -y @modelcontextprotocol/inspector@latest \
 | `health_handler` | built-in | Custom response for the health endpoint |
 | `sse_support` | `true` | Enables the SSE fallback endpoint for backward compatibility |
 | `dns_rebinding` | protection on | DNS rebinding protection; `allowed_hosts` auto-derives from `host:port` unless overridden |
-| `auth` | `None` | OAuth provider (see [Add OAuth to Your Server](/docs/tutorials/add-oauth-to-your-server)) |
+| `auth` | `None` | OAuth provider (see [Add OAuth to Your Server](/docs/1.x/tutorials/add-oauth-to-your-server)) |
 | `task_store` | `None` | Server-side MCP Tasks store |
 | `custom_streamable_http_endpoint` | `None` | Serve MCP at a custom path instead of `/mcp` |
 | `enable_ssl` / `ssl_cert_path` / `ssl_key_path` | off | Terminate TLS directly in the server |
@@ -252,6 +252,6 @@ npx -y @modelcontextprotocol/inspector@latest \
 
 ## Where next
 
-- Add authentication → [Add OAuth to Your Server](/docs/tutorials/add-oauth-to-your-server)
-- Mount MCP into your existing app → [Embed MCP (BYO)](/docs/tutorials/embed-mcp-byo)
-- Reference → [Axum Backend](/docs/http-backends/axum) | [Actix Backend](/docs/http-backends/actix)
+- Add authentication → [Add OAuth to Your Server](/docs/1.x/tutorials/add-oauth-to-your-server)
+- Mount MCP into your existing app → [Embed MCP (BYO)](/docs/1.x/tutorials/embed-mcp-byo)
+- Reference → [Axum Backend](/docs/1.x/http-backends/axum) | [Actix Backend](/docs/1.x/http-backends/actix)

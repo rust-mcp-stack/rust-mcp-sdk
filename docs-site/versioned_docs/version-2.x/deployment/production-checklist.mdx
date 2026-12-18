@@ -1,0 +1,82 @@
+---
+id: production-checklist
+title: Production Checklist
+description: Pre-launch checklist for rust-mcp-sdk 2.0 servers — scaling, DNS-rebinding, TLS, requestState keys, caching, health, telemetry, auth
+---
+
+A worked list of what to verify before a rust-mcp-sdk server faces real traffic. Protocol
+2026-07-28 is stateless, so the checklist concentrates on header correctness, state signing, and cache policy.
+
+## Architecture & scaling
+
+- [ ] **Scale statelessly.** There are no sessions in v2: any request can hit any instance. Put a
+  plain round-robin load balancer in front and scale horizontally without sticky routing.
+- [ ] **DNS-rebinding protection stays on.** `AxumServerOptions.dns_rebinding` is enabled by
+  default and auto-derives `allowed_hosts` from the bind address; behind a proxy or wildcard bind,
+  set `allowed_hosts` (and origins) explicitly. See
+  [DNS Rebinding](/docs/http-backends/dns-rebinding).
+- [ ] **TLS in front or built in.** OAuth requires HTTPS — providers reject plaintext redirects.
+  Either terminate TLS at your proxy or enable the backend's `ssl` feature
+  ([TLS](/docs/http-backends/tls)).
+- [ ] **Health endpoint wired to probes.** `health_endpoint: Some("/health")` answers with a
+  static `{"status":"ok", ...}` (`200 OK`) — point load-balancer and orchestrator readiness checks
+  at it; supply a `health_handler` if you want dependency checks.
+  See [Health Checks](/docs/http-backends/health-checks).
+
+## requestState hygiene (MRTR)
+
+`requestState` is HMAC-SHA256-signed, timestamped, freshness-checked, and entirely under client
+control in transit. Treat it as untrusted input:
+
+```rust
+use rust_mcp_sdk::mcp_server::RequestStateCodec;
+use std::time::Duration;
+
+let codec = RequestStateCodec::from_base64_key(&std::env::var("MCP_STATE_KEY")?)?
+    .with_max_age(Duration::from_secs(60)); // 30–120 s is the practical window
+```
+
+- [ ] Key is 32 random bytes, from a secret manager, never committed.
+- [ ] **All instances share the key** (or you round-robin break MRTR retries) — and you have a
+  rotation plan: decode failures must produce a clean `invalid_params`, not a crash.
+- [ ] Short `max_age`; never store secrets or authorization decisions in the payload.
+
+## Caching
+
+- [ ] Set `ttl_ms` / `cache_scope` deliberately on `tools/list`, `resources/read`, `prompts/list`
+  results. Verified limitation: today's client response cache only stores a response when
+  `cacheScope` is explicitly `"public"` **and** `ttlMs > 0` — a missing or `private` scope means
+  no client caching regardless of `ttl_ms`. Per-user data: keep `Private`.
+  See [Response Caching](/docs/servers/response-caching).
+
+## Auth
+
+- [ ] Validate token **audience** against your resource URL, and enforce strict `iss` binding so
+  tokens from other issuers are rejected — see
+  [Issuer Binding](/docs/auth/server-auth/issuer-binding) and
+  [Token Verification](/docs/auth/server-auth/token-verification).
+- [ ] Required headers are enforced: every request must carry `Mcp-Method` (plus `Mcp-Name` for
+  targeted calls) — see [Header Validation](/docs/servers/header-validation).
+
+## Observability & conformance
+
+- [ ] Attach a `message_observer` for protocol-level telemetry
+  ([Message Observer](/docs/servers/message-observer),
+  [Monitoring](/docs/deployment/monitoring)).
+- [ ] Run the [MCP Inspector](/docs/deployment/mcp-inspector) against the staging deployment.
+- [ ] Current conformance status: **110/110 server and 440/440 client tests** on 2026-07-28 —
+  re-run conformance for your build after major dependency updates.
+
+## Dependencies
+
+- [ ] Pin exact: `rust-mcp-sdk = "2.0.0"` in deployables; review upgrades deliberately.
+- [ ] If you're bridging v1 clients or tooling, note that the 1.x line has a separate LTS policy
+  ([1.x LTS Policy](/docs/migration/lts-1x-policy)) — don't mix 1.x and 2.x crates in one tree.
+
+## Related pages
+
+- [Running MCP Servers](/docs/deployment/running)
+- [Monitoring](/docs/deployment/monitoring)
+- [MCP Inspector](/docs/deployment/mcp-inspector)
+- [Cargo Features](/docs/deployment/cargo-features)
+- [Stateless vs Sessions](/docs/core-concepts/stateless-vs-sessions)
