@@ -17,6 +17,18 @@ use std::time::Duration;
 
 const DEFAULT_CLIENT_PING_INTERVAL: Duration = Duration::from_secs(12);
 
+/// Drops an http:// or https:// prefix from the configured host.
+fn strip_host_scheme(host: &str) -> &str {
+    let Some((prefix, rest)) = host.split_once("://") else {
+        return host;
+    };
+    if prefix.eq_ignore_ascii_case("http") || prefix.eq_ignore_ascii_case("https") {
+        rest
+    } else {
+        host
+    }
+}
+
 /// Configuration for the Actix MCP server.
 ///
 /// Used to configure the turnkey server created via
@@ -89,26 +101,21 @@ impl ActixServerOptions {
     pub fn resolve_server_address(&self) -> Result<SocketAddr, String> {
         self.validate()?;
 
-        let host = self
-            .host
-            .strip_prefix("http://")
-            .or_else(|| self.host.strip_prefix("https://"))
-            .unwrap_or(&self.host)
-            .to_string();
+        let host = strip_host_scheme(&self.host);
 
-        let mut iter = (host.as_str(), self.port)
+        let mut iter = (host, self.port)
             .to_socket_addrs()
             .map_err(|e| format!("Failed to resolve address: {}", e))?;
 
         iter.next()
-            .ok_or_else(|| format!("Could not resolve: {}:{}", self.host, self.port))
+            .ok_or_else(|| format!("Could not resolve: {}:{}", host, self.port))
     }
 
     pub fn base_url(&self) -> String {
         format!(
             "{}://{}:{}",
             if self.enable_ssl { "https" } else { "http" },
-            self.host,
+            strip_host_scheme(&self.host),
             self.port
         )
     }

@@ -71,6 +71,25 @@ fn test_actix_server_options_resolve_address() {
 }
 
 #[test]
+fn test_actix_server_options_base_url_strips_scheme_prefix() {
+    let options = rust_mcp_actix::ActixServerOptions {
+        host: "http://127.0.0.1".into(),
+        port: 8081,
+        ..Default::default()
+    };
+    assert_eq!(options.base_url(), "http://127.0.0.1:8081");
+    assert!(options.resolve_server_address().is_ok());
+
+    let options = rust_mcp_actix::ActixServerOptions {
+        host: "HTTPS://api.example.com".into(),
+        port: 443,
+        enable_ssl: true,
+        ..Default::default()
+    };
+    assert_eq!(options.base_url(), "https://api.example.com:443");
+}
+
+#[test]
 fn test_actix_server_options_custom_endpoints() {
     let options = rust_mcp_actix::ActixServerOptions {
         custom_streamable_http_endpoint: Some("/v2/mcp".into()),
