@@ -17,19 +17,17 @@ const versionLabels = Object.fromEntries(
   >).filter(([version]) => existingVersions.has(version)),
 ) as Record<string, { label: string; banner: 'none' }>;
 
-// The version served at /docs by default. v2 (MCP 2026-07-28) is the
-// current line; 1.x (MCP 2025-11-25) remains frozen as LTS.
-// `docs:version <version>` requires the target version to be absent from
-// versions.json first, so while the Version Docs workflow snapshots 2.x this
-// falls back to the first remaining version; the regenerated 2.x is then
-// prepended and becomes the default again on the next build.
-const DEFAULT_VERSION = versionsJson.includes('2.x')
-  ? '2.x'
-  : versionsJson[0];
+// The version served at /docs by default. The first entry of versions.json is
+// the latest major line; older lines live under /docs/<major>.x/. During
+// `docs:version <major>.x` the target is temporarily removed from versions.json,
+// so this falls back to the next available version and returns to the new major
+// once docs:version prepends it.
+const DEFAULT_VERSION = versionsJson[0];
 
 // The first entry in versions.json is the "latest" — append "(latest)" to its
-// label. With 2.x as the default this is the version served at /docs, e.g.
-// dropdown shows "2.1.1 (latest)" and "1.1.0" (served at /docs/1.x).
+// label. The current line shows the exact release while archived lines stay
+// major-only, e.g. dropdown shows "2.1.1 (latest)" and "1.x" (served at
+// /docs/1.x).
 const latestVersion = versionsJson[0];
 const versionLabelsWithLatest = {
   ...versionLabels,
@@ -43,9 +41,9 @@ const versionLabelsWithLatest = {
     : {}),
 };
 
-// Announcement bar follows the latest snapshot's label. Running the
-// "Version Docs" workflow (or bumping version-labels.json) updates both the
-// dropdown and this banner without editing this file.
+// Display labels come from version-labels.json: the latest/current major line
+// shows the exact release (e.g. "2.1.1 (latest)"), while archived lines stay
+// major-only ("1.x"). The dropdown and the upgrade banner derive from them.
 const latestLabel =
   (latestVersion && versionLabels[latestVersion]?.label) || '2.x';
 
@@ -120,8 +118,8 @@ const config: Config = {
   },
 
   // ─── ANNOUNCEMENT BAR ───────────────────────────────────────────────────────
-  // Uncomment the announcementBar block below to show a top banner.
-  // customFields: {},
+  // Configured under themeConfig.announcementBar below; content is rendered by
+  // src/theme/AnnouncementBar/Content so the upgrade notice is version-aware.
   // ────────────────────────────────────────────────────────────────────────────
 
   presets: [

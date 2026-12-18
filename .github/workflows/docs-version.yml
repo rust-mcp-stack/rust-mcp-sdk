@@ -1,27 +1,30 @@
 name: Version Docs
 
 # ─────────────────────────────────────────────────────────────────────────────
-# TOGGLE — auto-version docs on release?
+# Auto-version the docs on release.
 #
-# Auto-versioning on release is currently DISABLED so a stable release can
-# never overwrite a frozen snapshot (the 1.x LTS default or the 2.x stub).
-# Versions are managed by hand (see docs-site/README.md).
+# Stable releases of the main SDK crate (tags like `rust-mcp-sdk-v2.1.2`) refresh
+# the rolling major snapshot (`version-{major}.x`) from `docs/`. The `.docs-major`
+# gate skips prereleases, other crates, and releases whose major differs from the
+# docs line, so a legacy snapshot can never be overwritten.
 #
-# To re-enable auto-versioning, un-comment the `release:` trigger below. The
-# rest of the workflow (the job `if:`, "Determine version", and the
-# `.docs-major` gate) already handles both the `release` and
-# `workflow_dispatch` paths, so no other change is needed.
+# Labels: the current/released major line shows the exact SDK version
+# (e.g. `2.1.2`); archived lines are relabelled major-only (`2.x`, `1.x`).
+# Exact versions never create new snapshot directories or URLs.
+#
+# `workflow_dispatch` remains a manual escape hatch to refresh a snapshot or
+# finish a new major's docs on demand.
 # ─────────────────────────────────────────────────────────────────────────────
 
 on:
-  # release:
-  #   types: [published]
+  release:
+    types: [published]
   # Manual escape hatch: snapshot the current `docs/` into a major's folder on
   # demand (used when a new major's docs are finished, or to fix a frozen major).
   workflow_dispatch:
     inputs:
       version:
-        description: 'SDK version to snapshot the docs for (e.g. 2.0.0)'
+        description: 'SDK version to snapshot the docs for (e.g. 2.1.2)'
         required: true
         type: string
 
@@ -29,7 +32,7 @@ permissions:
   contents: write
 
 # Serialize snapshot regeneration so concurrent releases can't race on
-# versions.json / version-labels.json.
+# versions.json / version-labels.json / versioned_docs.
 concurrency:
   group: docs-versioning
   cancel-in-progress: false
@@ -118,10 +121,25 @@ jobs:
           node -e "const fs=require('fs');const p='versions.json';const v=JSON.parse(fs.readFileSync(p,'utf8'));const i=v.indexOf('$LABEL');if(i>=0)v.splice(i,1);fs.writeFileSync(p,JSON.stringify(v,null,2)+'\n');"
           pnpm docusaurus docs:version "$LABEL"
 
-      - name: Update displayed version label
+      - name: Update version labels
         if: steps.gate.outputs.skip != 'true'
+        env:
+          LABEL: ${{ steps.version.outputs.label }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          node -e "const fs=require('fs');const p='version-labels.json';const labels=JSON.parse(fs.readFileSync(p,'utf8'));labels['${{ steps.version.outputs.label }}']={label:'${{ steps.version.outputs.version }}',banner:'none'};fs.writeFileSync(p,JSON.stringify(labels,null,2)+'\n');"
+          node -e '
+          const fs = require("fs");
+          const versions = JSON.parse(fs.readFileSync("versions.json", "utf8"));
+          const labels = JSON.parse(fs.readFileSync("version-labels.json", "utf8"));
+          const next = {};
+          for (const name of versions) {
+            next[name] = {
+              label: name === process.env.LABEL ? process.env.VERSION : name,
+              banner: labels[name]?.banner ?? "none",
+            };
+          }
+          fs.writeFileSync("version-labels.json", JSON.stringify(next, null, 2) + "\n");
+          '
 
       - name: Commit and push
         run: |
@@ -131,7 +149,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "No docs changes; nothing to commit."
           else
-            git commit -m "docs: version ${{ steps.version.outputs.version }}"
+            git commit -m "docs(site): sync ${{ steps.version.outputs.label }} snapshot" -m "Release: v${{ steps.version.outputs.version }}"
             # The workflow checks out the tag (detached HEAD). Rebase the
             # generated-files commit onto the latest main tip so the push is
             # always a fast-forward, even if main moved after tagging.

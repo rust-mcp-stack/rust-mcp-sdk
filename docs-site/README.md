@@ -19,29 +19,27 @@ Requires Node >= 20.
 |------|-----------|-----------|
 | `docs/` | In-progress docs ("current") — hidden from the site, used as the source for future snapshots | ✅ yes |
 | `versioned_docs/version-{major}.x/` | Served snapshot per major line (e.g. `/docs/2.x/`, `/docs/1.x/`); `2.x` is refreshed from `docs/`, `1.x` is frozen | ✅ manual |
-| `versions.json` / `version-labels.json` | Which snapshots exist / what the dropdown displays | ✅ manual (see "Version model") |
+| `versions.json` / `version-labels.json` | Which snapshots exist / dropdown labels (exact for current line, major-only for archived) | ✅ manual (see "Version model") |
 | `sidebars.ts` | Navigation for latest docs **and** the template for snapshot sidebars | ✅ yes |
 | `.docs-major` | The major that `docs/` currently describes (e.g. `2`) — informational only | ✅ manual |
 
-Snapshot URLs are stable (`/docs/1.x/…` never changes). Only the displayed label is bumped by hand (`1.1.0` → `2.1.1` → …).
+Snapshot URLs are stable (`/docs/1.x/…` never changes). Labels show the exact release for the current line (`2.1.1 (latest)`) and major-only for archived lines (`1.x`); exact versions do not create new docs versions.
 
 ## Version model
 
 The site deliberately decouples **default** from **latest**:
 
-- `2.x` is the **default** — served at `/docs`, set by `DEFAULT_VERSION` (passed
-  to `lastVersion`) in `docusaurus.config.ts`.
-- The first entry of `versions.json` is the **latest** and is shown in the
-  dropdown with a `(latest)` suffix (e.g. `2.1.1 (latest)`). It currently
-  matches the default.
+- The first entry of `versions.json` is the **latest** and is served at `/docs`
+  by default (`DEFAULT_VERSION` passes it to `lastVersion`), shown in the
+  dropdown with a `(latest)` suffix (e.g. `2.1.1 (latest)`).
+- Older entries are archived lines served at `/docs/<major>.x/` and labelled
+  major-only (e.g. `1.x`).
 - The in-progress `docs/` folder ("current") is hidden from the site via
   `includeCurrentVersion: false`.
+- Snapshots are per major line (`versioned_docs/version-1.x`, `version-2.x`).
+  A patch/minor release refreshes the existing major snapshot in place.
 
-This is why auto-versioning on release is disabled: versions are cut by hand so
-a release can never overwrite the current `2.x` snapshot or the frozen `1.x` LTS
-snapshot.
-To re-enable release auto-versioning later, un-comment the `release:` trigger in
-`.github/workflows/docs-version.yml`.
+Stable `rust-mcp-sdk-v*` releases automatically refresh the rolling major snapshot from `docs/` via the `Version Docs` workflow: the released line's label is set to the exact version, older lines are relabelled major-only, and the first entry of `versions.json` becomes the default `/docs` version. The `.docs-major` gate skips prereleases, companion-crate releases, and releases for a different major, so archived snapshots are never overwritten.
 
 ## Deployment vs. versioning
 
@@ -50,8 +48,9 @@ These are independent:
 | Event | What happens |
 |-------|--------------|
 | Merge any `docs-site/**` change to `main` | Deploys immediately — no release needed |
-| Publish a release (any kind) | Docs are **not** touched — auto-versioning is disabled; versions are managed by hand |
-| Run the `Version Docs` workflow manually (`workflow_dispatch`) | Snapshots `docs/` into the given major's folder and sets its label |
+| Publish a stable `rust-mcp-sdk-v*` release | `Version Docs` refreshes the matching major snapshot, sets that line's label to the exact release, relabels older lines major-only, and pushes (triggers a docs deploy) |
+| Publish a prerelease, companion-crate release, or another major | Docs are untouched (skipped by the tag filter / `.docs-major` gate) |
+| Run the `Version Docs` workflow manually (`workflow_dispatch`) | Snapshots `docs/` into the given major's folder on demand |
 
 ## Common scenarios to keep in mind
 
@@ -63,30 +62,32 @@ Live after deploy.
 **Adding a new page**
 Create `docs/<section>/<page>.mdx` **and** register it in `sidebars.ts` — unregistered pages build but never appear in navigation. This applies to every future version snapshot too.
 
-**Releasing a patch/minor (e.g. `v2.0.1`, `v2.1.0`)**
-Manual: run the `Version Docs` workflow (`workflow_dispatch`) with the version
-number. It re-snapshots `docs/` into `version-{major}.x/` and bumps the dropdown
-label. Nothing happens automatically on release.
+**Releasing a patch/minor (e.g. `v2.1.2`, `v2.2.0`)**
+Automatic: merging the release PR publishes the release and `Version Docs`
+re-snapshots `docs/` into `version-{major}.x/`, sets the `2.x` label to the new
+exact version (e.g. `2.1.2 (latest)`), keeps archived labels major-only, and
+pushes the update. To refresh manually, run the workflow (`workflow_dispatch`)
+with the version number.
 
-**Releasing a new major whose docs aren't ready yet (e.g. `v2.0.0`)**
-Publish the release normally — docs are left untouched (auto-versioning is
-disabled). When the docs are ready:
-1. Rewrite `docs/` to describe the new major.
-2. Trigger the `Version Docs` workflow manually with the version number.
+**Releasing a new major whose docs aren't ready yet (e.g. `v3.0.0`)**
+Publish the release normally — the `.docs-major` gate skips the docs snapshot.
+When the docs are ready, follow the next scenario.
 
 **Releasing a new major whose docs ARE ready**
-Trigger the `Version Docs` workflow manually with the version number (e.g.
-`2.0.0`). It snapshots `docs/` into `version-{major}.x/` and sets the label.
-Then edit `docusaurus.config.ts` if the new major should become the default
-(`DEFAULT_VERSION`).
+1. Rewrite `docs/` for the new major and update `docs-site/.docs-major` (e.g. to `3`).
+2. Publish the release (or trigger `Version Docs` manually with the version
+   number). It snapshots `docs/` into `version-3.x/`, adds `3.x` to the front of
+   `versions.json`, labels `3.x` with the exact release, relabels `2.x`/`1.x`
+   major-only, and `DEFAULT_VERSION` picks the first entry — so 3.x becomes the
+   default `/docs` version automatically.
 
 **Maintaining a superseded major (e.g. v1 after v2 ships)**
-A superseded major's snapshot is frozen — with auto-versioning disabled, nothing
-re-snapshots it. To update it:
+A superseded major's snapshot is frozen — the `.docs-major` gate prevents
+releases of other majors from re-snapshotting it. To update it:
 
 - Edit files under `versioned_docs/version-{major}.x/` **directly** (safe once superseded — nothing re-snapshots it).
 - If you add a new page, also add it to `versioned_sidebars/version-{major}.x-sidebars.json`.
-- Optionally bump its dropdown label in `version-labels.json` by hand.
+- Keep its label major-only (`2.x`); the release workflow enforces this automatically.
 
 **Broken links fail CI**
 The site builds with `onBrokenLinks: 'throw'`. If CI fails after a docs change, check for a bad link first. Relative links between pages are preferred over absolute paths.
@@ -96,7 +97,7 @@ The site builds with `onBrokenLinks: 'throw'`. If CI fails after a docs change, 
 Two equivalent ways:
 
 **A. Via GitHub Actions (preferred)**
-Run the `Version Docs` workflow (`workflow_dispatch`) with the target version (e.g. `2.1.1`). It snapshots `docs/` into `versioned_docs/version-{major}.x/`, updates `versions.json` / `version-labels.json`, and pushes (which triggers the deploy).
+Run the `Version Docs` workflow (`workflow_dispatch`) with the target version (e.g. `2.1.2`). It snapshots `docs/` into `versioned_docs/version-{major}.x/`, adds/updates `versions.json` and `version-labels.json` (exact label for the refreshed line, major-only for archived lines), and pushes (which triggers the deploy).
 
 **B. Locally**
 ```bash
@@ -104,7 +105,7 @@ cd docs-site
 rm -rf versioned_docs/version-2.x versioned_sidebars/version-2.x-sidebars.json
 node -e "const fs=require('fs');const v=JSON.parse(fs.readFileSync('versions.json'));const i=v.indexOf('2.x');if(i>=0)v.splice(i,1);fs.writeFileSync('versions.json',JSON.stringify(v,null,2)+'\n');"
 pnpm docusaurus docs:version 2.x
-# then set the display label in version-labels.json
+# then set the 2.x label in version-labels.json to the release version
 ```
 
 Committing these changes under `docs-site/**` triggers the deploy automatically.
