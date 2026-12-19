@@ -1,0 +1,54 @@
+name: Check Recipes
+
+on:
+  pull_request:
+    paths:
+      - 'docs-site/recipes/**'
+      - 'docs-site/scripts/check-recipes.mjs'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/recipes.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docs-site/recipes/**'
+      - 'docs-site/scripts/check-recipes.mjs'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/recipes.yml'
+  # schedule:
+  #   - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: docs-site
+
+jobs:
+  recipes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-recipe-${{ runner.os }}-${{ hashFiles('docs-site/recipes/**/Cargo.toml', 'Cargo.lock') }}
+          restore-keys: cargo-recipe-${{ runner.os }}-
+      - name: Build and smoke-test recipes
+        run: node scripts/check-recipes.mjs --runtime
+      - name: Check recipes against published crates
+        if: github.event_name == 'workflow_dispatch'
+        run: node scripts/check-recipes.mjs --registry

@@ -9,9 +9,43 @@ pnpm install        # first time / after package.json changes
 pnpm start          # dev server with hot reload
 pnpm build          # production build → build/
 pnpm typecheck      # TypeScript check
+pnpm test           # Vitest suite
 ```
 
 Requires Node >= 20.
+
+## Tests and checks
+
+Run from `docs-site/`:
+
+| Command | What it checks | Requirements |
+|---|---|---|
+| `pnpm test` | Vitest: WebMCP tools/registration/analytics plus recipe invariants (manifest ↔ folders, placeholders, dependency requirements, `docs_links`, generated JSON/tarballs, `scaffold_project`) | Node, <1s |
+| `pnpm recipes:check` | Copies each recipe to `.recipe-check/`, fills placeholders, points `rust-mcp-*` at workspace crates, runs `cargo check` | Rust toolchain |
+| `pnpm recipes:smoke` | Everything in `recipes:check`, plus `cargo build` and a runtime smoke test (`server/discover` + tool call over stdio/HTTP; VM check for the WebMCP bridge) | Rust toolchain |
+| `pnpm recipes:check:registry` | Compiles recipes against published crates.io versions instead of workspace paths | Rust toolchain + network |
+| `pnpm typecheck` | TypeScript | Node |
+| `pnpm build` | Full Docusaurus production build | Node |
+
+`pnpm test` and `pnpm build` regenerate `static/generated/` first with `pnpm assets`. Running `vitest` directly requires `pnpm assets` beforehand.
+
+Recipe script flags: `--recipe <id>` (single recipe), `--keep` (keep `.recipe-check/<id>/` for inspection), `--runtime` (build + smoke), `--registry` (published crates). `.recipe-check/` is gitignored.
+
+### When checks run
+
+| Trigger | `docs.yml`: typecheck, `pnpm test`, build | `recipes.yml`: `recipes:smoke` |
+|---|---|---|
+| PR / push to `main` touching `docs-site/**` | yes | only when `docs-site/recipes/**`, `docs-site/scripts/check-recipes.mjs`, `crates/**`, `Cargo.toml`, or `Cargo.lock` changed |
+| `workflow_dispatch` | manual | manual (`recipes:smoke`) + `recipes:check:registry` |
+
+Deployment in `docs.yml` only runs on pushes to `main`.
+
+### What to run locally
+
+- Docs/content edits: `pnpm test` and `pnpm build`
+- `recipes/**` edits: `pnpm recipes:smoke`
+- `crates/**` API changes: `pnpm recipes:check`
+- Before a release: `pnpm recipes:check:registry`
 
 ## How docs are organized
 

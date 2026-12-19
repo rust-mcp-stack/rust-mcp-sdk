@@ -83,11 +83,18 @@ async fn main() -> SdkResult<()> {
         instructions: Some("A stateless Streamable HTTP MCP server on Actix.".into()),
     };
 
+    let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".into());
+    let port = std::env::var("PORT")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(8080);
+
     let server = create_actix_server(
         server_details,
         HelloHandler.to_mcp_server_handler(),
         ActixServerOptions {
-            host: "127.0.0.1".into(),
+            host,
+            port,
             health_endpoint: Some("/health".into()),
             ..Default::default()
         },

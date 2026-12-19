@@ -60,8 +60,14 @@ async fn main() -> std::io::Result<()> {
         .route("/api/hello", get(|| async { "Hello from my custom API!" }))
         .merge(mcp_routes(state, &mount_opts, http_handler));
 
-    println!("Starting {{project_name}} at http://127.0.0.1:8080");
-    axum_server::bind("127.0.0.1:8080".parse::<std::net::SocketAddr>().unwrap())
+    let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
+    let port: u16 = std::env::var("PORT")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(8080);
+    let addr = format!("{host}:{port}");
+    println!("Starting {{project_name}} at http://{addr}");
+    axum_server::bind(addr.parse::<std::net::SocketAddr>().unwrap())
         .serve(app.into_make_service())
         .await
 }
