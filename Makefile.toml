@@ -33,7 +33,7 @@ dependencies = ["doc-test-macros", "doc-test-transport"]
 [tasks.doc-test-transport]
 workspace = false
 command = "cargo"
-args = ["test", "--doc", "-p", "rust-mcp-sdk"]
+args = ["test", "--doc", "-p", "rust-mcp-transport"]
 
 [tasks.doc-test-macros]
 workspace = false
@@ -45,7 +45,6 @@ args = ["test", "--doc", "-p", "rust-mcp-macros"]
 command = "cargo"
 args = ["doc", "--no-deps"]
 env = { RUSTDOCFLAGS = "-D warnings" }
-
 
 
 [tasks.build-all-features]
@@ -61,6 +60,7 @@ cargo build --lib -p rust-mcp-sdk --no-default-features --features "server,sse"
 
 [tasks.check]
 dependencies = ["fmt", "clippy", "build-all-features", "test", "doc-strict", "doc-hidden-check", "doc-test"]
+
 
 [tasks.doc-hidden-check]
 workspace = false

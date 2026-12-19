@@ -5,22 +5,29 @@ on:
     paths:
       - 'docs-site/recipes/**'
       - 'docs-site/scripts/check-recipes.mjs'
-      - 'crates/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
       - '.github/workflows/recipes.yml'
   push:
     branches: [main]
     paths:
       - 'docs-site/recipes/**'
       - 'docs-site/scripts/check-recipes.mjs'
-      - 'crates/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
       - '.github/workflows/recipes.yml'
-  # schedule:
-  #   - cron: '0 3 * * *'
+  schedule:
+    - cron: '0 3 * * *' # Nightly crate-drift check
   workflow_dispatch:
+    inputs:
+      registry:
+        description: "Check recipes against published crates"
+        required: false
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      registry:
+        description: "Check recipes against published crates"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -50,5 +57,5 @@ jobs:
       - name: Build and smoke-test recipes
         run: node scripts/check-recipes.mjs --runtime
       - name: Check recipes against published crates
-        if: github.event_name == 'workflow_dispatch'
+        if: ${{ inputs.registry == true }}
         run: node scripts/check-recipes.mjs --registry

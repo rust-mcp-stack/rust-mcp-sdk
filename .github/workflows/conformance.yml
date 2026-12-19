@@ -3,16 +3,76 @@ on:
   push:
     branches:
       - main
+    paths:
+      - 'crates/**'
+      - 'examples/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/conformance.yml'
   pull_request:
     branches:
       - "**"
 
 concurrency:
   group: conformance-${{ github.event.pull_request.number || github.ref_name }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Determine conformance scope
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.classify.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed files
+        id: classify
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "Non-PR event; paths filter already scoped push events."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true
+          files="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
+
+          release_metadata='^(\.release-manifest\.json|README\.md|CHANGELOG\.md|Cargo\.lock|Cargo\.toml|crates/[^/]+/(Cargo\.toml|CHANGELOG\.md|README\.md))$'
+
+          if [ "$HEAD_REF" = "release-please--branches--main" ]; then
+            run=false
+            while IFS= read -r file; do
+              [ -z "$file" ] && continue
+              if ! printf '%s\n' "$file" | grep -Eq "$release_metadata"; then
+                echo "Release PR contains non-release-metadata change: $file — running conformance."
+                run=true
+                break
+              fi
+            done <<< "$files"
+          else
+            if printf '%s\n' "$files" | grep -Eq '^(crates/|examples/|Cargo\.toml$|Cargo\.lock$|\.github/workflows/conformance\.yml$)'; then
+              run=true
+            else
+              run=false
+            fi
+          fi
+
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   server-conformance:
+    needs: changes
+    if: ${{ needs.changes.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -44,6 +104,8 @@ jobs:
             --suite all
 
   client-conformance:
+    needs: changes
+    if: ${{ needs.changes.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -66,3 +128,33 @@ jobs:
             --command ./target/release/conformance-client \
             --spec-version 2026-07-28 \
             --suite all
+
+  conformance-gate:
+    name: Conformance Gate
+    needs: [changes, server-conformance, client-conformance]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Evaluate conformance results
+        shell: bash
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN: ${{ needs.changes.outputs.run }}
+          SERVER_RESULT: ${{ needs.server-conformance.result }}
+          CLIENT_RESULT: ${{ needs.client-conformance.result }}
+        run: |
+          set -euo pipefail
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "Scope detection job failed."
+            exit 1
+          fi
+
+          if [ "$RUN" = "true" ]; then
+            if [ "$SERVER_RESULT" != "success" ] || [ "$CLIENT_RESULT" != "success" ]; then
+              echo "Conformance failed: server=$SERVER_RESULT client=$CLIENT_RESULT"
+              exit 1
+            fi
+            echo "Conformance passed."
+          else
+            echo "Conformance skipped (no relevant changes)."
+          fi

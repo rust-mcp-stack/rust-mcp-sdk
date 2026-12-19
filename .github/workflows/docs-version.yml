@@ -1,24 +1,12 @@
 name: Version Docs
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Auto-version the docs on release.
-#
-# Stable releases of the main SDK crate (tags like `rust-mcp-sdk-v2.1.2`) refresh
-# the rolling major snapshot (`version-{major}.x`) from `docs/`. The `.docs-major`
-# gate skips prereleases, other crates, and releases whose major differs from the
-# docs line, so a legacy snapshot can never be overwritten.
-#
-# Labels: the current/released major line shows the exact SDK version
-# (e.g. `2.1.2`); archived lines are relabelled major-only (`2.x`, `1.x`).
-# Exact versions never create new snapshot directories or URLs.
-#
-# `workflow_dispatch` remains a manual escape hatch to refresh a snapshot or
-# finish a new major's docs on demand.
-# ─────────────────────────────────────────────────────────────────────────────
-
 on:
-  release:
-    types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        description: "SDK release tag (e.g. rust-mcp-sdk-v2.1.2)"
+        required: true
+        type: string
   # Manual escape hatch: snapshot the current `docs/` into a major's folder on
   # demand (used when a new major's docs are finished, or to fix a frozen major).
   workflow_dispatch:
@@ -31,23 +19,12 @@ on:
 permissions:
   contents: write
 
-# Serialize snapshot regeneration so concurrent releases can't race on
-# versions.json / version-labels.json / versioned_docs.
-concurrency:
-  group: docs-versioning
-  cancel-in-progress: false
-
 jobs:
   version-docs:
-    # release path: only the main SDK crate's stable releases version the docs
-    # (tags look like `rust-mcp-sdk-v1.1.0`; prereleases are skipped).
-    # workflow_dispatch path: always runs — it is the explicit manual action.
-    if: >-
-      (github.event_name == 'release' &&
-       startsWith(github.ref, 'refs/tags/rust-mcp-sdk-v') &&
-       !github.event.release.prerelease) ||
-      github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    concurrency:
+      group: docs-versioning
+      cancel-in-progress: false
     defaults:
       run:
         working-directory: docs-site
@@ -75,11 +52,14 @@ jobs:
 
       - name: Determine version
         id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ github.event.inputs.version }}"
+          if [ -n "${INPUT_TAG:-}" ]; then
+            VERSION="${INPUT_TAG#rust-mcp-sdk-v}"
           else
-            VERSION="${GITHUB_REF_NAME#rust-mcp-sdk-v}"
+            VERSION="$INPUT_VERSION"
           fi
           if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
             echo "::error::Invalid version '$VERSION'. Expected a semantic version like 1.1.0."
@@ -93,18 +73,23 @@ jobs:
       - name: Gate — skip if docs/ describes a different major
         id: gate
         run: |
-          # On the release path, only snapshot when the released major matches
-          # the major that `docs/` currently documents (`.docs-major`). This
-          # (a) lets a new major ship as stable before its docs exist, and
+          # On the automated (tag) path, only snapshot when the released major
+          # matches the major that `docs/` currently documents (`.docs-major`).
+          # This (a) lets a new major ship as stable before its docs exist, and
           # (b) prevents an old-major release from overwriting a frozen snapshot
           # with the new major's `docs/` content.
-          if [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
-            DOCS_MAJOR="$(cat .docs-major)"
-            if [ "${{ steps.version.outputs.major }}" != "$DOCS_MAJOR" ]; then
-              echo "Released major (${{ steps.version.outputs.major }}) != docs major ($DOCS_MAJOR) — skipping snapshot."
+          if [ -n "${{ inputs.tag }}" ]; then
+            if [[ "${{ steps.version.outputs.version }}" == *-* ]]; then
+              echo "Prerelease version — skipping snapshot."
               echo "skip=true" >> "$GITHUB_OUTPUT"
             else
-              echo "skip=false" >> "$GITHUB_OUTPUT"
+              DOCS_MAJOR="$(cat .docs-major)"
+              if [ "${{ steps.version.outputs.major }}" != "$DOCS_MAJOR" ]; then
+                echo "Released major (${{ steps.version.outputs.major }}) != docs major ($DOCS_MAJOR) — skipping snapshot."
+                echo "skip=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "skip=false" >> "$GITHUB_OUTPUT"
+              fi
             fi
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -142,6 +127,7 @@ jobs:
           '
 
       - name: Commit and push
+        if: steps.gate.outputs.skip != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"

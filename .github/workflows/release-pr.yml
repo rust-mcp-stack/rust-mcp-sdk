@@ -17,16 +17,21 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+    outputs:
+      releases_created: ${{ steps.release.outputs.releases_created }}
+      paths_released: ${{ steps.release.outputs.paths_released }}
+      sdk_released: ${{ steps.release.outputs['crates/rust-mcp-sdk--release_created'] }}
+      sdk_tag: ${{ steps.release.outputs['crates/rust-mcp-sdk--tag_name'] }}
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
+        with:
+          token: ${{ secrets.RP_SECRET }}
 
       - name: Release Please
         id: release
         uses: googleapis/release-please-action@v5
-        env:
-          ACTIONS_STEP_DEBUG: true
         with:
           token: ${{ secrets.RP_SECRET }}
           config-file: .release-config.json
@@ -65,3 +70,18 @@ jobs:
             git commit -m "chore: update release PR files"
             git push
           fi
+
+  release-train:
+    name: Release Train
+    needs: release
+    if: ${{ needs.release.outputs.releases_created == 'true' }}
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+    uses: ./.github/workflows/release-train.yml
+    with:
+      sdk_released: ${{ needs.release.outputs.sdk_released || 'false' }}
+      sdk_tag: ${{ needs.release.outputs.sdk_tag || '' }}
+      paths_released: ${{ needs.release.outputs.paths_released || '[]' }}
+    secrets: inherit

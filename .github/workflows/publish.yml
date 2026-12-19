@@ -1,12 +1,12 @@
 name: Publish to Crates.io
 
 on:
-  release:
-    types: [published]
+  workflow_call:
+  workflow_dispatch:
 
 concurrency:
   group: publish-crates
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   publish:
@@ -27,4 +27,4 @@ jobs:
       - name: Publish to Crates.io
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: cargo workspaces publish --no-git-commit --publish-as-is --token $CARGO_REGISTRY_TOKEN
+        run: cargo workspaces publish --no-git-commit --publish-as-is

@@ -1,0 +1,168 @@
+name: Release Train
+
+on:
+  workflow_call:
+    inputs:
+      sdk_released:
+        description: "Whether the SDK crate was released"
+        required: false
+        type: string
+        default: 'false'
+      sdk_tag:
+        description: "SDK release tag"
+        required: false
+        type: string
+        default: ''
+      paths_released:
+        description: "JSON array of released package paths"
+        required: false
+        type: string
+        default: '[]'
+      dry_run:
+        description: "Skip publishing, docs push, and release asset attachment"
+        required: false
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "SDK release tag (e.g. rust-mcp-sdk-v2.1.2). Empty = latest SDK release"
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: "Skip publishing, docs push, and release asset attachment"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: release-train
+  cancel-in-progress: false
+
+jobs:
+  classify:
+    name: Classify release
+    runs-on: ubuntu-latest
+    outputs:
+      sdk_released: ${{ steps.resolve.outputs.sdk_released }}
+      sdk_tag: ${{ steps.resolve.outputs.sdk_tag }}
+      dry_run: ${{ steps.resolve.outputs.dry_run }}
+    steps:
+      - name: Resolve release metadata
+        id: resolve
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SDK_RELEASED: ${{ inputs.sdk_released }}
+          INPUT_SDK_TAG: ${{ inputs.sdk_tag }}
+          INPUT_PATHS: ${{ inputs.paths_released }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          sdk_released="${INPUT_SDK_RELEASED:-false}"
+          sdk_tag="${INPUT_SDK_TAG:-}"
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            sdk_released=false
+            sdk_tag=""
+            if [ -n "${INPUT_TAG:-}" ]; then
+              sdk_tag="$INPUT_TAG"
+              sdk_released=true
+            else
+              sdk_tag=$(gh release list --limit 50 --json tagName \
+                --jq '[.[] | select(.tagName | startswith("rust-mcp-sdk-v"))][0].tagName // empty' 2>/dev/null || true)
+              if [ -n "$sdk_tag" ]; then
+                sdk_released=true
+              fi
+            fi
+          fi
+
+          if [ "$sdk_released" != "true" ] && printf '%s' "${INPUT_PATHS:-}" | grep -q 'crates/rust-mcp-sdk'; then
+            sdk_released=true
+          fi
+
+          if [ "$sdk_released" = "true" ] && [ -z "$sdk_tag" ]; then
+            sdk_tag=$(gh release list --limit 50 --json tagName \
+              --jq '[.[] | select(.tagName | startswith("rust-mcp-sdk-v"))][0].tagName // empty' 2>/dev/null || true)
+          fi
+
+          if [ "$sdk_released" = "true" ]; then
+            case "$sdk_tag" in
+              rust-mcp-sdk-v*) ;;
+              *)
+                echo "::error::SDK was released but tag '$sdk_tag' does not look like rust-mcp-sdk-v*"
+                exit 1
+                ;;
+            esac
+          fi
+
+          echo "sdk_released=$sdk_released" >> "$GITHUB_OUTPUT"
+          echo "sdk_tag=$sdk_tag" >> "$GITHUB_OUTPUT"
+          echo "dry_run=${INPUT_DRY_RUN:-false}" >> "$GITHUB_OUTPUT"
+
+  tier-check:
+    needs: classify
+    if: ${{ needs.classify.outputs.sdk_released == 'true' }}
+    uses: ./.github/workflows/tier-check.yml
+    with:
+      tag: ${{ needs.classify.outputs.sdk_tag }}
+      spec_version: "2026-07-28"
+      attach_report: ${{ needs.classify.outputs.dry_run != 'true' }}
+    secrets: inherit
+
+  verify-gate:
+    name: Release Verification Gate
+    needs: [classify, tier-check]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Evaluate verification results
+        shell: bash
+        env:
+          CLASSIFY_RESULT: ${{ needs.classify.result }}
+          SDK_RELEASED: ${{ needs.classify.outputs.sdk_released }}
+          TIER_RESULT: ${{ needs.tier-check.result }}
+        run: |
+          set -euo pipefail
+          if [ "$CLASSIFY_RESULT" != "success" ]; then
+            echo "Release classification failed."
+            exit 1
+          fi
+          if [ "$SDK_RELEASED" = "true" ]; then
+            if [ "$TIER_RESULT" != "success" ]; then
+              echo "Tier check failed or was skipped: $TIER_RESULT"
+              exit 1
+            fi
+            echo "Tier check passed."
+          else
+            echo "SDK not released; tier check not required."
+          fi
+
+  recipes:
+    name: Recipes
+    needs: classify
+    uses: ./.github/workflows/recipes.yml
+
+  publish:
+    name: Publish
+    needs: [classify, verify-gate, recipes]
+    if: ${{ success() && needs.classify.outputs.dry_run != 'true' }}
+    uses: ./.github/workflows/publish.yml
+    secrets: inherit
+
+  docs-version:
+    name: Version Docs
+    needs: [classify, publish]
+    if: ${{ always() && !cancelled() && needs.classify.outputs.sdk_released == 'true' && needs.classify.outputs.dry_run != 'true' && needs.publish.result == 'success' }}
+    uses: ./.github/workflows/docs-version.yml
+    with:
+      tag: ${{ needs.classify.outputs.sdk_tag }}
+    secrets: inherit

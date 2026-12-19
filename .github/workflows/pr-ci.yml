@@ -1,0 +1,58 @@
+name: PR CI
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+
+concurrency:
+  group: pr-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      deps: ${{ steps.filter.outputs.deps }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed paths
+        id: filter
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true
+          files="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
+
+          if printf '%s\n' "$files" | grep -Eq '^(crates/|examples/|\.cargo/|Cargo\.toml$|Cargo\.lock$|Makefile\.toml$|\.github/workflows/(ci|pr-ci)\.yml$)'; then
+            code=true
+          else
+            code=false
+          fi
+
+          if printf '%s\n' "$files" | grep -Eq '^(Cargo\.toml$|Cargo\.lock$|\.cargo/audit\.toml$|crates/[^/]+/Cargo\.toml$)'; then
+            deps=true
+          else
+            deps=false
+          fi
+
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "deps=$deps" >> "$GITHUB_OUTPUT"
+
+  ci:
+    name: CI
+    needs: changes
+    uses: ./.github/workflows/ci.yml
+    with:
+      run_code_checks: ${{ needs.changes.outputs.code == 'true' }}
+      run_audit: ${{ needs.changes.outputs.deps == 'true' }}

@@ -1,18 +1,43 @@
 name: 🏅 MCP Tier Check
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "SDK release tag to attach the report to (optional)"
+        required: false
+        type: string
+        default: ""
+      spec_version:
+        description: "Spec version to check"
+        required: false
+        type: string
+        default: "2026-07-28"
+      attach_report:
+        description: "Attach tier-report.md to the release"
+        required: false
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       spec_version:
         description: "Spec version to check"
         required: true
         default: "2026-07-28"
-  release:
-    types: [published]
+      tag:
+        description: "SDK release tag to attach the report to (optional)"
+        required: false
+        type: string
+        default: ""
+      attach_report:
+        description: "Attach tier-report.md to the release when a tag is provided"
+        required: false
+        type: boolean
+        default: true
 
 concurrency:
-  group: tier-check-${{ github.ref }}
-  cancel-in-progress: true
+  group: tier-check-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: write   # needed to attach the report to a release
@@ -30,6 +55,14 @@ jobs:
       CONFORMANCE_VERSION: "0.2.0-alpha.12"
     steps:
       - uses: actions/checkout@v7
+
+      - name: Resolve release tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          echo "tag=${INPUT_TAG}" >> "$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -89,8 +122,9 @@ jobs:
           if-no-files-found: warn
 
       - name: Attach report to release
-        if: github.event_name == 'release' && success()
+        if: success() && inputs.tag != '' && inputs.attach_report != false
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          gh release upload "${{ github.event.release.tag_name }}" tier-report.md --clobber
+          gh release upload "$TAG" tier-report.md --clobber

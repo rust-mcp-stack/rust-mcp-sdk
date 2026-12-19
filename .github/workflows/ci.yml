@@ -3,14 +3,30 @@ on:
   push:
     branches:
       - main
-  # pull_request:
-  #   branches:
-  #     - "**"
+    paths:
+      - 'crates/**'
+      - 'examples/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'Makefile.toml'
+      - '.cargo/**'
+      - '.github/workflows/ci.yml'
   workflow_call:
+    inputs:
+      run_code_checks:
+        description: 'Run Rust checks (false for docs-only PRs)'
+        required: false
+        type: boolean
+        default: true
+      run_audit:
+        description: 'Run dependency audit (true for dependency-changing PRs)'
+        required: false
+        type: boolean
+        default: true
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref_name }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   rust_check:
@@ -21,10 +37,17 @@ jobs:
         os: [ubuntu-latest, windows-latest]
       fail-fast: false # Continue testing other OSes even if one fails
     steps:
+      - name: Skip (no Rust-relevant changes)
+        if: ${{ github.event_name == 'pull_request' && inputs.run_code_checks == false }}
+        shell: bash
+        run: echo "No Rust-relevant changes; skipping Rust checks."
+
       - name: Checkout
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         uses: actions/checkout@v7
 
       - name: Cache Rust
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         uses: actions/cache@v6
         with:
           path: |
@@ -35,12 +58,14 @@ jobs:
           restore-keys: ${{ matrix.os }}-rust-
 
       - name: Clear rustup cache (avoid conflict errors)
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         shell: bash
         run: |
           rm -rf ~/.rustup/toolchains
           rm -rf ~/.rustup/downloads
 
       - name: Install Rust Toolchain
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         uses: dtolnay/rust-toolchain@master
         with:
           # Pinned for reproducibility; bump deliberately alongside MSRV.
@@ -48,68 +73,88 @@ jobs:
           components: rustfmt, clippy
 
       - name: Install cargo-make
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         uses: davidB/rust-cargo-make@v1
 
       - name: Install nextest
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         uses: taiki-e/install-action@nextest
 
       - name: Run Clippy
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         run: cargo make clippy
         continue-on-error: false
 
       - name: Run Rustfmt
+        if: ${{ (github.event_name != 'pull_request' || inputs.run_code_checks != false) && matrix.os == 'ubuntu-latest' }}
         run: cargo make fmt -- --check
-        if: matrix.os == 'ubuntu-latest' # Run fmt only on Linux
 
       - name: Run cargo doc
+        if: ${{ (github.event_name != 'pull_request' || inputs.run_code_checks != false) && matrix.os == 'ubuntu-latest' }}
         env:
           RUSTDOCFLAGS: "-Dwarnings"
         run: cargo doc --no-deps
-        if: matrix.os == 'ubuntu-latest' # Run doc only on Linux
+
+      - name: Build all feature combinations
+        if: ${{ (github.event_name != 'pull_request' || inputs.run_code_checks != false) && matrix.os == 'ubuntu-latest' }}
+        run: cargo make build-all-features
+
+      - name: Check public API doc-hidden
+        if: ${{ (github.event_name != 'pull_request' || inputs.run_code_checks != false) && matrix.os == 'ubuntu-latest' }}
+        run: cargo make doc-hidden-check
 
       - name: Spell Check
+        if: ${{ (github.event_name != 'pull_request' || inputs.run_code_checks != false) && matrix.os == 'ubuntu-latest' }}
         uses: crate-ci/typos@master
-        if: matrix.os == 'ubuntu-latest' # Run typos only on Linux
 
       - name: Audit Dependencies
         uses: actions-rust-lang/audit@v1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-        if: matrix.os == 'ubuntu-latest' # Run audit only on Linux
+        if: ${{ matrix.os == 'ubuntu-latest' && (github.event_name != 'pull_request' || inputs.run_audit == true) }}
 
       # install nodejs that is required for tests
       - name: Setup Node.js
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         uses: actions/setup-node@v7
         with:
           node-version: "24" # Stable Node.js version
-        # Verify npx is available
+
+      # Verify npx is available
       - name: Verify npx
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         run: npx --version
         shell: bash
 
       - name: Install server-everything globally
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         run: npm install -g @modelcontextprotocol/server-everything
         shell: bash
 
       # install Python and uvx that is required for tests
       - name: Setup Python
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         uses: actions/setup-python@v7
         with:
           python-version: "3.11" # Stable Python version
 
       - name: Install uv
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         run: pip install uv
         shell: bash
 
       - name: Verify uvx
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         run: uvx --version
         shell: bash
 
       - name: Run Tests
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         run: cargo make test
         shell: bash # Ensure consistent shell
 
       - name: Run Doc Tests
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         run: cargo make doc-test
         shell: bash # Ensure consistent shell
 
@@ -117,13 +162,21 @@ jobs:
     name: MSRV Check (1.89.0)
     runs-on: ubuntu-latest
     steps:
+      - name: Skip (no Rust-relevant changes)
+        if: ${{ github.event_name == 'pull_request' && inputs.run_code_checks == false }}
+        shell: bash
+        run: echo "No Rust-relevant changes; skipping MSRV check."
+
       - name: Checkout
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         uses: actions/checkout@v7
 
       - name: Install Rust Toolchain
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.89.0"
 
       - name: Check MSRV
+        if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}
         run: cargo check --locked -p rust-mcp-sdk --all-features

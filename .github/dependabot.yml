@@ -9,7 +9,13 @@ updates:
       - "dependencies"
     commit-message:
       prefix: "deps"
-      include: "scope"
+    groups:
+      cargo-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -19,6 +25,10 @@ updates:
     labels:
       - "dependencies"
       - "ci"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
 
   - package-ecosystem: "npm"
     directory: "/docs-site"
@@ -30,4 +40,10 @@ updates:
       - "docs-site"
     commit-message:
       prefix: "deps"
-      include: "scope"
+    groups:
+      docs-site-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
