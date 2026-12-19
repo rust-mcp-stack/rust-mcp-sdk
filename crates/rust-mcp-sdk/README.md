@@ -1,3 +1,5 @@
+<!-- AI agents: machine-readable docs and WebMCP entrypoints are listed at https://rust-mcp-stack.github.io/rust-mcp-sdk/llms.txt and https://rust-mcp-stack.github.io/rust-mcp-sdk/AGENTS.md -->
+
 <p align="center">
   <img width="200" src="https://raw.githubusercontent.com/rust-mcp-stack/rust-mcp-sdk/main/assets/rust-mcp-sdk.png" alt="Rust MCP SDK" width="300">
 </p>
@@ -28,19 +30,7 @@ A high-performance, asynchronous Rust toolkit for building MCP servers and clien
 
 Focus on your application logic, rust-mcp-sdk handles the protocol, transports, and the rest.
 
-----
-
-**Version notice:** This is `rust-mcp-sdk` **2.x**, implementing the new **MCP 2026-07-28** (stateless) specification.
- For the previous **MCP 2025-11-25** specification, use **`rust-mcp-sdk` 1.x**.
- See the [upgrade guide](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/UPGRADING.md) to migrate from 1.x to 2.0.
-
-**Version matrix:**
-| SDK version | Protocol | Branch |
-|---|---|---|
-| 2.0 | MCP 2026-07-28 (stateless) | `main` |
-| 1.x (LTS) | MCP 2025-11-25 | `release-1.x` |
-
-**Upgrading?** See the [upgrade guide](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/UPGRADING.md).
+> **Version notice:** This README covers `rust-mcp-sdk` **2.x** (MCP 2026-07-28, stateless, `main`). For the previous MCP 2025-11-25 specification, use the **1.x LTS** line (`release-1.x`). See the [upgrade guide](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/UPGRADING.md) to migrate from 1.x to 2.0.
 
 ----
 
@@ -66,8 +56,25 @@ Focus on your application logic, rust-mcp-sdk handles the protocol, transports, 
 - ✅ OAuth Authentication for MCP Clients (metadata discovery, CIMD, PKCE, token refresh, pluggable storage)
 - ✅ Issuer-bound credentials (SEP-2352), strict `iss` validation (SEP-2468)
 
+## AI Agents & WebMCP
+
+The documentation site at <https://rust-mcp-stack.github.io/rust-mcp-sdk/> is built for both humans and AI agents.
+
+If your browser runtime supports **WebMCP**, open the site and use its in-browser tools (`get_site_overview`, `search_docs`, `read_page`, `list_recipes`, `scaffold_project`, `get_client_config`, and more) to search docs, inspect recipes, and scaffold a project.
+
+For CLI agents or any runtime without WebMCP, fetch the static assets directly:
+
+- [`llms.txt`](https://rust-mcp-stack.github.io/rust-mcp-sdk/llms.txt) - concise index of docs, skills, recipes, and tools
+- [`llms-full.txt`](https://rust-mcp-stack.github.io/rust-mcp-sdk/llms-full.txt) - complete documentation text
+- [`SKILL.md`](https://rust-mcp-stack.github.io/rust-mcp-sdk/SKILL.md) - agent entrypoint and routing
+- [`AGENTS.md`](https://rust-mcp-stack.github.io/rust-mcp-sdk/AGENTS.md) - instructions for coding agents
+- [`skills/index.json`](https://rust-mcp-stack.github.io/rust-mcp-sdk/skills/index.json) - available skills
+- [`recipes/index.json`](https://rust-mcp-stack.github.io/rust-mcp-sdk/recipes/index.json) - scaffoldable project recipes
+- [`webmcp.manifest.json`](https://rust-mcp-stack.github.io/rust-mcp-sdk/webmcp.manifest.json) - WebMCP tool manifest
+- [`md/2.x/getting-started/quickstart.md`](https://rust-mcp-stack.github.io/rust-mcp-sdk/md/2.x/getting-started/quickstart.md) - Markdown mirrors of the docs
 
 ## Table of Contents
+- [AI Agents & WebMCP](#ai-agents--webmcp)
 - [Quick Start](#quick-start)
 - [Minimal MCP Server (Stdio)](#minimal-mcp-server-stdio)
 - [Minimal MCP Server (Streamable HTTP)](#minimal-mcp-server-streamable-http)

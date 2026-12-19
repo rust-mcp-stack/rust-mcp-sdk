@@ -1,20 +1,25 @@
 import React, { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
-import { useLocation } from '@docusaurus/router';
+import { useHistory, useLocation } from '@docusaurus/router';
+import { trackEvent } from '@site/src/analytics';
+import { setWebMcpNavigator } from '@site/src/webmcp/register';
 
 // Debounce so search-as-you-type only records the settled query.
 const SEARCH_DEBOUNCE_MS = 1000;
 
 export default function Root({ children }: { children: ReactNode }): ReactNode {
   const location = useLocation();
+  const history = useHistory();
   const lastTrackedRef = useRef('');
 
-  // Search queries — two capture paths sharing one dedupe key space:
-  //  1. URL param effect: covers direct landings on /search?q=... (bookmarks,
-  //     result-page reloads) and any router-visible query updates.
-  //  2. Delegated `input` listener: the local search plugin rewrites ?q= via
-  //     history.replaceState while typing, which react-router does not observe;
-  //     listening to the input element itself catches every keystroke stream.
+  // Let navigate_page use client-side routing.
+  useEffect(() => {
+    setWebMcpNavigator((path) => history.push(path));
+  }, [history]);
+
+  // Track searches from two places: the ?q= URL param (direct visits and
+  // reloads) and the search input itself (the local search plugin updates the
+  // URL via history.replaceState, which react-router doesn't see).
   useEffect(() => {
     if (!location.pathname.endsWith('/search')) return;
     const query = new URLSearchParams(location.search).get('q')?.trim();
@@ -23,7 +28,7 @@ export default function Root({ children }: { children: ReactNode }): ReactNode {
     if (lastTrackedRef.current === key) return;
     const timer = setTimeout(() => {
       lastTrackedRef.current = key;
-      window.umami?.track('docs-search', { query });
+      trackEvent('docs-search', { query });
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [location.pathname, location.search]);
@@ -40,7 +45,7 @@ export default function Root({ children }: { children: ReactNode }): ReactNode {
         const key = `input:${query.toLowerCase()}`;
         if (lastTrackedRef.current === key) return;
         lastTrackedRef.current = key;
-        window.umami?.track('docs-search', { query });
+        trackEvent('docs-search', { query });
       }, SEARCH_DEBOUNCE_MS);
     };
     document.addEventListener('input', onInput, true);
@@ -50,15 +55,14 @@ export default function Root({ children }: { children: ReactNode }): ReactNode {
     };
   }, []);
 
-  // Click instrumentation: code-block copy buttons and outbound links. A single
-  // delegated document-level listener survives Docusaurus's client-side
-  // re-renders without per-element wiring.
+  // Track copy-button clicks and outbound links with one delegated listener,
+  // so it survives client-side navigation.
   useEffect(() => {
     const onClick = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
       if (!target) return;
       if (target.closest('.theme-code-block-copy-button')) {
-        window.umami?.track('code-copy', { page: window.location.pathname });
+        trackEvent('code-copy', { page: window.location.pathname });
         return;
       }
       const anchor = target.closest('a[href]');
@@ -67,12 +71,12 @@ export default function Root({ children }: { children: ReactNode }): ReactNode {
       try {
         const url = new URL(href, window.location.href);
         if (url.origin === window.location.origin) return;
-        window.umami?.track('outbound-link', {
+        trackEvent('outbound-link', {
           url: href,
           from: window.location.pathname,
         });
       } catch {
-        // Malformed href — never worth breaking a navigation over.
+        // Ignore malformed hrefs; don't break navigation.
       }
     };
     document.addEventListener('click', onClick);
