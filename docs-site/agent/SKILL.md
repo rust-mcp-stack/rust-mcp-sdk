@@ -22,6 +22,8 @@ If your browser runtime supports WebMCP, these tools are registered on page load
 - `declare_agent`, `read_skill`
 - `recommend_architecture`, `list_recipes`, `get_code_example`, `scaffold_project`, `get_client_config`
 
+Every tool is callable with no arguments and returns a useful default or broad result. For optional filters and selectors, `"any"`, `"*"`, and `""` are accepted as wildcards/defaults; for example, `list_recipes({})` returns all recipes, `search_docs({})` searches for `"mcp"`, `get_code_example({})` returns the `mcp_tool` snippet, and `scaffold_project({})` generates a `stdio-server` project named `my-mcp-server`.
+
 Call `declare_agent` first to get tailored recommendations. If WebMCP is unavailable, fetch the static assets instead:
 
 - `/rust-mcp-sdk/llms.txt` — concise index

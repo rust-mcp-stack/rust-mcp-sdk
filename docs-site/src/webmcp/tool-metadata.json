@@ -4,14 +4,15 @@
   "tools": [
     {
       "name": "get_site_overview",
-      "description": "Start here when opening the rust-mcp-sdk docs site. Returns a concise map of the SDK with the latest version line, docs sections, quickstart, skills, recipes, changelog, and migration links.",
+      "description": "Start here when opening the rust-mcp-sdk docs site. Callable with no arguments for the latest overview; version accepts \"any\", \"*\", or \"\" as the latest default. Returns a concise map of the SDK with the latest version line, docs sections, quickstart, skills, recipes, changelog, and migration links.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "version": {
             "type": "string",
-            "enum": ["1.x", "2.x"],
-            "description": "Docs version to inspect. Defaults to the latest (2.x)."
+            "enum": ["any", "*", "", "1.x", "2.x"],
+            "default": "any",
+            "description": "Docs version to inspect. Omit or pass \"any\", \"*\", or \"\" to use the latest (2.x)."
           }
         },
         "additionalProperties": false
@@ -25,18 +26,20 @@
     },
     {
       "name": "search_docs",
-      "description": "Use when the user asks a question about rust-mcp-sdk or you need to find the right docs page. Searches the versioned static documentation index and returns ranked results with title, URL, docs version, and excerpt. Prefer this over guessing URLs.",
+      "description": "Use when the user asks a question about rust-mcp-sdk or you need to find the right docs page. Callable with no arguments to search the latest docs for \"mcp\"; query and version accept \"any\", \"*\", or \"\" as defaults. Searches the versioned static documentation index and returns ranked results with title, URL, docs version, excerpt, and suggestions when nothing matches. Prefer this over guessing URLs.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "query": {
             "type": "string",
-            "description": "Search query, e.g. \"add a tool\", \"streamable http axum\", or \"oauth\"."
+            "default": "mcp",
+            "description": "Search query, e.g. \"add a tool\", \"streamable http axum\", or \"oauth\". Omit or pass \"any\", \"*\", or \"\" to search for the default \"mcp\" query."
           },
           "version": {
             "type": "string",
-            "enum": ["1.x", "2.x"],
-            "description": "Restrict results to a docs version. Defaults to latest (2.x)."
+            "enum": ["any", "*", "", "1.x", "2.x"],
+            "default": "any",
+            "description": "Restrict results to a docs version. Omit or pass \"any\", \"*\", or \"\" for the latest (2.x)."
           },
           "limit": {
             "type": "integer",
@@ -46,7 +49,6 @@
             "description": "Maximum number of results (1-20)."
           }
         },
-        "required": ["query"],
         "additionalProperties": false
       },
       "annotations": {
@@ -58,18 +60,20 @@
     },
     {
       "name": "read_page",
-      "description": "Use after search_docs or when you need the full content of a rust-mcp-sdk docs page as Markdown. Pass a docs path (for example /docs/getting-started/add-a-tool) or omit path to read the currently open page. Rejects paths outside the docs site.",
+      "description": "Use after search_docs or when you need the full content of a rust-mcp-sdk docs page as Markdown. Callable with no arguments to read the current docs page (falling back to the latest welcome page). path and version accept \"any\", \"*\", or \"\" for defaults. Rejects paths outside the docs site.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "path": {
             "type": "string",
-            "description": "Docs route or path, e.g. /docs/getting-started/add-a-tool or getting-started/add-a-tool. Omit to read the current page."
+            "default": "any",
+            "description": "Docs route or path, e.g. /docs/getting-started/add-a-tool or getting-started/add-a-tool. Omit or pass \"any\", \"*\", or \"\" to read the current page (or latest welcome page when not on a docs route)."
           },
           "version": {
             "type": "string",
-            "enum": ["1.x", "2.x"],
-            "description": "Docs version. Defaults to the version inferred from the path or latest (2.x)."
+            "enum": ["any", "*", "", "1.x", "2.x"],
+            "default": "any",
+            "description": "Docs version. Omit or pass \"any\", \"*\", or \"\" to infer from the path or use latest (2.x)."
           }
         },
         "additionalProperties": false
@@ -83,21 +87,22 @@
     },
     {
       "name": "navigate_page",
-      "description": "Use when you want to show the user a documentation page in the browser tab. Navigates to an allowed same-origin docs URL under the rust-mcp-sdk base path. Rejects external URLs and paths outside docs.",
+      "description": "Use when you want to show the user a documentation page in the browser tab. Callable with no arguments to open the latest welcome page; path and version accept \"any\", \"*\", or \"\" for defaults. Navigates to an allowed same-origin docs URL under the rust-mcp-sdk base path. Rejects external URLs and paths outside docs, and returns suggestions instead of navigating to unknown pages.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "path": {
             "type": "string",
-            "description": "Docs route or path to open, e.g. /docs/getting-started/quickstart."
+            "default": "any",
+            "description": "Docs route or path to open, e.g. /docs/getting-started/quickstart. Omit or pass \"any\", \"*\", or \"\" to open the latest getting-started/welcome page."
           },
           "version": {
             "type": "string",
-            "enum": ["1.x", "2.x"],
-            "description": "Docs version prefix for the path. Defaults to latest."
+            "enum": ["any", "*", "", "1.x", "2.x"],
+            "default": "any",
+            "description": "Docs version prefix for the path. Omit or pass \"any\", \"*\", or \"\" for latest."
           }
         },
-        "required": ["path"],
         "additionalProperties": false
       },
       "annotations": {
@@ -109,13 +114,14 @@
     },
     {
       "name": "read_skill",
-      "description": "Use when you need a focused step-by-step playbook for a task (WebMCP enablement, scaffolding an MCP server, building a server, or the WebMCP browser bridge). Call with no name to list available skills; pass name to read the full Markdown skill.",
+      "description": "Use when you need a focused step-by-step playbook for a task (WebMCP enablement, scaffolding an MCP server, building a server, or the WebMCP browser bridge). Callable with no arguments, or with name \"any\", \"*\", or \"\", to list available skills; pass name to read the full Markdown skill. Unknown names return the available skills list.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "name": {
             "type": "string",
-            "description": "Skill name, e.g. enable-webmcp, scaffold-mcp-server, webmcp-bridge, build-mcp-server. Omit to list skills."
+            "default": "any",
+            "description": "Skill name, e.g. enable-webmcp, scaffold-mcp-server, webmcp-bridge, build-mcp-server. Omit or pass \"any\", \"*\", or \"\" to list skills."
           }
         },
         "additionalProperties": false
@@ -129,33 +135,37 @@
     },
     {
       "name": "declare_agent",
-      "description": "Optional: declare the agent name, version, and model. Used for tailored recommendations and anonymous usage attribution. Returns a recommended recipe and next tools.",
+      "description": "Optional: declare the agent name, version, and model. Callable with no arguments using name \"anonymous\" and no transport preference; transport_preference accepts \"any\", \"*\", or \"\" as no preference. Used for tailored recommendations and anonymous usage attribution. Returns a recommended recipe and next tools.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "name": {
             "type": "string",
-            "description": "Agent or harness name, e.g. \"Claude Code\" or \"Cursor\"."
+            "default": "anonymous",
+            "description": "Agent or harness name, e.g. \"Claude Code\" or \"Cursor\". Omit or pass \"any\", \"*\", or \"\" to use \"anonymous\"."
           },
           "version": {
             "type": "string",
-            "description": "Agent version, if known."
+            "default": "any",
+            "description": "Agent version, if known. Wildcards or empty values are ignored."
           },
           "model": {
             "type": "string",
-            "description": "Model name, if known."
+            "default": "any",
+            "description": "Model name, if known. Wildcards or empty values are ignored."
           },
           "purpose": {
             "type": "string",
-            "description": "What the agent is trying to do, e.g. \"scaffold a new MCP server\"."
+            "default": "any",
+            "description": "What the agent is trying to do, e.g. \"scaffold a new MCP server\". Wildcards or empty values are ignored."
           },
           "transport_preference": {
             "type": "string",
-            "enum": ["stdio", "http", "byo", "webmcp", "unsure"],
-            "description": "Preferred transport or integration style."
+            "enum": ["any", "*", "", "stdio", "http", "byo", "webmcp", "unsure"],
+            "default": "any",
+            "description": "Preferred transport or integration style. Omit or pass \"any\", \"*\", or \"\" for no preference."
           }
         },
-        "required": ["name"],
         "additionalProperties": false
       },
       "annotations": {
@@ -167,37 +177,42 @@
     },
     {
       "name": "recommend_architecture",
-      "description": "Use when the user is starting a new Rust MCP server/client or unsure about architecture. Recommends stdio vs stateless Streamable HTTP vs BYO Axum/Actix vs a WebMCP browser bridge, with reasoning, recommended recipe IDs, and next steps.",
+      "description": "Use when the user is starting a new Rust MCP server/client or unsure about architecture. Callable with no arguments for a generic Streamable HTTP recommendation; use_case and version accept \"any\", \"*\", or \"\" for defaults. Recommends stdio vs stateless Streamable HTTP vs BYO Axum/Actix vs a WebMCP browser bridge, with reasoning, recommended recipe IDs, and next steps.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "use_case": {
             "type": "string",
-            "description": "Description of what the user wants to build."
+            "default": "any",
+            "description": "Description of what the user wants to build. Omit or pass \"any\", \"*\", or \"\" for a generic Streamable HTTP MCP server recommendation."
           },
           "needs_auth": {
             "type": "boolean",
+            "default": false,
             "description": "Whether the server needs OAuth or other auth."
           },
           "runs_locally": {
             "type": "boolean",
+            "default": false,
             "description": "Whether the server runs locally on the user's machine or agent host."
           },
           "existing_web_app": {
             "type": "boolean",
+            "default": false,
             "description": "Whether MCP should be added to an existing Axum/Actix web app."
           },
           "needs_browser_webmcp": {
             "type": "boolean",
+            "default": false,
             "description": "Whether the user wants browser/WebMCP tools on a web page."
           },
           "version": {
             "type": "string",
-            "enum": ["1.x", "2.x"],
-            "description": "SDK docs version. Defaults to 2.x."
+            "enum": ["any", "*", "", "1.x", "2.x"],
+            "default": "any",
+            "description": "SDK docs version. Omit or pass \"any\", \"*\", or \"\" for the latest (2.x)."
           }
         },
-        "required": ["use_case"],
         "additionalProperties": false
       },
       "annotations": {
@@ -209,28 +224,50 @@
     },
     {
       "name": "list_recipes",
-      "description": "Use before scaffold_project to browse tested starter templates. Lists recipe registry entries matching filters (sdk version, transport, auth, tag) with IDs, summaries, and links to full JSON/Markdown recipe files.",
+      "description": "Use before scaffold_project to browse tested starter templates. Callable with no arguments to return all recipes; version, transport, auth, and tag each accept \"any\", \"*\", or \"\" as no filter. Lists recipe registry entries matching filters with IDs, summaries, available filter values, and links to full JSON/Markdown recipe files.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "version": {
             "type": "string",
-            "enum": ["1.x", "2.x"],
-            "description": "Filter by SDK docs version."
+            "enum": ["any", "*", "", "1.x", "2.x"],
+            "default": "any",
+            "description": "Filter by SDK docs version. Omit or pass \"any\", \"*\", or \"\" for all versions."
           },
           "transport": {
             "type": "string",
-            "enum": ["stdio", "http", "byo", "webmcp"],
-            "description": "Filter by transport or integration style."
+            "enum": ["any", "*", "", "stdio", "http", "byo", "webmcp"],
+            "default": "any",
+            "description": "Filter by transport or integration style. Omit or pass \"any\", \"*\", or \"\" for all transports."
           },
           "auth": {
             "type": "string",
-            "enum": ["none", "oauth"],
-            "description": "Filter by auth requirement."
+            "enum": ["any", "*", "", "none", "oauth"],
+            "default": "any",
+            "description": "Filter by auth requirement. Omit or pass \"any\", \"*\", or \"\" for all auth modes."
           },
           "tag": {
             "type": "string",
-            "description": "Filter by tag, e.g. axum, actix, client."
+            "enum": [
+              "any",
+              "*",
+              "",
+              "actix",
+              "axum",
+              "bridge",
+              "browser",
+              "byo",
+              "client",
+              "http",
+              "javascript",
+              "server",
+              "stdio",
+              "streamable-http",
+              "tools",
+              "webmcp"
+            ],
+            "default": "any",
+            "description": "Filter by tag, e.g. axum, actix, client. Omit or pass \"any\", \"*\", or \"\" for all tags."
           }
         },
         "additionalProperties": false
@@ -244,26 +281,43 @@
     },
     {
       "name": "get_code_example",
-      "description": "Use when you need a tested Rust or JavaScript snippet for a specific topic (mcp_tool, tool_box, stdio_server, streamable_http, axum_embed, actix_embed, client_stdio, oauth, tasks, webmcp_bridge). Returns a focused code example for the selected transport and docs version.",
+      "description": "Use when you need a tested Rust or JavaScript snippet for a specific topic (mcp_tool, tool_box, stdio_server, streamable_http, axum_embed, actix_embed, client_stdio, oauth, tasks, webmcp_bridge). Callable with no arguments for the default mcp_tool snippet; topic, transport, and version accept \"any\", \"*\", or \"\" for defaults. Unknown topics return available_topics so callers always receive usable options.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "topic": {
             "type": "string",
-            "description": "Snippet topic: mcp_tool, tool_box, stdio_server, streamable_http, axum_embed, actix_embed, client_stdio, oauth, tasks, webmcp_bridge."
+            "enum": [
+              "any",
+              "*",
+              "",
+              "mcp_tool",
+              "tool_box",
+              "stdio_server",
+              "streamable_http",
+              "axum_embed",
+              "actix_embed",
+              "client_stdio",
+              "oauth",
+              "tasks",
+              "webmcp_bridge"
+            ],
+            "default": "any",
+            "description": "Snippet topic. Omit or pass \"any\", \"*\", or \"\" for the default mcp_tool snippet."
           },
           "transport": {
             "type": "string",
-            "enum": ["stdio", "http", "byo"],
-            "description": "Optional transport filter/context."
+            "enum": ["any", "*", "", "stdio", "http", "byo", "webmcp"],
+            "default": "any",
+            "description": "Optional transport filter/context. Omit or pass \"any\", \"*\", or \"\" to omit transport context."
           },
           "version": {
             "type": "string",
-            "enum": ["1.x", "2.x"],
-            "description": "SDK docs version. Defaults to 2.x."
+            "enum": ["any", "*", "", "1.x", "2.x"],
+            "default": "any",
+            "description": "SDK docs version. Omit or pass \"any\", \"*\", or \"\" for the latest (2.x)."
           }
         },
-        "required": ["topic"],
         "additionalProperties": false
       },
       "annotations": {
@@ -275,21 +329,35 @@
     },
     {
       "name": "scaffold_project",
-      "description": "Generate a complete rust-mcp-sdk starter project. Returns structured JSON with files (path and content, including an AGENTS.md), setup commands, verification and next steps, and a tarball URL. Plain text, so you can write the files yourself.",
+      "description": "Generate a complete rust-mcp-sdk starter project. Callable with no arguments for a stdio-server project named \"my-mcp-server\"; name, recipe_id, description, and tools accept \"any\", \"*\", or \"\" to use defaults. Returns structured JSON with files (path and content, including AGENTS.md), setup commands, verification and next steps, and a tarball URL. Unknown recipes return available_recipes.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "recipe_id": {
             "type": "string",
-            "description": "Recipe ID from list_recipes/recommend_architecture, e.g. stdio-server, http-axum, http-actix, byo-axum, client-stdio, webmcp-bridge. Defaults to stdio-server."
+            "enum": [
+              "any",
+              "*",
+              "",
+              "stdio-server",
+              "http-axum",
+              "http-actix",
+              "byo-axum",
+              "client-stdio",
+              "webmcp-bridge"
+            ],
+            "default": "any",
+            "description": "Recipe ID from list_recipes/recommend_architecture. Omit or pass \"any\", \"*\", or \"\" to use stdio-server."
           },
           "name": {
             "type": "string",
-            "description": "Project/package name (lowercase letters, digits, hyphens/underscores; must start with a letter)."
+            "default": "my-mcp-server",
+            "description": "Project/package name (lowercase letters, digits, hyphens/underscores; must start with a letter). Omit or pass \"any\", \"*\", or \"\" to use my-mcp-server."
           },
           "description": {
             "type": "string",
-            "description": "Optional one-line project description used in generated metadata."
+            "default": "any",
+            "description": "Optional one-line project description used in generated metadata. Wildcards or empty values are ignored."
           },
           "tools": {
             "type": "array",
@@ -297,10 +365,10 @@
               "type": "string",
               "pattern": "^[a-z][a-z0-9_]*$"
             },
-            "description": "Optional tool names to include or highlight in the generated project."
+            "default": [],
+            "description": "Optional tool names to include or highlight in the generated project. Wildcards, empty values, or omission mean no extra tools."
           }
         },
-        "required": ["name"],
         "additionalProperties": false
       },
       "annotations": {
@@ -312,39 +380,44 @@
     },
     {
       "name": "get_client_config",
-      "description": "Use when configuring an MCP client (claude-code, claude-desktop, cursor, vscode, codex) to connect to a rust-mcp-sdk server. Returns copy-paste JSON/command for stdio or Streamable HTTP transport with values safely escaped.",
+      "description": "Use when configuring an MCP client (claude-code, claude-desktop, cursor, vscode, codex) to connect to a rust-mcp-sdk server. Callable with no arguments for a Claude Code stdio config named \"rust-mcp-server\"; client, server_name, transport, command, args, and url accept \"any\", \"*\", or \"\" to use defaults. Returns copy-paste JSON/command for stdio or Streamable HTTP transport with values safely escaped.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "client": {
             "type": "string",
-            "enum": ["claude-code", "claude-desktop", "cursor", "vscode", "codex"],
-            "description": "Target MCP client."
+            "enum": ["any", "*", "", "claude-code", "claude-desktop", "cursor", "vscode", "codex"],
+            "default": "any",
+            "description": "Target MCP client. Omit or pass \"any\", \"*\", or \"\" to use claude-code."
           },
           "server_name": {
             "type": "string",
-            "description": "Server key/name in the client config."
+            "default": "any",
+            "description": "Server key/name in the client config. Omit or pass \"any\", \"*\", or \"\" to use rust-mcp-server."
           },
           "transport": {
             "type": "string",
-            "enum": ["stdio", "http"],
-            "description": "Connection transport."
+            "enum": ["any", "*", "", "stdio", "http"],
+            "default": "any",
+            "description": "Connection transport. Omit or pass \"any\", \"*\", or \"\" to use stdio."
           },
           "command": {
             "type": "string",
-            "description": "Command for stdio transport (defaults to the server_name binary path)."
+            "default": "any",
+            "description": "Command for stdio transport. Omit or pass \"any\", \"*\", or \"\" to use server_name."
           },
           "args": {
             "type": "array",
             "items": { "type": "string" },
+            "default": [],
             "description": "Optional command arguments for stdio."
           },
           "url": {
             "type": "string",
-            "description": "Endpoint URL for http transport (e.g. http://localhost:8080/mcp)."
+            "default": "any",
+            "description": "Endpoint URL for http transport. Omit or pass \"any\", \"*\", or \"\" to use http://localhost:8080/mcp."
           }
         },
-        "required": ["client", "server_name", "transport"],
         "additionalProperties": false
       },
       "annotations": {

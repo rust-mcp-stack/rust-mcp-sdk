@@ -1,12 +1,12 @@
 import { setSessionAgent } from '../analytics';
 import { trackEvent } from '../analytics';
+import { optionalString } from './assets';
 import type { AgentIdentity } from './types';
 
 let declaredAgent: AgentIdentity | undefined;
 
 function cleanString(value: unknown, max = 120): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
+  const trimmed = optionalString(value);
   if (!trimmed) return undefined;
   return trimmed.length > max ? trimmed.slice(0, max) : trimmed;
 }
@@ -31,13 +31,10 @@ export function setDeclaredAgentForTests(identity?: AgentIdentity): void {
 }
 
 export function declareAgent(args: Record<string, unknown>): AgentIdentity & { guidance: Record<string, unknown> } {
-  const name = cleanString(args.name, 80);
-  if (!name) throw new Error('name is required and must be a non-empty string');
+  const name = cleanString(args.name, 80) ?? 'anonymous';
+  const transportRaw = optionalString(args.transport_preference)?.toLowerCase();
   const transportPreference =
-    typeof args.transport_preference === 'string' &&
-    ['stdio', 'http', 'byo', 'webmcp', 'unsure'].includes(args.transport_preference)
-      ? args.transport_preference
-      : undefined;
+    transportRaw && ['stdio', 'http', 'byo', 'webmcp', 'unsure'].includes(transportRaw) ? transportRaw : undefined;
   const identity: AgentIdentity = {
     name,
     ...(cleanString(args.version, 60) ? { version: cleanString(args.version, 60) } : {}),

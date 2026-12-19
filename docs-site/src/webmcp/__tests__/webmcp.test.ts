@@ -150,7 +150,15 @@ describe('docs tools', () => {
     expect(out.results.length).toBeGreaterThan(0);
     expect(out.results[0].path.startsWith('/rust-mcp-sdk/docs/')).toBe(true);
     await expect(searchDocs({ query: 'x', version: '9.x' }, makeCtx())).rejects.toThrow(/Unsupported docs version/);
-    await expect(searchDocs({ query: '' }, makeCtx())).rejects.toThrow(/query is required/);
+    const defaults = JSON.parse(await searchDocs({}, makeCtx()));
+    expect(defaults.query).toBe('mcp');
+    expect(defaults.results.length).toBeGreaterThan(0);
+    const wildcard = JSON.parse(await searchDocs({ query: '*', version: '', limit: 'any' }, makeCtx()));
+    expect(wildcard.version).toBe('2.x');
+    expect(wildcard.results.length).toBeGreaterThan(0);
+    const missing = JSON.parse(await searchDocs({ query: 'zzzzz-no-match', version: '*' }, makeCtx()));
+    expect(missing.total).toBe(0);
+    expect(missing.suggestions.length).toBeGreaterThan(0);
   });
 
   it('read_page returns markdown mirror and current page fallback', async () => {
@@ -158,6 +166,8 @@ describe('docs tools', () => {
     expect(page).toContain('# Quickstart');
     const current = await readPage({}, makeCtx());
     expect(current).toContain('# Quickstart');
+    const wildcard = await readPage({ path: '*', version: '' }, makeCtx());
+    expect(wildcard).toContain('# Quickstart');
     await expect(readPage({ path: 'https://evil.example/x' }, makeCtx())).rejects.toThrow(/local docs path/);
     await expect(readPage({ path: '../etc/passwd' }, makeCtx())).rejects.toThrow(/invalid path segment/);
   });
@@ -167,6 +177,15 @@ describe('docs tools', () => {
     const out = JSON.parse(await navigatePage({ path: '/docs/getting-started/quickstart' }, ctx));
     expect(out.navigated).toBe('/rust-mcp-sdk/docs/getting-started/quickstart');
     expect(ctx.navigate).toHaveBeenCalledWith('/rust-mcp-sdk/docs/getting-started/quickstart');
+    const defaultCtx = makeCtx();
+    const defaultNav = JSON.parse(await navigatePage({}, defaultCtx));
+    expect(defaultNav.navigated).toBe('/rust-mcp-sdk/docs/getting-started/welcome');
+    expect(defaultCtx.navigate).toHaveBeenCalledWith('/rust-mcp-sdk/docs/getting-started/welcome');
+    const unknownCtx = makeCtx();
+    const unknown = JSON.parse(await navigatePage({ path: '/docs/does-not-exist' }, unknownCtx));
+    expect(unknown.navigated).toBe(false);
+    expect(unknown.suggestions.length).toBeGreaterThan(0);
+    expect(unknownCtx.navigate).not.toHaveBeenCalled();
     await expect(navigatePage({ path: 'https://evil.example/' }, ctx)).rejects.toThrow(/same-origin/);
     await expect(navigatePage({ path: '//evil.example/' }, ctx)).rejects.toThrow(/same-origin/);
     await expect(navigatePage({ path: 'javascript:alert(1)' }, ctx)).rejects.toThrow(/same-origin/);
@@ -178,6 +197,11 @@ describe('docs tools', () => {
     expect(list.skills.map((s: { name: string }) => s.name)).toEqual(
       expect.arrayContaining(['enable-webmcp', 'scaffold-mcp-server', 'webmcp-bridge', 'build-mcp-server']),
     );
+    const wildcard = JSON.parse(await readSkill({ name: '*' }, makeCtx()));
+    expect(wildcard.skills.length).toBeGreaterThan(0);
+    const missing = JSON.parse(await readSkill({ name: 'missing-skill' }, makeCtx()));
+    expect(missing.found).toBe(false);
+    expect(missing.skills.length).toBeGreaterThan(0);
     const skill = await readSkill({ name: 'enable-webmcp' }, makeCtx());
     expect(skill).toContain('name: enable-webmcp');
     await expect(readSkill({ name: '../secret' }, makeCtx())).rejects.toThrow(/Invalid skill name/);
@@ -193,6 +217,11 @@ describe('agent identity & scaffolding tools', () => {
     expect(out.name).toBe('Test Agent');
     expect(out.guidance.recommended_recipe).toBe('http-axum');
     expect(getDeclaredAgent()?.name).toBe('Test Agent');
+    const defaults = JSON.parse(await declareAgentTool({}));
+    expect(defaults.name).toBe('anonymous');
+    expect(defaults.guidance.recommended_recipe).toBe('stdio-server');
+    const wildcard = JSON.parse(await declareAgentTool({ name: '*', transport_preference: '*' }));
+    expect(wildcard.name).toBe('anonymous');
   });
 
   it('recommend_architecture selects recipes by use case', async () => {
@@ -202,14 +231,23 @@ describe('agent identity & scaffolding tools', () => {
     expect(local.recommended_recipe).toBe('stdio-server');
     const web = JSON.parse(await recommendArchitecture({ use_case: 'webmcp browser tools', needs_browser_webmcp: true }, makeCtx()));
     expect(web.recommended_recipe).toBe('webmcp-bridge');
+    const defaults = JSON.parse(await recommendArchitecture({}, makeCtx()));
+    expect(defaults.recommended_recipe).toBe('http-axum');
+    expect(defaults.version).toBe('2.x');
   });
 
   it('list_recipes filters and returns paths under baseUrl', async () => {
     const all = JSON.parse(await listRecipes({}, makeCtx()));
     expect(all.recipes.length).toBeGreaterThanOrEqual(6);
+    expect(all.available.tags).toContain('axum');
     const axum = JSON.parse(await listRecipes({ transport: 'http', tag: 'axum' }, makeCtx()));
     expect(axum.recipes.map((r: { id: string }) => r.id)).toContain('http-axum');
     expect(axum.recipes[0].json_path.startsWith('/rust-mcp-sdk/recipes/')).toBe(true);
+    const wildcard = JSON.parse(await listRecipes({ version: '*', transport: '', auth: 'any', tag: '*' }, makeCtx()));
+    expect(wildcard.total).toBe(all.total);
+    const noMatch = JSON.parse(await listRecipes({ version: '1.x' }, makeCtx()));
+    expect(noMatch.total).toBe(0);
+    expect(noMatch.available.versions).toContain('2.x');
   });
 
   it('get_code_example returns snippet or clear error', async () => {
@@ -217,7 +255,12 @@ describe('agent identity & scaffolding tools', () => {
     expect(out.language).toBe('rust');
     expect(out.code).toContain('#[mcp_tool');
     expect(out.related_recipe).toBe('stdio-server');
-    await expect(getCodeExample({ topic: 'nope' }, makeCtx())).rejects.toThrow(/Unknown topic/);
+    const defaults = JSON.parse(await getCodeExample({}, makeCtx()));
+    expect(defaults.topic).toBe('mcp_tool');
+    expect(defaults.code).toContain('#[mcp_tool');
+    const unknown = JSON.parse(await getCodeExample({ topic: 'nope' }, makeCtx()));
+    expect(unknown.found).toBe(false);
+    expect(unknown.available_topics).toContain('mcp_tool');
   });
 
   it('scaffold_project returns structured files with AGENTS.md and validates inputs', async () => {
@@ -231,8 +274,18 @@ describe('agent identity & scaffolding tools', () => {
     expect(agents.content).toContain('Requested tools');
     expect(out.files.every((f: { content: string }) => !f.content.includes('{{project_name}}'))).toBe(true);
     expect(out.download_url).toBe('/rust-mcp-sdk/downloads/recipes/http-axum.tar.gz');
+    const defaults = JSON.parse(await scaffoldProject({}, makeCtx()));
+    expect(defaults.project_name).toBe('my-mcp-server');
+    expect(defaults.recipe_id).toBe('stdio-server');
+    const wildcard = JSON.parse(
+      await scaffoldProject({ recipe_id: '*', name: '', description: 'any', tools: '*' }, makeCtx()),
+    );
+    expect(wildcard.project_name).toBe('my-mcp-server');
+    expect(wildcard.recipe_id).toBe('stdio-server');
     await expect(scaffoldProject({ name: 'Bad Name' }, makeCtx())).rejects.toThrow(/lowercase project name/);
-    await expect(scaffoldProject({ name: 'good', recipe_id: 'missing' }, makeCtx())).rejects.toThrow(/not found/);
+    const missing = JSON.parse(await scaffoldProject({ name: 'good', recipe_id: 'missing' }, makeCtx()));
+    expect(missing.found).toBe(false);
+    expect(missing.available_recipes).toContain('stdio-server');
   });
 
   it('get_client_config validates and escapes client configs', async () => {
@@ -244,6 +297,17 @@ describe('agent identity & scaffolding tools', () => {
       await getClientConfig({ client: 'vscode', server_name: 'srv', transport: 'http', url: 'http://localhost:8080/mcp' }),
     );
     expect(http.config.servers.srv.type).toBe('http');
+    const defaults = JSON.parse(await getClientConfig({}));
+    expect(defaults.client).toBe('claude-code');
+    expect(defaults.transport).toBe('stdio');
+    expect(defaults.server_name).toBe('rust-mcp-server');
+    const wildcard = JSON.parse(
+      await getClientConfig({ client: '*', server_name: '', transport: 'any', command: '*', url: '' }),
+    );
+    expect(wildcard.client).toBe('claude-code');
+    expect(wildcard.config.command).toContain('rust-mcp-server');
+    const httpDefault = JSON.parse(await getClientConfig({ transport: 'http' }));
+    expect(httpDefault.config.command).toContain('http://localhost:8080/mcp');
     await expect(getClientConfig({ client: 'cursor', server_name: 'x', transport: 'http', url: 'javascript:alert(1)' })).rejects.toThrow(/http or https/);
   });
 });
@@ -254,6 +318,84 @@ describe('registry, manifest, and WebMCP registration', () => {
     expect(getToolMetadata().map((t) => t.name)).toEqual(manifest.tools.map((t: { name: string }) => t.name));
     expect(getToolMetadata()).toHaveLength(11);
     expect(getToolMetadata().every((t) => t.description.length > 20)).toBe(true);
+  });
+
+  it('metadata is permissive and every tool succeeds with no arguments', async () => {
+    stubBrowser();
+    const metadata = getToolMetadata();
+    for (const meta of metadata) {
+      expect(meta.inputSchema.required).toBeUndefined();
+      const props = (meta.inputSchema.properties ?? {}) as Record<string, Record<string, unknown>>;
+      for (const schema of Object.values(props)) {
+        expect(schema).toHaveProperty('default');
+        if (Array.isArray(schema.enum)) {
+          expect(schema.enum.slice(0, 3)).toEqual(['any', '*', '']);
+        }
+      }
+    }
+    const tools = createToolRegistry(makeCtx(), 'document.modelContext.registerTool');
+    for (const tool of tools) {
+      const result = (await tool.execute({})) as string;
+      expect(typeof result).toBe('string');
+      expect(result.length).toBeGreaterThan(0);
+      let parsed: Record<string, unknown> | undefined;
+      try {
+        parsed = JSON.parse(result);
+      } catch {
+        // Markdown tools such as get_site_overview and read_page are non-JSON.
+      }
+      expect(parsed?.isError).not.toBe(true);
+    }
+  });
+
+  it('recipe tag metadata covers every tag in the recipe manifest', () => {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(__dirname, '../../../recipes/manifest.json'), 'utf8'),
+    ) as { recipes: Array<{ tags: string[] }> };
+    const listRecipesMeta = getToolMetadata().find((t) => t.name === 'list_recipes')!;
+    const props = listRecipesMeta.inputSchema.properties as Record<string, { enum?: string[] }>;
+    for (const tag of new Set(manifest.recipes.flatMap((r) => r.tags))) {
+      expect(props.tag.enum).toContain(tag);
+    }
+  });
+
+  it('treats any, *, and empty string as the same wildcard/default', async () => {
+    stubBrowser();
+    for (const wildcard of ['any', '*', '']) {
+      const recipes = JSON.parse(
+        await listRecipes({ version: wildcard, transport: wildcard, auth: wildcard, tag: wildcard }, makeCtx()),
+      );
+      expect(recipes.total).toBeGreaterThanOrEqual(6);
+      const skills = JSON.parse(await readSkill({ name: wildcard }, makeCtx()));
+      expect(skills.skills.length).toBeGreaterThan(0);
+      const example = JSON.parse(
+        await getCodeExample({ topic: wildcard, transport: wildcard, version: wildcard }, makeCtx()),
+      );
+      expect(example.topic).toBe('mcp_tool');
+      const search = JSON.parse(await searchDocs({ query: wildcard, version: wildcard }, makeCtx()));
+      expect(search.results.length).toBeGreaterThan(0);
+      const rec = JSON.parse(await recommendArchitecture({ use_case: wildcard, version: wildcard }, makeCtx()));
+      expect(rec.recommended_recipe).toBe('http-axum');
+      const scaffold = JSON.parse(
+        await scaffoldProject({ recipe_id: wildcard, name: wildcard, description: wildcard, tools: wildcard }, makeCtx()),
+      );
+      expect(scaffold.project_name).toBe('my-mcp-server');
+      expect(scaffold.recipe_id).toBe('stdio-server');
+      const cfg = JSON.parse(
+        await getClientConfig({ client: wildcard, server_name: wildcard, transport: wildcard, command: wildcard, url: wildcard }),
+      );
+      expect(cfg.client).toBe('claude-code');
+      expect(cfg.transport).toBe('stdio');
+      const navCtx = makeCtx();
+      const nav = JSON.parse(await navigatePage({ path: wildcard, version: wildcard }, navCtx));
+      expect(nav.navigated).toBe('/rust-mcp-sdk/docs/getting-started/welcome');
+      const page = await readPage({ path: wildcard, version: wildcard }, makeCtx());
+      expect(page).toContain('# Quickstart');
+      const overview = await getSiteOverview({ version: wildcard }, makeCtx());
+      expect(overview).toContain('(2.x)');
+      const agent = JSON.parse(await declareAgentTool({ name: wildcard, transport_preference: wildcard }));
+      expect(agent.name).toBe('anonymous');
+    }
   });
 
   it('registry executes handlers and tracks sanitized args', async () => {

@@ -457,6 +457,8 @@ function buildDiscoveryText({ versions, latest, fullSections, skills, recipes, t
     '',
     '## WebMCP tools (if supported by your browser runtime)',
     '',
+    'All tools are callable with no arguments and return useful default/broad results. Optional filters and selectors accept "any", "*", or "" as wildcards/defaults.',
+    '',
     ...tools.map((t) => `- \`${t.name}\` — ${t.description}`),
     '',
   ];
@@ -493,7 +495,7 @@ function buildDiscoveryText({ versions, latest, fullSections, skills, recipes, t
     '',
     '## Preferred workflow',
     '',
-    '1. If WebMCP is available on the docs site, call `declare_agent` then use `search_docs`, `read_page`, `recommend_architecture`, `list_recipes`, `scaffold_project`, and `get_client_config`.',
+    '1. If WebMCP is available on the docs site, call `declare_agent` then use `search_docs`, `read_page`, `recommend_architecture`, `list_recipes`, `scaffold_project`, and `get_client_config`. Every tool can be called with no arguments, and `"any"`, `"*"`, or `""` are wildcards/defaults for optional filters.',
     `2. Otherwise fetch static assets: ${BASE_URL}llms.txt, ${BASE_URL}SKILL.md, ${BASE_URL}recipes/index.json, ${BASE_URL}skills/index.json, or ${BASE_URL}md/${latest}/... Markdown mirrors.`,
     '3. Use recipe files as the single source of truth for scaffolded projects; generated projects include their own AGENTS.md.',
     '',

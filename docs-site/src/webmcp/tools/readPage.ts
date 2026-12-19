@@ -1,4 +1,11 @@
-import { assertValidVersion, fetchAssetJson, fetchAssetText, normalizeBaseUrl, safeRelativePath } from '../assets';
+import {
+  assertValidVersion,
+  fetchAssetJson,
+  fetchAssetText,
+  normalizeBaseUrl,
+  optionalString,
+  safeRelativePath,
+} from '../assets';
 import type { ToolContext } from '../types';
 
 interface SearchEntry {
@@ -23,14 +30,17 @@ function stripBase(baseUrl: string, pathname: string): string {
 
 export async function readPage(args: Record<string, unknown>, ctx: ToolContext): Promise<string> {
   const index = await fetchAssetJson<SearchIndexShape>(ctx, 'webmcp-search-index.json');
-  const rawPath =
-    typeof args.path === 'string' && args.path.trim()
-      ? args.path.trim()
-      : `${ctx.getLocation().pathname}${ctx.getLocation().search}`;
-  const clean = safeRelativePath(stripBase(ctx.baseUrl, rawPath).split('?')[0].split('#')[0].replace(/^\/+/, ''));
   const indexVersions = index.versions;
-
+  const requestedVersion = optionalString(args.version);
   let version = assertValidVersion(args.version, indexVersions, index.latest);
+  const pathInput = optionalString(args.path);
+  const location = ctx.getLocation();
+  let cleanInput = stripBase(ctx.baseUrl, pathInput ?? `${location.pathname}${location.search}`)
+    .split('?')[0]
+    .split('#')[0]
+    .replace(/^\/+|\/+$/g, '');
+  if (!pathInput && !cleanInput) cleanInput = 'docs/getting-started/welcome';
+  const clean = safeRelativePath(cleanInput);
   let docPath = clean;
 
   if (docPath.startsWith('docs/')) {
@@ -38,7 +48,7 @@ export async function readPage(args: Record<string, unknown>, ctx: ToolContext):
     for (const candidate of indexVersions) {
       if (docPath === candidate) break;
       if (docPath.startsWith(`${candidate}/`)) {
-        if (args.version === undefined) version = candidate;
+        if (!requestedVersion) version = candidate;
         docPath = docPath.slice(candidate.length + 1);
         break;
       }
@@ -47,10 +57,10 @@ export async function readPage(args: Record<string, unknown>, ctx: ToolContext):
     // Accept direct mirror paths like md/2.x/getting-started/quickstart.md.
     const parts = docPath.split('/');
     if (parts.length >= 3 && indexVersions.includes(parts[1])) {
-      version = assertValidVersion(args.version ?? parts[1], indexVersions, parts[1]);
+      version = assertValidVersion(requestedVersion ?? parts[1], indexVersions, parts[1]);
       docPath = parts.slice(2).join('/').replace(/\.md$/, '');
     }
-  } else if (args.version === undefined) {
+  } else if (!requestedVersion) {
     // Accept version-prefixed paths like 1.x/getting-started/quickstart.
     for (const candidate of indexVersions) {
       if (docPath.startsWith(`${candidate}/`)) {
@@ -73,7 +83,7 @@ export async function readPage(args: Record<string, unknown>, ctx: ToolContext):
   try {
     return await fetchAssetText(ctx, mirrorPath);
   } catch (error) {
-    if (typeof args.path !== 'string' || !args.path.trim()) {
+    if (!pathInput) {
       const fallback = ctx.getPageText?.();
       if (fallback && fallback.trim()) {
         return `# Current page\n\n${fallback.trim()}`;

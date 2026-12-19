@@ -16,6 +16,7 @@ export async function getSiteOverview(args: Record<string, unknown>, ctx: ToolCo
     llms.trim(),
     '',
     '---',
+    'All WebMCP tools can be called with no arguments. Filter values "any", "*", and "" use the broad/default selection.',
     `Next tools: search_docs, read_skill, recommend_architecture, list_recipes, scaffold_project, get_client_config (current docs version: ${version}).`,
   ].join('\n');
 }

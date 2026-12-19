@@ -1,18 +1,20 @@
+import { optionalString } from '../assets';
+
 const CLIENTS = ['claude-code', 'claude-desktop', 'cursor', 'vscode', 'codex'] as const;
 type Client = (typeof CLIENTS)[number];
 
-function validateName(value: unknown): string {
-  if (typeof value !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(value.trim())) {
+function validateName(value: string): string {
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(value)) {
     throw new Error('server_name must match ^[A-Za-z0-9._-]{1,64}$');
   }
-  return value.trim();
+  return value;
 }
 
-function validateUrl(value: unknown): string {
-  if (typeof value !== 'string' || !value.trim()) throw new Error('url is required for http transport');
+function validateUrl(value: string | undefined): string {
+  if (!value) throw new Error('url is required for http transport');
   let parsed: URL;
   try {
-    parsed = new URL(value.trim());
+    parsed = new URL(value);
   } catch {
     throw new Error('url must be a valid http(s) URL');
   }
@@ -21,17 +23,18 @@ function validateUrl(value: unknown): string {
 }
 
 export async function getClientConfig(args: Record<string, unknown>): Promise<string> {
-  const client = args.client as Client;
-  if (!CLIENTS.includes(client)) throw new Error(`client must be one of: ${CLIENTS.join(', ')}`);
-  const serverName = validateName(args.server_name);
-  const transport = args.transport;
+  const clientInput = optionalString(args.client)?.toLowerCase() ?? 'claude-code';
+  if (!CLIENTS.includes(clientInput as Client)) throw new Error(`client must be one of: ${CLIENTS.join(', ')}`);
+  const client = clientInput as Client;
+  const serverName = validateName(optionalString(args.server_name) ?? 'rust-mcp-server');
+  const transport = optionalString(args.transport)?.toLowerCase() ?? 'stdio';
   if (transport !== 'stdio' && transport !== 'http') throw new Error('transport must be "stdio" or "http"');
 
   let config: Record<string, unknown>;
   let instructions: string;
 
   if (transport === 'stdio') {
-    const command = typeof args.command === 'string' && args.command.trim() ? args.command.trim() : serverName;
+    const command = optionalString(args.command) ?? serverName;
     const argsList = Array.isArray(args.args) ? args.args.map((a) => String(a)) : [];
     if (client === 'claude-code') {
       const cli = `claude mcp add --transport stdio ${JSON.stringify(serverName)} -- ${[command, ...argsList].join(' ')}`;
@@ -52,7 +55,7 @@ export async function getClientConfig(args: Record<string, unknown>): Promise<st
       instructions = 'Run the CLI command, or add a [mcp_servers."name"] block to ~/.codex/config.toml.';
     }
   } else {
-    const url = validateUrl(args.url);
+    const url = validateUrl(optionalString(args.url) ?? 'http://localhost:8080/mcp');
     if (client === 'claude-code') {
       config = { command: `claude mcp add --transport http ${JSON.stringify(serverName)} ${JSON.stringify(url)}` };
       instructions = 'Run the CLI command to register the HTTP MCP server.';

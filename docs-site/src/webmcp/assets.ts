@@ -63,8 +63,23 @@ export function resetAssetCacheForTests(): void {
   assetCache.clear();
 }
 
+const WILDCARD_VALUES = new Set(['any', 'all', '*']);
+
+export function isWildcard(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return !trimmed || WILDCARD_VALUES.has(trimmed.toLowerCase());
+}
+
+export function optionalString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  if (isWildcard(value)) return undefined;
+  return value.trim();
+}
+
 export function assertValidVersion(version: unknown, allowed: string[], fallback: string): string {
-  if (version === undefined || version === null || version === '') return fallback;
+  if (isWildcard(version)) return fallback;
   if (typeof version !== 'string' || !allowed.includes(version)) {
     throw new Error(`Unsupported docs version "${String(version)}". Allowed: ${allowed.join(', ')}`);
   }

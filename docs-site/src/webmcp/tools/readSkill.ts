@@ -1,4 +1,4 @@
-import { fetchAssetJson, fetchAssetText } from '../assets';
+import { fetchAssetJson, fetchAssetText, optionalString } from '../assets';
 import type { ToolContext } from '../types';
 
 interface SkillIndexShape {
@@ -6,20 +6,25 @@ interface SkillIndexShape {
   skills: Array<{ name: string; description: string; path: string; flat_path: string; url?: string }>;
 }
 
+function skillListing(index: SkillIndexShape, extra?: Record<string, unknown>): string {
+  return JSON.stringify(
+    {
+      ...extra,
+      root_skill: index.root_skill,
+      skills: index.skills,
+      next: 'Pass name to read a skill, e.g. enable-webmcp or scaffold-mcp-server. Call read_skill with no arguments to list skills again.',
+    },
+    null,
+    2,
+  );
+}
+
 export async function readSkill(args: Record<string, unknown>, ctx: ToolContext): Promise<string> {
   const index = await fetchAssetJson<SkillIndexShape>(ctx, 'skills/index.json');
-  if (args.name === undefined || args.name === null || args.name === '') {
-    return JSON.stringify(
-      {
-        root_skill: index.root_skill,
-        skills: index.skills,
-        next: 'Pass name to read a skill, e.g. enable-webmcp or scaffold-mcp-server.',
-      },
-      null,
-      2,
-    );
+  const name = optionalString(args.name);
+  if (!name) {
+    return skillListing(index);
   }
-  const name = String(args.name).trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) {
     throw new Error('Invalid skill name');
   }
@@ -36,7 +41,10 @@ export async function readSkill(args: Record<string, unknown>, ctx: ToolContext)
       lastError = error;
     }
   }
-  throw new Error(
-    `Skill "${name}" not found. Available: ${index.skills.map((s) => s.name).join(', ')}. (${(lastError as Error)?.message || 'not found'})`,
-  );
+  return skillListing(index, {
+    found: false,
+    requested: name,
+    message: `Skill "${name}" was not found. Choose one of the available skills below.`,
+    error_detail: (lastError as Error)?.message || 'not found',
+  });
 }

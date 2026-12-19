@@ -12,6 +12,7 @@ WebMCP lets a web page register tools with the browser so an AI agent can call t
 1. On page load, `src/clientModules/webmcp.ts` feature-detects the WebMCP API.
 2. Tools from `src/webmcp/tool-metadata.json` are registered with `document.modelContext.registerTool(tool)`.
 3. Each tool's `execute(args)` runs in the page and fetches the static assets under `/rust-mcp-sdk/` (recipes, Markdown mirrors, search index, skills).
+4. Tools are permissive: every tool can be called with no arguments, and `"any"`, `"*"`, or `""` are treated as wildcard/default values for optional filters and selectors.
 
 ### Feature detection order
 

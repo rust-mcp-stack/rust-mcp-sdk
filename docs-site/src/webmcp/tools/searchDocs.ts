@@ -1,4 +1,4 @@
-import { assertValidVersion, fetchAssetJson, withBase } from '../assets';
+import { assertValidVersion, fetchAssetJson, optionalString, withBase } from '../assets';
 import type { ToolContext } from '../types';
 
 interface SearchEntry {
@@ -52,18 +52,17 @@ function excerptFor(entry: SearchEntry, tokens: string[]): string {
 }
 
 export async function searchDocs(args: Record<string, unknown>, ctx: ToolContext): Promise<string> {
-  const query = typeof args.query === 'string' ? args.query.trim() : '';
-  if (!query) throw new Error('query is required and must be a non-empty string');
+  const query = optionalString(args.query) ?? 'mcp';
   const index = await fetchAssetJson<SearchIndexShape>(ctx, 'webmcp-search-index.json');
   const version = assertValidVersion(args.version, index.versions, index.latest);
-  const limitRaw = typeof args.limit === 'number' ? args.limit : 5;
+  const limitRaw = typeof args.limit === 'number' && Number.isFinite(args.limit) ? args.limit : 5;
   const limit = Math.max(1, Math.min(20, Math.floor(limitRaw)));
   const q = query.toLowerCase();
   const tokens = q.split(/\s+/).filter((t) => t.length > 1);
   if (!tokens.length) tokens.push(q);
 
-  const results = index.entries
-    .filter((entry) => entry.version === version)
+  const versionEntries = index.entries.filter((entry) => entry.version === version);
+  const results = versionEntries
     .map((entry) => ({ entry, score: scoreEntry(entry, q, tokens) }))
     .filter((item) => item.score > 0)
     .sort((a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title))
@@ -78,13 +77,32 @@ export async function searchDocs(args: Record<string, unknown>, ctx: ToolContext
       score,
     }));
 
+  const suggestions = results.length
+    ? []
+    : [...versionEntries]
+        .sort((a, b) => {
+          const aStart = a.routePath.includes('/getting-started/') ? 0 : 1;
+          const bStart = b.routePath.includes('/getting-started/') ? 0 : 1;
+          return aStart - bStart || a.title.localeCompare(b.title);
+        })
+        .slice(0, limit)
+        .map((entry) => ({
+          title: entry.title,
+          path: withBase(ctx.baseUrl, entry.routePath),
+          version: entry.version,
+          description: entry.description,
+        }));
+
   return JSON.stringify(
     {
       query,
       version,
       total: results.length,
       results,
-      next: results.length ? 'Call read_page with one of the returned paths for full Markdown.' : 'Try a shorter or broader query, or call read_skill.',
+      ...(suggestions.length ? { suggestions } : {}),
+      next: results.length
+        ? 'Call read_page with one of the returned paths for full Markdown.'
+        : 'No exact matches. Read one of suggestions, use a broader query, or call search_docs with no arguments.',
     },
     null,
     2,

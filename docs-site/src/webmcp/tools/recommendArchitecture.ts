@@ -1,4 +1,4 @@
-import { assertValidVersion, fetchAssetJson } from '../assets';
+import { assertValidVersion, fetchAssetJson, optionalString } from '../assets';
 import type { ToolContext } from '../types';
 
 interface DocsIndexShape {
@@ -7,8 +7,7 @@ interface DocsIndexShape {
 }
 
 export async function recommendArchitecture(args: Record<string, unknown>, ctx: ToolContext): Promise<string> {
-  const useCase = typeof args.use_case === 'string' ? args.use_case.trim() : '';
-  if (!useCase) throw new Error('use_case is required');
+  const useCase = optionalString(args.use_case) ?? 'streamable http MCP server';
   const index = await fetchAssetJson<DocsIndexShape>(ctx, 'webmcp-search-index.json');
   const version = assertValidVersion(args.version, index.versions, index.latest);
   const needsAuth = args.needs_auth === true;

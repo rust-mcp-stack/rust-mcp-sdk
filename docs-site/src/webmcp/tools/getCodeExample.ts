@@ -1,4 +1,4 @@
-import { assertValidVersion, fetchAssetJson } from '../assets';
+import { assertValidVersion, fetchAssetJson, optionalString } from '../assets';
 import { getSnippet, listSnippetTopics } from '../snippets';
 import type { ToolContext } from '../types';
 
@@ -8,15 +8,25 @@ interface DocsIndexShape {
 }
 
 export async function getCodeExample(args: Record<string, unknown>, ctx: ToolContext): Promise<string> {
-  const topic = typeof args.topic === 'string' ? args.topic.trim() : '';
-  if (!topic) throw new Error(`topic is required. Available topics: ${listSnippetTopics().join(', ')}`);
+  const topicInput = optionalString(args.topic);
+  const topic = topicInput ?? 'mcp_tool';
   const index = await fetchAssetJson<DocsIndexShape>(ctx, 'webmcp-search-index.json');
   const version = assertValidVersion(args.version, index.versions, index.latest);
   const snippet = getSnippet(topic);
   if (!snippet) {
-    throw new Error(`Unknown topic "${topic}". Available topics: ${listSnippetTopics().join(', ')}`);
+    return JSON.stringify(
+      {
+        topic,
+        version,
+        found: false,
+        available_topics: listSnippetTopics(),
+        message: `Unknown topic "${topic}". Choose one of available_topics, or call get_code_example with no arguments for the default mcp_tool snippet.`,
+      },
+      null,
+      2,
+    );
   }
-  const transport = typeof args.transport === 'string' ? args.transport : undefined;
+  const transport = optionalString(args.transport);
   return JSON.stringify(
     {
       topic,
