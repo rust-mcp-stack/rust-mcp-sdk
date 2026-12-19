@@ -1,5 +1,7 @@
 # Changelog
 
+## [2.0.5](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-actix-v2.0.4...rust-mcp-actix-v2.0.5) (2026-12-19)
+
 ## [2.0.4](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-actix-v2.0.3...rust-mcp-actix-v2.0.4) (2026-12-18)
 
 

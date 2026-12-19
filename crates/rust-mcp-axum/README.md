@@ -249,7 +249,7 @@ server.start().await?;
 <!-- x-release-please-start-version -->
 ```toml
 # With TLS/SSL
-rust-mcp-axum = { version = "2.0.4", features = ["ssl"] }
+rust-mcp-axum = { version = "2.0.5", features = ["ssl"] }
 ```
 <!-- x-release-please-end -->
 

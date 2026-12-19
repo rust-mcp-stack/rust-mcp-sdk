@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.3](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-sdk-v2.1.2...rust-mcp-sdk-v2.1.3) (2026-12-19)
+
+
+### 🚀 Features
+
+* **docs:** Add WebMCP tools, agent assets, and recipes ([#327](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/327)) ([008b2a5](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/008b2a5abe5a7e47df6c328c13336c5982dd40b2))
+
 ## [2.1.2](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-sdk-v2.1.1...rust-mcp-sdk-v2.1.2) (2026-12-18)
 
 
