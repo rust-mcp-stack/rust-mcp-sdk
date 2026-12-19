@@ -3,16 +3,18 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
+    "assets": "node scripts/build-agent-assets.mjs",
     "docusaurus": "docusaurus",
-    "start": "docusaurus start",
-    "build": "docusaurus build",
+    "start": "pnpm assets && docusaurus start",
+    "build": "pnpm assets && docusaurus build",
     "swizzle": "docusaurus swizzle",
     "deploy": "docusaurus deploy",
     "clear": "docusaurus clear",
     "serve": "docusaurus serve",
     "write-translations": "docusaurus write-translations",
     "write-heading-ids": "docusaurus write-heading-ids",
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "test": "pnpm assets && vitest run"
   },
   "dependencies": {
     "@docusaurus/core": "3.10.2",
@@ -28,8 +30,11 @@
   "devDependencies": {
     "@docusaurus/module-type-aliases": "3.10.2",
     "@docusaurus/types": "3.10.2",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.0",
-    "typescript": "~7.0.2"
+    "tsx": "^4.23.16",
+    "typescript": "~7.0.2",
+    "vitest": "^5.1.2"
   },
   "pnpm": {
     "overrides": {

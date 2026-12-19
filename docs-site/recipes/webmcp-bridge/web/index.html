@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{project_name}} — WebMCP bridge</title>
+    <style>
+      body { font-family: system-ui, sans-serif; max-width: 720px; margin: 3rem auto; padding: 0 1rem; }
+      code { background: #f2f2f2; padding: 0.1rem 0.3rem; border-radius: 4px; }
+    </style>
+  </head>
+  <body>
+    <h1>{{project_name}}</h1>
+    <p>
+      This page registers a WebMCP tool when the browser exposes
+      <code>document.modelContext</code> (or legacy <code>navigator.modelContext</code>).
+      Tool calls are sent to <code>WEBMCP_ENDPOINT</code> via JSON-RPC.
+    </p>
+    <p>Open DevTools to inspect registered tools or the network calls.</p>
+    <script type="module" src="./webmcp.js"></script>
+  </body>
+</html>

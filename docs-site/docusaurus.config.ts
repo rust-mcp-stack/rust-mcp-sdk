@@ -65,9 +65,26 @@ const SITE_CONFIG = {
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ─── ANALYTICS ───────────────────────────────────────────────────────────────
+const baseUrlMetaTags = [
+  {
+    tagName: 'meta',
+    attributes: {
+      name: 'rust-mcp-base-url',
+      content: SITE_CONFIG.baseUrl,
+    },
+  },
+];
+
 const umamiHeadTags =
   SITE_CONFIG.umamiWebsiteId && process.env.NODE_ENV === 'production'
     ? [
+        {
+          tagName: 'meta',
+          attributes: {
+            name: 'rust-mcp-umami-website-id',
+            content: SITE_CONFIG.umamiWebsiteId,
+          },
+        },
         {
           tagName: 'script',
           attributes: {
@@ -90,7 +107,9 @@ const config: Config = {
   tagline: SITE_CONFIG.tagline,
   favicon: 'img/favicon.ico',
 
-  headTags: umamiHeadTags,
+  headTags: [...baseUrlMetaTags, ...umamiHeadTags],
+
+  clientModules: ['./src/clientModules/webmcp.ts'],
 
   future: {
     v4: true,
@@ -98,6 +117,10 @@ const config: Config = {
 
   url: SITE_CONFIG.url,
   baseUrl: SITE_CONFIG.baseUrl,
+
+  // Merge authored static assets with generated agent assets (llms.txt, md mirrors,
+  // recipes, skills, manifest) at the site root under baseUrl.
+  staticDirectories: ['static', 'static/generated'],
 
   organizationName: SITE_CONFIG.organizationName,
   projectName: SITE_CONFIG.projectName,

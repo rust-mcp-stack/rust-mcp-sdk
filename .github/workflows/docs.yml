@@ -36,6 +36,10 @@ jobs:
           cache-dependency-path: docs-site/pnpm-lock.yaml
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm run typecheck
+      - name: Test
+        run: pnpm test
       - name: Build
         run: pnpm run build
       - uses: actions/upload-pages-artifact@v5
