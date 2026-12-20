@@ -8,6 +8,7 @@ members = [
     "crates/rust-mcp-axum",
     "crates/rust-mcp-actix",
     "crates/rust-mcp-warp",
+    "crates/rust-mcp-rocket",
     "crates/conformance-server",
     "crates/conformance-client",
 ]
@@ -44,6 +45,7 @@ tracing-subscriber = { version = "0.3", features = [
 base64 = "0.23"
 axum = "0.8"
 warp = { version = "0.4", default-features = false }
+rocket = { version = "0.5", default-features = false }
 rustls = "0.23"
 tokio-rustls = "0.26"
 axum-server = { version = "0.9" }
