@@ -40,11 +40,12 @@ Focus on your application logic, rust-mcp-sdk handles the protocol, transports, 
 - **🥇 Tier 1 SDK** - official MCP conformance tool's `tier-check` reports **Tier 1** under SEP-1730. [see tier-check runs](https://github.com/rust-mcp-stack/rust-mcp-sdk/actions/workflows/tier-check.yml)·
 - ✅ **100% MCP Conformance** - passes all [official](https://github.com/modelcontextprotocol/conformance) client (254/254) and server (40/40) [conformance tests](https://github.com/rust-mcp-stack/rust-mcp-sdk/actions/workflows/conformance.yml)
 - ✅ Transports: Stdio, Streamable HTTP, and backward-compatible SSE support
-- ✅ Framework Agnostic: Axum, Actix, Warp, Rocket, and BYO Server integrations
+- ✅ Framework Agnostic: Axum, Actix, Warp, Rocket, Poem, and BYO Server integrations
   - ✅ [Axum](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum)
   - ✅ [Actix Web](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-actix)
   - ✅ [Warp](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp)
   - ✅ [Rocket](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-rocket)
+  - ✅ [Poem](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem)
   - ✅ BYO Server mounting for existing applications
 - ✅ MRTR (Mid-Request Turn-Around) for server→client input requests
 - ✅ Response cache (SEP-2549) with principal-scoped privacy + auto-pagination
@@ -99,6 +100,7 @@ For CLI agents or any runtime without WebMCP, fetch the static assets directly:
   - [Actix-web Backend (`rust-mcp-actix`)](#actix-web-backend-rust-mcp-actix)
   - [Warp Backend (`rust-mcp-warp`)](#warp-backend-rust-mcp-warp)
   - [Rocket Backend (`rust-mcp-rocket`)](#rocket-backend-rust-mcp-rocket)
+  - [Poem Backend (`rust-mcp-poem`)](#poem-backend-rust-mcp-poem)
   - [BYO-server: Embed MCP in your Existing App](#byo-server-embed-mcp-in-your-existing-app)
 - [Cargo features](#cargo-features)
 - [Handler Traits](#handler-traits)
@@ -333,6 +335,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+### Poem Backend (`rust-mcp-poem`)
+
+Add [`rust-mcp-poem`](https://crates.io/crates/rust-mcp-poem) to your dependencies and use `create_poem_server()` with `PoemServerOptions`.
+
+```rust
+use rust_mcp_poem::{create_poem_server, PoemServerOptions};
+
+let server = create_poem_server(server_details, handler, PoemServerOptions::default());
+server.run().await?;
+```
+
 ### BYO-server: Embed MCP in your Existing App
 
 All backends support a **BYO-server** (Bring Your Own Server) mode, letting you mount MCP endpoints onto a router or app you already control - no need to hand over the server lifecycle.
@@ -343,6 +356,7 @@ All backends support a **BYO-server** (Bring Your Own Server) mode, letting you 
 | Actix-web | `mcp_scope(state, http_handler, &mount_opts)` | [`rust-mcp-actix` README](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-actix/README.md) |
 | Warp | `mcp_filter(state, http_handler, &mount_opts)` | [`rust-mcp-warp` README](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-warp/README.md) |
 | Rocket | `mcp_routes(state, http_handler, &mount_opts)` | [`rust-mcp-rocket` README](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-rocket/README.md) |
+| Poem | `mcp_route(state, http_handler, &mount_opts)` | [`rust-mcp-poem` README](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-poem/README.md) |
 
 ### Custom HTTP Framework Integrations
 

@@ -9,6 +9,7 @@ members = [
     "crates/rust-mcp-actix",
     "crates/rust-mcp-warp",
     "crates/rust-mcp-rocket",
+    "crates/rust-mcp-poem",
     "crates/conformance-server",
     "crates/conformance-client",
 ]
@@ -46,6 +47,7 @@ base64 = "0.23"
 axum = "0.8"
 warp = { version = "0.4", default-features = false }
 rocket = { version = "0.5", default-features = false }
+poem = { version = "3", default-features = false, features = ["server"] }
 rustls = "0.23"
 tokio-rustls = "0.26"
 axum-server = { version = "0.9" }
