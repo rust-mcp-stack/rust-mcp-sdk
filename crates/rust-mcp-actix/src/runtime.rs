@@ -32,12 +32,14 @@ impl ActixRuntime {
         let state_clone = state.clone();
         let handler = server.handler.clone();
         let mount_options = server.options().resolve_mount_options();
+        let sse_support = server.options().sse_support;
 
         let srv = actix_web::HttpServer::new(move || {
-            actix_web::App::new().service(crate::mcp_scope(
+            actix_web::App::new().service(crate::mount::mcp_scope_with_sse(
                 state_clone.clone(),
                 handler.clone(),
                 &mount_options,
+                sse_support,
             ))
         });
 

@@ -104,6 +104,30 @@ impl McpHttpHandler {
         }
     }
 
+    /// Creates a handler without authentication.
+    ///
+    /// Available whether or not the `auth` feature is enabled.
+    pub fn without_auth(
+        middlewares: Vec<Arc<dyn Middleware>>,
+        health_handler: Option<Arc<dyn HealthHandler>>,
+    ) -> Self {
+        #[cfg(feature = "auth")]
+        {
+            McpHttpHandler {
+                auth: None,
+                middlewares,
+                health_handler,
+            }
+        }
+        #[cfg(not(feature = "auth"))]
+        {
+            McpHttpHandler {
+                middlewares,
+                health_handler,
+            }
+        }
+    }
+
     pub fn add_middleware<M: Middleware + 'static>(&mut self, middleware: M) {
         let m: Arc<dyn Middleware> = Arc::new(middleware);
         self.middlewares.push(m);

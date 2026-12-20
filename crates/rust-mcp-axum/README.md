@@ -239,10 +239,16 @@ server.start().await?;
 
 ---
 
+## Framework compatibility
+
+`rust-mcp-axum` targets `axum 0.8.x` and `http 1.x`; Cargo unifies compatible 0.8 releases. An application on another axum minor line cannot merge this crate's `Router` directly. Use a release of this adapter built for that axum line, or call the framework-agnostic SDK HTTP handler through a small custom bridge.
+
 ## Cargo Features
 
 | Feature | Description |
 |---|---|
+| `sse` *(default)* | Mounts legacy SSE endpoints and enables the SDK `sse` feature. Disable for stateless-only integration. |
+| `auth` *(default)* | Enables OAuth authentication support and the SDK `auth` feature. |
 | `ssl` | Enables TLS/SSL via `axum-server` + `rustls`. Requires `ssl_cert_path` and `ssl_key_path` in options. |
 | `tls-no-provider` | TLS support without installing a crypto provider (use if you already have one). |
 
@@ -252,6 +258,12 @@ server.start().await?;
 rust-mcp-axum = { version = "2.0.4", features = ["ssl"] }
 ```
 <!-- x-release-please-end -->
+
+For a lightweight stateless-only server without OAuth/SSE dependencies, disable defaults and build `McpHttpHandler` with `without_auth`:
+
+```toml
+rust-mcp-axum = { version = "2.0.4", default-features = false }
+```
 
 ---
 

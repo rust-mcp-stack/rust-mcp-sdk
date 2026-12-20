@@ -2,7 +2,7 @@
 
 ## Rust MSRV
 
-The minimum supported Rust version is **1.80.0**. New minor releases of the SDK will bump the MSRV only when required by major ecosystem upgrades, with a 30-day notice period.
+The minimum supported Rust version is **1.89.0**. New minor releases of the SDK will bump the MSRV only when required by major ecosystem upgrades, with a 30-day notice period.
 
 ## Direct Dependencies
 

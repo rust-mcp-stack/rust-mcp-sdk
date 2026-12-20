@@ -7,7 +7,7 @@ mod utils;
 
 pub use error::*;
 pub use factory::*;
-pub use routes::mcp_routes;
+pub use routes::{mcp_routes, mcp_routes_without_fallback};
 pub use runtime::*;
 pub use server::*;
 

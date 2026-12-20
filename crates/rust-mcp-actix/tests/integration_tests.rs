@@ -250,3 +250,71 @@ async fn test_messages_endpoint_rejects_invalid_session() {
     let resp = test::call_service(&app, req).await;
     assert!(!resp.status().is_success());
 }
+
+#[actix_web::test]
+async fn test_mcp_configure_preserves_host_routes_and_default_service() {
+    use actix_web::{web, HttpResponse};
+
+    let (state, handler) = make_state();
+    let opts = McpMountOptions {
+        max_request_body_size: 16,
+        ..default_mount()
+    };
+
+    let app = test::init_service(
+        App::new()
+            .configure(|cfg| rust_mcp_actix::mcp_configure(cfg, state, handler, &opts))
+            .route(
+                "/api/ping",
+                web::get().to(|| async { HttpResponse::Ok().body("pong") }),
+            )
+            .route(
+                "/api/echo",
+                web::post().to(|body: String| async move { HttpResponse::Ok().body(body) }),
+            )
+            .default_service(
+                web::route().to(|| async { HttpResponse::NotFound().body("host-404") }),
+            ),
+    )
+    .await;
+
+    let health =
+        test::call_service(&app, test::TestRequest::get().uri("/health").to_request()).await;
+    assert_eq!(health.status(), 200);
+
+    let ping =
+        test::call_service(&app, test::TestRequest::get().uri("/api/ping").to_request()).await;
+    assert_eq!(ping.status(), 200);
+    assert_eq!(test::read_body(ping).await, "pong");
+
+    let echo_payload = "a".repeat(128);
+    let echo = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/api/echo")
+            .set_payload(echo_payload.clone())
+            .to_request(),
+    )
+    .await;
+    assert_eq!(echo.status(), 200);
+    assert_eq!(test::read_body(echo).await, echo_payload);
+
+    let mcp_too_big = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/mcp")
+            .insert_header(("Content-Type", "application/json"))
+            .set_payload("x".repeat(64))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(mcp_too_big.status(), 413);
+
+    let missing = test::call_service(
+        &app,
+        test::TestRequest::get().uri("/does-not-exist").to_request(),
+    )
+    .await;
+    assert_eq!(missing.status(), 404);
+    assert_eq!(test::read_body(missing).await, "host-404");
+}
