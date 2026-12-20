@@ -86,7 +86,7 @@ None — all 110 conformance scenarios pass.
 
 ## Tech Stack
 
-- **Rust** 1.80+
+- **Rust** 1.89.0+
 - [`rust-mcp-sdk`](https://crates.io/crates/rust-mcp-sdk) — MCP protocol implementation
 - [`rust-mcp-axum`](https://crates.io/crates/rust-mcp-axum) — Axum HTTP integration
 - Stateless HTTP transport (POST-only)

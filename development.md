@@ -27,20 +27,19 @@ cargo build
 
 ## Running Examples
 
-Example projects can be found in the [/examples](/examples) folder of the repository.
-Build and run instructions are available in their respective README.md files.
+Examples live under each crate's `examples/` directory (for example `crates/rust-mcp-sdk/examples/`, `crates/rust-mcp-axum/examples/`, `crates/rust-mcp-actix/examples/`, and `crates/rust-mcp-warp/examples/`).
+Build and run instructions are available in each directory's README.
 
-You can run examples by passing the example project name to Cargo using the `-p` argument, like this:
+Run an example with `-p <crate> --example <name>`:
 
 ```sh
-cargo run -p simple-mcp-client-stdio
+cargo run -p rust-mcp-sdk --example simple-mcp-client-stdio
 ```
 
-You can build the examples in a similar way. The following command builds the project and generates the binary at `target/release/hello-world-mcp-server-stdio`:
+Build a release binary for an example the same way (output goes to `target/release/examples/`):
 
 ```sh
-
-cargo build -p hello-world-mcp-server-stdio --release
+cargo build -p rust-mcp-sdk --example hello-world-mcp-server-stdio --release
 ```
 
 ## Code Formatting

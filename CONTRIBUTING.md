@@ -49,6 +49,9 @@ cargo make test
 - **Relate PR changes to the issue** – Changes in a pull request (PR) should directly address the specific issue it’s tied to. Unrelated changes should be split into separate issues and PRs to maintain focus and simplify review.
 - **Logically separate commits** – Keep changes atomic and easy to review.
 - **Maintain a bisect-able history** – Each commit should compile and pass all tests to enable easy debugging with `git bisect` in case of regression.
+- **PR titles** – Use lowercase Conventional Commits (e.g., `feat(warp): add graceful shutdown hook`), enforced by `.github/workflows/lint-pr.yml`.
+
+If you are using an AI coding agent, see [AGENTS.md](AGENTS.md) for concise repository conventions and verification commands.
 
 ## License
 
