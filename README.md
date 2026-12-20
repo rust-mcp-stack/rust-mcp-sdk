@@ -40,7 +40,12 @@ Focus on your application logic, rust-mcp-sdk handles the protocol, transports, 
 - **🥇 Tier 1 SDK** - official MCP conformance tool's `tier-check` reports **Tier 1** under SEP-1730. [see tier-check runs](https://github.com/rust-mcp-stack/rust-mcp-sdk/actions/workflows/tier-check.yml)·
 - ✅ **100% MCP Conformance** - passes all [official](https://github.com/modelcontextprotocol/conformance) client (254/254) and server (40/40) [conformance tests](https://github.com/rust-mcp-stack/rust-mcp-sdk/actions/workflows/conformance.yml)
 - ✅ Transports: Stdio, Streamable HTTP, and backward-compatible SSE support
-- ✅ Framework Agnostic: Axum, Actix, and BYO Server integrations
+- ✅ Framework Agnostic: Axum, Actix, Warp, Rocket, and BYO Server integrations
+  - ✅ [Axum](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum)
+  - ✅ [Actix Web](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-actix)
+  - ✅ [Warp](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp)
+  - ✅ [Rocket](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-rocket)
+  - ✅ BYO Server mounting for existing applications
 - ✅ MRTR (Mid-Request Turn-Around) for server→client input requests
 - ✅ Response cache (SEP-2549) with principal-scoped privacy + auto-pagination
 - ✅ Per-request `_meta` with `RequestContext`
@@ -89,7 +94,12 @@ For CLI agents or any runtime without WebMCP, fetch the static assets directly:
   - [mcp_prompt](#-mcp_prompt)
   - [mcp_icon](#-mcp_icon)
 - [Authentication](#authentication)
-- [HTTP Server Backends (Axum, Actix, Warp & Rocket)](#http-server-backends-axum-actix-warp--rocket)
+- [HTTP Server Backends](#http-server-backends)
+  - [Axum Backend (`rust-mcp-axum`)](#axum-backend-rust-mcp-axum)
+  - [Actix-web Backend (`rust-mcp-actix`)](#actix-web-backend-rust-mcp-actix)
+  - [Warp Backend (`rust-mcp-warp`)](#warp-backend-rust-mcp-warp)
+  - [Rocket Backend (`rust-mcp-rocket`)](#rocket-backend-rust-mcp-rocket)
+  - [BYO-server: Embed MCP in your Existing App](#byo-server-embed-mcp-in-your-existing-app)
 - [Cargo features](#cargo-features)
 - [Handler Traits](#handler-traits)
 - [Message Observer (Telemetry & Monitoring)](#message-observer-telemetry--monitoring)
@@ -208,7 +218,7 @@ async fn main() -> SdkResult<()> {
 }
 ```
 
-## HTTP Server Backends (Axum, Actix, Warp & Rocket)
+## HTTP Server Backends
 
 Creating a Streamable HTTP MCP server in `rust-mcp-sdk` allows multiple clients to connect simultaneously with no additional setup. The setup is nearly identical to the stdio example , the only difference is which HTTP backend crate you install and which function you call to create the server.
 
