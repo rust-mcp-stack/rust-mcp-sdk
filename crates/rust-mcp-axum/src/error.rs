@@ -5,6 +5,7 @@ use thiserror::Error;
 
 use rust_mcp_sdk::mcp_http::McpHttpError;
 
+#[cfg(feature = "auth")]
 use rust_mcp_sdk::auth::AuthenticationError;
 
 pub type TransportServerResult<T> = core::result::Result<T, TransportServerError>;
@@ -29,6 +30,7 @@ pub enum TransportServerError {
     SslCertError(String),
     #[error("{0}")]
     TransportError(String),
+    #[cfg(feature = "auth")]
     #[error("{0}")]
     AuthenticationError(#[from] AuthenticationError),
 }
@@ -64,6 +66,7 @@ impl From<TransportServerError> for McpHttpError {
             TransportServerError::HttpError(s) => McpHttpError::HttpError(s),
             TransportServerError::TransportError(s) => McpHttpError::TransportError(s),
 
+            #[cfg(feature = "auth")]
             TransportServerError::AuthenticationError(e) => McpHttpError::HttpError(e.to_string()),
 
             TransportServerError::AddrParseError(e) => McpHttpError::HttpError(e.to_string()),
@@ -181,6 +184,7 @@ mod tests {
         assert!(matches!(m, McpHttpError::HttpError(ref s) if s == "cert expired"));
     }
 
+    #[cfg(feature = "auth")]
     #[test]
     fn transport_to_mcp_authentication_lossy() {
         let auth_err = AuthenticationError::InactiveToken;

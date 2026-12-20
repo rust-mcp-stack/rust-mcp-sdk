@@ -236,10 +236,16 @@ server.start().await?;
 
 ---
 
+## Framework compatibility
+
+`rust-mcp-actix` targets `actix-web 4.x` and `actix-rt 2.x`. Cargo can unify compatible `actix-web 4` releases. A future `actix-web` major requires an adapter release targeting that major.
+
 ## Cargo Features
 
 | Feature | Description |
 |---|---|
+| `sse` *(default)* | Mounts legacy SSE endpoints and enables the SDK `sse` feature. Disable for stateless-only integration. |
+| `auth` *(default)* | Enables OAuth authentication support and the SDK `auth` feature. |
 | `ssl` | Enables TLS/SSL via Actix-web + `rustls`. Requires `ssl_cert_path` and `ssl_key_path` in options. |
 
 > **Note:** Unlike `rust-mcp-axum`, Actix-web has no optional crypto provider split, so there is no `tls-no-provider` variant.
@@ -250,6 +256,12 @@ server.start().await?;
 rust-mcp-actix = { version = "2.0.4", features = ["ssl"] }
 ```
 <!-- x-release-please-end -->
+
+For a lightweight stateless-only server without OAuth/SSE dependencies, disable defaults and build `McpHttpHandler` with `without_auth`:
+
+```toml
+rust-mcp-actix = { version = "2.0.4", default-features = false }
+```
 
 ---
 

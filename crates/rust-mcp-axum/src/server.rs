@@ -1,13 +1,15 @@
 use super::{
     error::{TransportServerError, TransportServerResult},
-    routes::mcp_routes,
+    routes::mcp_routes_for_server,
 };
 use crate::AxumRuntime;
 use axum::Router;
 #[cfg(feature = "ssl")]
 use axum_server::tls_rustls::RustlsConfig;
 use axum_server::Handle;
+#[cfg(feature = "auth")]
 use rust_mcp_sdk::auth::AuthProvider;
+#[cfg(feature = "auth")]
 use rust_mcp_sdk::mcp_http::middleware::AuthMiddleware;
 use rust_mcp_sdk::mcp_http::{
     Middleware, DEFAULT_MESSAGES_ENDPOINT, DEFAULT_SSE_ENDPOINT, DEFAULT_STREAMABLE_HTTP_ENDPOINT,
@@ -67,7 +69,7 @@ fn strip_host_scheme(host: &str) -> &str {
 ///
 /// let app = axum::Router::new()
 ///     .route("/api/custom", get(my_handler))
-///     .merge(mcp_routes(state, http_handler, &mount));
+///     .merge(mcp_routes(state, &mount, http_handler));
 /// ```
 pub use rust_mcp_sdk::mcp_http::McpMountOptions;
 
@@ -132,6 +134,7 @@ pub struct AxumServerOptions {
     pub custom_messages_endpoint: Option<String>,
 
     /// Optional authentication provider for protecting MCP server.
+    #[cfg(feature = "auth")]
     pub auth: Option<Arc<dyn AuthProvider>>,
 
     /// Path for the optional health-check endpoint.
@@ -302,6 +305,7 @@ impl Default for AxumServerOptions {
             enable_json_response: None,
             sse_support: true,
             dns_rebinding: DnsRebindingOptions::default(),
+            #[cfg(feature = "auth")]
             auth: None,
             health_endpoint: None,
             health_handler: None,
@@ -365,20 +369,31 @@ impl AxumServer {
         }
 
         let http_handler = {
-            let auth_provider = server_options.auth.take();
-            // add auth middleware if there is a auth_provider
-            if let Some(auth_provider) = auth_provider.as_ref() {
-                middlewares.push(Arc::new(AuthMiddleware::new(auth_provider.clone())))
+            #[cfg(feature = "auth")]
+            {
+                let auth_provider = server_options.auth.take();
+                if let Some(auth_provider) = auth_provider.as_ref() {
+                    middlewares.push(Arc::new(AuthMiddleware::new(auth_provider.clone())))
+                }
+                McpHttpHandler::new(
+                    auth_provider,
+                    middlewares,
+                    server_options.health_handler.clone(),
+                )
             }
-            McpHttpHandler::new(
-                auth_provider,
-                middlewares,
-                server_options.health_handler.clone(),
-            )
+            #[cfg(not(feature = "auth"))]
+            {
+                McpHttpHandler::without_auth(middlewares, server_options.health_handler.clone())
+            }
         };
 
         let mount_options = server_options.resolve_mount_options();
-        let app = mcp_routes(Arc::clone(&state), &mount_options, http_handler);
+        let app = mcp_routes_for_server(
+            Arc::clone(&state),
+            &mount_options,
+            http_handler,
+            server_options.sse_support,
+        );
 
         Self {
             app,

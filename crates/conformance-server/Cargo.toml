@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 rust-mcp-sdk = { workspace = true, features = ["macros", "streamable-http"] }
-rust-mcp-axum = { workspace = true }
+rust-mcp-axum = { workspace = true, features = ["sse", "auth"] }
 rust-mcp-macros = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

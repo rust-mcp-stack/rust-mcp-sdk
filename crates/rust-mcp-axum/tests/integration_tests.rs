@@ -450,3 +450,62 @@ fn test_axum_server_options_sse_url_methods() {
     assert_eq!(options.sse_url(), "http://127.0.0.1:8080/my-sse");
     assert_eq!(options.sse_message_url(), "http://127.0.0.1:8080/my-msgs");
 }
+
+#[tokio::test]
+async fn test_mcp_routes_without_fallback_preserves_host_fallback() {
+    let state = Arc::new(McpAppState::new(
+        test_server_details(),
+        DummyHandler.to_mcp_server_handler(),
+    ));
+    let handler = McpHttpHandler::new(None, vec![], None);
+    let mount = default_mount();
+
+    let app = Router::new()
+        .route("/api/ping", axum::routing::get(|| async { "pong" }))
+        .merge(rust_mcp_axum::mcp_routes_without_fallback(
+            state, &mount, handler,
+        ))
+        .fallback(|| async { (StatusCode::NOT_FOUND, "host-404") });
+
+    let ping = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .method(Method::GET)
+                .uri("/api/ping")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ping.status(), StatusCode::OK);
+    let ping_body = ping.collect().await.unwrap().to_bytes();
+    assert_eq!(&ping_body[..], b"pong");
+
+    let health = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .method(Method::GET)
+                .uri("/health")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(health.status(), StatusCode::OK);
+
+    let missing = app
+        .oneshot(
+            axum::http::Request::builder()
+                .method(Method::GET)
+                .uri("/does-not-exist")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    let missing_body = missing.collect().await.unwrap().to_bytes();
+    assert_eq!(&missing_body[..], b"host-404");
+}

@@ -1,6 +1,9 @@
+#[cfg(feature = "auth")]
 pub mod auth;
 pub mod fallback;
 pub mod health;
+#[cfg(feature = "sse")]
 pub mod messages;
+#[cfg(feature = "sse")]
 pub mod sse;
 pub mod streamable_http;

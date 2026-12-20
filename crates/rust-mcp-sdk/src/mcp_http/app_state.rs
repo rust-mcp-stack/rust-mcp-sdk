@@ -58,6 +58,24 @@ pub struct McpAppState {
 
 #[cfg(feature = "server")]
 impl McpAppState {
+    /// Creates state with default IDs, a 12s ping interval, and default
+    /// transport settings.
+    pub fn new(server_details: ServerDetails, handler: Arc<dyn McpServerHandler>) -> Self {
+        Self {
+            id_generator: Arc::new(crate::id_generator::UuidGenerator {}),
+            stream_id_gen: Arc::new(FastIdGenerator::new(Some("s_"))),
+            server_details: Arc::new(server_details),
+            handler,
+            ping_interval: Duration::from_secs(12),
+            transport_options: Arc::new(TransportOptions::default()),
+            enable_json_response: false,
+            message_observer: None,
+            extensions: Arc::new(tokio::sync::RwLock::new(None)),
+            active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+            max_listen_streams: DEFAULT_MAX_LISTEN_STREAMS,
+        }
+    }
+
     /// Registers a live `subscriptions/listen` transport. Returns `false` if
     /// the configured concurrent-stream ceiling has been reached.
     pub(crate) async fn register_listen_stream(&self, transport: ListenTransport) -> bool {
@@ -149,6 +167,31 @@ mod tests {
             )
             .unwrap(),
         )
+    }
+
+    #[tokio::test]
+    async fn new_sets_expected_defaults() {
+        let state = McpAppState::new(
+            ServerDetails {
+                server_info: Implementation {
+                    name: "test".into(),
+                    version: "0.1.0".into(),
+                    title: None,
+                    description: None,
+                    icons: vec![],
+                    website_url: None,
+                },
+                capabilities: ServerCapabilities::default(),
+                instructions: None,
+                meta: None,
+            },
+            TestHandler.to_mcp_server_handler(),
+        );
+        assert_eq!(state.ping_interval, Duration::from_secs(12));
+        assert!(!state.enable_json_response);
+        assert!(state.message_observer.is_none());
+        assert_eq!(state.max_listen_streams, DEFAULT_MAX_LISTEN_STREAMS);
+        assert_eq!(state.active_listen_stream_count().await, 0);
     }
 
     #[tokio::test]
