@@ -2800,6 +2800,7 @@ dependencies = [
  "futures",
  "http 1.6.0",
  "http-body-util",
+ "reqwest",
  "rocket",
  "rust-mcp-sdk",
  "serde",

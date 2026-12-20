@@ -134,10 +134,11 @@ async fn sse_message_route_is_mounted_when_enabled() {
 
 #[cfg(feature = "auth")]
 #[tokio::test]
-async fn auth_endpoint_is_mounted_for_auth_provider() {
+async fn oauth_flow_authorizes_mcp_request() {
     use async_trait::async_trait;
     use rocket::local::asynchronous::Client;
     use rust_mcp_sdk::auth::{AuthInfo, AuthProvider, AuthenticationError, OauthEndpoint};
+    use rust_mcp_sdk::mcp_http::middleware::AuthMiddleware;
     use rust_mcp_sdk::mcp_http::{GenericBody, GenericBodyExt, McpHttpError};
 
     struct MockAuthProvider {
@@ -146,8 +147,22 @@ async fn auth_endpoint_is_mounted_for_auth_provider() {
 
     #[async_trait]
     impl AuthProvider for MockAuthProvider {
-        async fn verify_token(&self, _token: String) -> Result<AuthInfo, AuthenticationError> {
-            Err(AuthenticationError::InactiveToken)
+        async fn verify_token(&self, token: String) -> Result<AuthInfo, AuthenticationError> {
+            if token == "valid-token" {
+                Ok(AuthInfo {
+                    token_unique_id: "token-1".into(),
+                    client_id: Some("client-1".into()),
+                    user_id: Some("user-1".into()),
+                    scopes: None,
+                    expires_at: Some(
+                        std::time::SystemTime::now() + std::time::Duration::from_secs(3600),
+                    ),
+                    audience: None,
+                    extra: None,
+                })
+            } else {
+                Err(AuthenticationError::InactiveToken)
+            }
         }
 
         fn auth_endpoints(&self) -> Option<&std::collections::HashMap<String, OauthEndpoint>> {
@@ -156,12 +171,25 @@ async fn auth_endpoint_is_mounted_for_auth_provider() {
 
         async fn handle_request(
             &self,
-            _request: http::Request<&str>,
+            request: http::Request<&str>,
             _state: Arc<McpAppState>,
         ) -> Result<http::Response<GenericBody>, McpHttpError> {
+            let (body, content_type) = match request.uri().path() {
+                "/oauth/token" => (
+                    serde_json::json!({
+                        "access_token": "valid-token",
+                        "token_type": "Bearer",
+                        "expires_in": 3600
+                    })
+                    .to_string(),
+                    "application/json",
+                ),
+                _ => ("authorize-ok".to_string(), "text/plain"),
+            };
             Ok(http::Response::builder()
                 .status(200)
-                .body(GenericBody::from_string("auth-ok".into()))
+                .header("content-type", content_type)
+                .body(GenericBody::from_string(body))
                 .unwrap())
         }
 
@@ -171,24 +199,62 @@ async fn auth_endpoint_is_mounted_for_auth_provider() {
     }
 
     let provider = Arc::new(MockAuthProvider {
-        endpoints: std::collections::HashMap::from([(
-            "/.well-known/oauth-authorization-server".into(),
-            OauthEndpoint::AuthorizationServerMetadata,
-        )]),
+        endpoints: std::collections::HashMap::from([
+            (
+                "/oauth/authorize".into(),
+                OauthEndpoint::AuthorizationEndpoint,
+            ),
+            ("/oauth/token".into(), OauthEndpoint::TokenEndpoint),
+        ]),
     });
     let state = Arc::new(McpAppState::new(
         server_details(),
         TestHandler.to_mcp_server_handler(),
     ));
-    let handler = Arc::new(McpHttpHandler::new(Some(provider), vec![], None));
+    let handler = Arc::new(McpHttpHandler::new(
+        Some(provider.clone()),
+        vec![Arc::new(AuthMiddleware::new(provider))],
+        None,
+    ));
     let routes = rust_mcp_rocket::mcp_routes(state, handler, &mount_default());
     let client = Client::tracked(rocket::build().mount("/", routes))
         .await
         .unwrap();
-    let response = client
-        .get("/.well-known/oauth-authorization-server")
+
+    let unauthorized = client
+        .post("/mcp")
+        .header(ContentType::JSON)
+        .header(Header::new("Mcp-Method", "server/discover"))
+        .body(DISCOVER_BODY)
         .dispatch()
         .await;
-    assert_eq!(response.status(), Status::Ok);
-    assert_eq!(response.into_string().await.unwrap(), "auth-ok");
+    assert_eq!(unauthorized.status(), Status::Unauthorized);
+
+    let authorize = client.get("/oauth/authorize").dispatch().await;
+    assert_eq!(authorize.status(), Status::Ok);
+    assert_eq!(authorize.into_string().await.unwrap(), "authorize-ok");
+
+    let token_response = client
+        .post("/oauth/token")
+        .body("grant_type=client_credentials")
+        .dispatch()
+        .await;
+    assert_eq!(token_response.status(), Status::Ok);
+    let token: serde_json::Value =
+        serde_json::from_str(&token_response.into_string().await.unwrap()).unwrap();
+    let access_token = token["access_token"].as_str().unwrap();
+
+    let authorized = client
+        .post("/mcp")
+        .header(ContentType::JSON)
+        .header(Header::new("Accept", "application/json, text/event-stream"))
+        .header(Header::new("Mcp-Method", "server/discover"))
+        .header(Header::new(
+            "Authorization",
+            format!("Bearer {access_token}"),
+        ))
+        .body(DISCOVER_BODY)
+        .dispatch()
+        .await;
+    assert_eq!(authorized.status(), Status::Ok);
 }

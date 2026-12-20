@@ -30,6 +30,7 @@ ssl = ["rocket/tls"]
 
 [dev-dependencies]
 async-trait = { workspace = true }
+reqwest = { workspace = true }
 rust-mcp-sdk = { workspace = true, features = ["macros", "server", "streamable-http"] }
 serde = { workspace = true }
 tracing = { workspace = true }
