@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use rust_mcp_poem::{create_poem_server, PoemServerOptions};
 use rust_mcp_sdk::{
-    error::SdkResult,
     macros,
     mcp_server::{ServerHandler, ToMcpServerHandler},
     schema::*,
@@ -63,7 +62,7 @@ impl ServerHandler for HelloHandler {
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
 
     let server_details = ServerDetails {

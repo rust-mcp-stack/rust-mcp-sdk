@@ -61,7 +61,7 @@ function prepareRecipe(recipe) {
     content = content.replaceAll('{{project_name}}', projectName).replaceAll('{{description}}', description);
     if (path.basename(file) === 'Cargo.toml') {
       if (!registry) {
-        content = content.replace(/^(rust-mcp-(?:sdk|axum|actix))\s*=\s*"[^"]*"\s*$/gm, (_, crate) => {
+        content = content.replace(/^(rust-mcp-(?:sdk|axum|actix|warp|rocket|poem))\s*=\s*"[^"]*"\s*$/gm, (_, crate) => {
           const cratePath = path.join(REPO_ROOT, 'crates', crate);
           return `${crate} = { path = ${JSON.stringify(cratePath)} }`;
         });
