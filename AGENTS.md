@@ -63,7 +63,7 @@ cargo check --locked -p rust-mcp-sdk --all-features
 - Keep adapter changes consistent across `axum`, `actix`, and `warp` where applicable.
 
 ### Conformance & tests
-- For protocol or transport behavior changes, add tests and verify conformance (`crates/conformance-server`, `crates/conformance-client`, port `3101`).
+- For protocol or transport behavior changes, add tests; conformance runs automatically in CI (`.github/workflows/conformance.yml`), and can optionally be run locally with `verify-conformance` when debugging (`crates/conformance-server`, `crates/conformance-client`, port `3101`).
 - Keep `CONFORMANCE_VERSION` aligned between `.github/workflows/conformance.yml` and `.github/workflows/tier-check.yml`.
 - Never weaken or skip conformance scenarios to make a change pass.
 - Note: full `cargo make test` in CI installs `@modelcontextprotocol/server-everything` and `uvx`; some tests may need Node/Python tools locally.
