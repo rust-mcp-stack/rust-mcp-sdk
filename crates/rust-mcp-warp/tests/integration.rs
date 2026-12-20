@@ -197,3 +197,75 @@ async fn default_body_limit_is_used() {
     let mount = McpMountOptions::default();
     assert_eq!(mount.max_request_body_size, DEFAULT_MAX_REQUEST_BODY_SIZE);
 }
+
+#[cfg(feature = "sse")]
+#[tokio::test]
+async fn sse_message_route_is_mounted_when_enabled() {
+    let filter = app(default_mount());
+    let response = warp::test::request()
+        .method("POST")
+        .path("/messages")
+        .body("{}")
+        .reply(&filter)
+        .await;
+    assert_ne!(response.status(), 404);
+}
+
+#[cfg(feature = "auth")]
+#[tokio::test]
+async fn auth_endpoint_is_mounted_for_auth_provider() {
+    use async_trait::async_trait;
+    use rust_mcp_sdk::auth::{AuthInfo, AuthProvider, AuthenticationError, OauthEndpoint};
+    use rust_mcp_sdk::mcp_http::{GenericBody, GenericBodyExt, McpHttpError};
+    use std::collections::HashMap;
+
+    struct MockAuthProvider {
+        endpoints: HashMap<String, OauthEndpoint>,
+    }
+
+    #[async_trait]
+    impl AuthProvider for MockAuthProvider {
+        async fn verify_token(&self, _token: String) -> Result<AuthInfo, AuthenticationError> {
+            Err(AuthenticationError::InactiveToken)
+        }
+
+        fn auth_endpoints(&self) -> Option<&HashMap<String, OauthEndpoint>> {
+            Some(&self.endpoints)
+        }
+
+        async fn handle_request(
+            &self,
+            _request: http::Request<&str>,
+            _state: Arc<McpAppState>,
+        ) -> Result<http::Response<GenericBody>, McpHttpError> {
+            Ok(http::Response::builder()
+                .status(200)
+                .body(GenericBody::from_string("auth-ok".into()))
+                .unwrap())
+        }
+
+        fn protected_resource_metadata_url(&self) -> Option<&str> {
+            Some("http://127.0.0.1/.well-known/oauth-protected-resource")
+        }
+    }
+
+    let provider = Arc::new(MockAuthProvider {
+        endpoints: HashMap::from([(
+            "/.well-known/oauth-authorization-server".into(),
+            OauthEndpoint::AuthorizationServerMetadata,
+        )]),
+    });
+    let state = Arc::new(McpAppState::new(
+        server_details(),
+        TestHandler.to_mcp_server_handler(),
+    ));
+    let handler = Arc::new(McpHttpHandler::new(Some(provider), vec![], None));
+    let filter = rust_mcp_warp::mcp_filter(state, handler, &default_mount());
+    let response = warp::test::request()
+        .method("GET")
+        .path("/.well-known/oauth-authorization-server")
+        .reply(&filter)
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.body(), "auth-ok");
+}

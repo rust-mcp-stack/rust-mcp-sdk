@@ -9,7 +9,7 @@ use rust_mcp_sdk::mcp_http::{
     resolve_dns_middleware, DnsRebindingOptions, McpAppState, McpHttpHandler,
 };
 use rust_mcp_sdk::ToMcpServerHandler;
-use rust_mcp_warp::{mcp_filter, McpMountOptions};
+use rust_mcp_warp::{mcp_filter_with_sse, McpMountOptions};
 use serde_json::json;
 use std::io;
 use std::sync::Arc;
@@ -37,7 +37,7 @@ fn build_filter(
         ..Default::default()
     };
 
-    mcp_filter(state, http_handler, &mount)
+    mcp_filter_with_sse(state, http_handler, &mount, false)
         .or(web::routes(store))
         .unify()
 }

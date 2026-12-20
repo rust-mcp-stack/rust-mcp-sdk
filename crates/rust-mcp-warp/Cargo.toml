@@ -21,10 +21,16 @@ http = { workspace = true }
 http-body-util = { workspace = true }
 tokio-stream = { workspace = true }
 serde_json = { workspace = true }
+rustls = { workspace = true, optional = true }
+tokio-rustls = { workspace = true, optional = true }
+hyper-util = { version = "0.1", features = ["server-auto", "server-graceful", "service", "tokio"], optional = true }
 
 [features]
-default = ["server"]
+default = ["server", "sse", "auth"]
 server = ["warp/server"]
+sse = ["rust-mcp-sdk/sse"]
+auth = ["rust-mcp-sdk/auth"]
+ssl = ["server", "dep:rustls", "dep:tokio-rustls", "dep:hyper-util"]
 
 [dev-dependencies]
 async-trait = { workspace = true }

@@ -9,9 +9,11 @@ Rust MCP server integration for the Warp web framework, built on `rust-mcp-sdk`.
 - Stateless MCP `2026-07-28` over Streamable HTTP
 - JSON and `text/event-stream` responses
 - Health endpoint support
-- Request body limits and UTF-8 validation
+- OAuth authentication support (`auth`)
+- Legacy SSE routes (`sse`)
+- TLS support (`ssl`)
+- Streaming request body limits and UTF-8 validation
 - DNS-rebinding protection for the standalone server
-- No legacy SSE or native OAuth dependencies
 
 Requires `warp 0.4.x`, `http 1.x`, Tokio, and `rust-mcp-sdk 2.x`.
 
@@ -25,7 +27,11 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
 async-trait = "0.1"
 ```
 
-The default `server` feature enables `warp/server` and the standalone server helper. Disable default features if you only need `mcp_filter` in an existing Warp application.
+Default features are `server`, `sse`, and `auth`. Enable `ssl` for TLS termination in the standalone server. Disable default features when you only need the minimal filter:
+
+```toml
+rust-mcp-warp = { version = "0.1", default-features = false }
+```
 
 ## Standalone Warp MCP server
 
@@ -95,6 +101,8 @@ let app = existing_routes.or(mcp_filter(state, http_handler, &mount)).unify();
 
 Use `warp::Filter::recover` to keep your application's custom 404 response. For non-loopback deployments, add DNS-rebinding protection to `McpHttpHandler` instead of using `without_auth` with no middlewares; see the BYO example.
 
+Use `mcp_filter_with_sse(..., false)` to disable legacy SSE routes when the `sse` feature is compiled in.
+
 ### Custom paths and limits
 
 ```rust
@@ -107,6 +115,46 @@ let mount = McpMountOptions {
 ```
 
 Change the server address with `WarpServerOptions { host, port, ..Default::default() }`. The standalone helper reads no environment variables by itself.
+
+## Authentication
+
+With the `auth` feature enabled, pass an `AuthProvider` through `McpHttpHandler` or `WarpServerOptions.auth`. The filter mounts the provider's auth endpoints and the server wrapper installs `AuthMiddleware`.
+
+```rust
+let handler = McpHttpHandler::new(
+    Some(auth_provider.clone()),
+    vec![Arc::new(AuthMiddleware::new(auth_provider))],
+    None,
+);
+let mcp = mcp_filter(state, Arc::new(handler), &McpMountOptions::default());
+```
+
+## TLS
+
+Enable the `ssl` feature for HTTPS in the standalone server:
+
+```toml
+rust-mcp-warp = { version = "0.1", features = ["ssl"] }
+```
+
+```rust
+let server = create_warp_server(
+    details,
+    handler,
+    WarpServerOptions {
+        enable_ssl: true,
+        ssl_cert_path: Some("cert.pem".into()),
+        ssl_key_path: Some("key.pem".into()),
+        ..Default::default()
+    },
+);
+```
+
+For BYO applications, terminate TLS at your existing server or reverse proxy.
+
+## Legacy SSE
+
+The `sse` feature mounts `GET /sse` and `POST /messages` alongside stateless Streamable HTTP. Disable it with `default-features = false` or by calling `mcp_filter_with_sse(..., false)`.
 
 ## Calling the MCP endpoint
 
@@ -126,10 +174,10 @@ Connect an MCP client that supports stateless MCP `2026-07-28` to `http://127.0.
 
 ## Behavior and limits
 
-- Stateless Streamable HTTP only; legacy SSE routes are not mounted.
-- `mcp_filter` handles `POST /mcp` and the optional `GET /health` endpoint.
+- Stateless Streamable HTTP is always mounted. Legacy SSE routes are available through the `sse` feature and can be disabled with `mcp_filter_with_sse(..., false)`.
+- `mcp_filter` handles `/mcp`, the optional `/health` endpoint, configured auth endpoints, and optional SSE routes.
 - `McpMountOptions::max_request_body_size` is rejected before reading when `Content-Length` exceeds the limit, and enforced incrementally while streaming the body otherwise.
-- No built-in OAuth provider or TLS termination.
+- Built-in OAuth endpoints and TLS are available through the `auth` and `ssl` features.
 - Warp `0.4.x` is required; a future Warp major version needs a matching adapter release.
 
 ## Examples

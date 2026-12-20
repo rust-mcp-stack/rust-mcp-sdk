@@ -21,6 +21,7 @@ fn build_server(host: String, port: u16, store: Arc<TaskStore>) -> WarpServer {
                 health_endpoint: Some("/health".into()),
                 ..Default::default()
             },
+            sse_support: false,
             ..Default::default()
         },
     )
