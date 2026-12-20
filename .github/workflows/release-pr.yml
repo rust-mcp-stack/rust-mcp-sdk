@@ -66,6 +66,10 @@ jobs:
           cp crates/rust-mcp-sdk/CHANGELOG.md CHANGELOG.md
           git add ./CHANGELOG.md
 
+          echo "Syncing root README.md"
+          cp crates/rust-mcp-sdk/README.md README.md
+          git add ./README.md
+
           if ! git diff --cached --quiet; then
             git commit -m "chore: update release PR files"
             git push

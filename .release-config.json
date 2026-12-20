@@ -150,7 +150,7 @@
     },
     "crates/rust-mcp-warp": {
       "release-type": "rust",
-      "draft": false,
+      "draft": true,
       "prerelease": false,
       "changelogPath": "CHANGELOG.md",
       "extra-files": [
@@ -166,7 +166,7 @@
     },
     "crates/rust-mcp-rocket": {
       "release-type": "rust",
-      "draft": false,
+      "draft": true,
       "prerelease": false,
       "changelogPath": "CHANGELOG.md",
       "extra-files": [
@@ -182,7 +182,7 @@
     },
     "crates/rust-mcp-poem": {
       "release-type": "rust",
-      "draft": false,
+      "draft": true,
       "prerelease": false,
       "changelogPath": "CHANGELOG.md",
       "extra-files": [

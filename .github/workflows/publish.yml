@@ -27,4 +27,11 @@ jobs:
       - name: Publish to Crates.io
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: cargo workspaces publish --no-git-commit --publish-as-is
+        run: |
+          set -euo pipefail
+          token="$(printf '%s' "$CARGO_REGISTRY_TOKEN" | tr -d '[:space:]')"
+          if [ -z "$token" ]; then
+            echo "::error::CARGO_REGISTRY_TOKEN is empty"
+            exit 1
+          fi
+          cargo workspaces publish --no-git-commit --publish-as-is --token "$token"
