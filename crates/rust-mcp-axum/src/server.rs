@@ -50,7 +50,7 @@ fn strip_host_scheme(host: &str) -> &str {
 
 /// Lightweight mount configuration for BYO-server scenarios.
 ///
-/// Use with [`mcp_routes()`] to mount MCP endpoints on an existing Axum router.
+/// Use with [`crate::mcp_routes()`] to mount MCP endpoints on an existing Axum router.
 /// Unlike [`AxumServerOptions`], this does not include server-level settings
 /// (host, port, SSL, task store, etc.) — it only configures the route paths.
 ///
