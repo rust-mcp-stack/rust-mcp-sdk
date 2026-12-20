@@ -1,5 +1,6 @@
 use crate::reply::{error_reply, plain_reply, to_warp_reply};
-use bytes::Bytes;
+use bytes::{Buf, Bytes, BytesMut};
+use futures::{Stream, StreamExt};
 use http::{Method, Uri};
 use rust_mcp_sdk::mcp_http::{McpAppState, McpHttpHandler, McpMountOptions};
 use std::sync::Arc;
@@ -20,6 +21,11 @@ struct Matched {
     too_large: bool,
 }
 
+enum BodyError {
+    TooLarge,
+    Read,
+}
+
 fn endpoint_path(raw: &str) -> &str {
     let path = raw.split(['?', '#']).next().unwrap_or(raw);
     if path.is_empty() {
@@ -27,6 +33,39 @@ fn endpoint_path(raw: &str) -> &str {
     } else {
         path
     }
+}
+
+async fn read_limited<S, B>(
+    mut stream: S,
+    limit: usize,
+) -> Result<Result<Bytes, BodyError>, Rejection>
+where
+    S: Stream<Item = Result<B, warp::Error>> + Unpin,
+    B: Buf,
+{
+    let mut body = BytesMut::new();
+    while let Some(chunk) = stream.next().await {
+        let mut chunk = match chunk {
+            Ok(chunk) => chunk,
+            Err(_) => return Ok(Err(BodyError::Read)),
+        };
+        while chunk.has_remaining() {
+            let bytes = chunk.chunk();
+            if body.len().saturating_add(bytes.len()) > limit {
+                return Ok(Err(BodyError::TooLarge));
+            }
+            body.extend_from_slice(bytes);
+            let len = bytes.len();
+            chunk.advance(len);
+        }
+    }
+    Ok(Ok(body.freeze()))
+}
+
+fn limited_body(
+    limit: usize,
+) -> impl Filter<Extract = (Result<Bytes, BodyError>,), Error = Rejection> + Clone {
+    warp::body::stream().and_then(move |stream| read_limited(stream, limit))
 }
 
 /// Creates a Warp filter that handles the MCP endpoint and optional health check.
@@ -105,17 +144,26 @@ pub fn mcp_filter(
                 Ok::<_, Rejection>(matched)
             }
         })
-        .and(warp::body::bytes())
-        .and_then(move |matched: Matched, payload: Bytes| {
+        .and(limited_body(max_body_size))
+        .and_then(move |matched: Matched, payload: Result<Bytes, BodyError>| {
             let http_handler = handler_clone.clone();
             let state = state_clone.clone();
             async move {
-                if payload.len() > max_body_size {
-                    return Ok::<_, Rejection>(plain_reply(
-                        http::StatusCode::PAYLOAD_TOO_LARGE,
-                        "Request body too large",
-                    ));
-                }
+                let payload = match payload {
+                    Ok(payload) => payload,
+                    Err(BodyError::TooLarge) => {
+                        return Ok::<_, Rejection>(plain_reply(
+                            http::StatusCode::PAYLOAD_TOO_LARGE,
+                            "Request body too large",
+                        ));
+                    }
+                    Err(BodyError::Read) => {
+                        return Ok::<_, Rejection>(plain_reply(
+                            http::StatusCode::BAD_REQUEST,
+                            "Failed to read request body",
+                        ));
+                    }
+                };
 
                 let response = match matched.route {
                     Route::Health => {
@@ -159,4 +207,28 @@ pub fn mcp_filter(
         });
 
     too_large.or(normal).unify()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn read_limited_stops_after_crossing_limit() {
+        let polled = Arc::new(AtomicUsize::new(0));
+        let counter = polled.clone();
+        let chunks = vec![
+            Ok::<Bytes, warp::Error>(Bytes::from(vec![b'a'; 20])),
+            Ok(Bytes::from(vec![b'b'; 20])),
+            Ok(Bytes::from(vec![b'c'; 20])),
+        ];
+        let stream = futures::stream::iter(chunks).inspect(move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
+
+        let result = read_limited(stream, 32).await.unwrap();
+        assert!(matches!(result, Err(BodyError::TooLarge)));
+        assert_eq!(polled.load(Ordering::Relaxed), 2);
+    }
 }

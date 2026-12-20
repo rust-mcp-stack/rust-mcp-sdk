@@ -128,7 +128,7 @@ Connect an MCP client that supports stateless MCP `2026-07-28` to `http://127.0.
 
 - Stateless Streamable HTTP only; legacy SSE routes are not mounted.
 - `mcp_filter` handles `POST /mcp` and the optional `GET /health` endpoint.
-- `McpMountOptions::max_request_body_size` is checked from `Content-Length` before reading and after collecting the body.
+- `McpMountOptions::max_request_body_size` is rejected before reading when `Content-Length` exceeds the limit, and enforced incrementally while streaming the body otherwise.
 - No built-in OAuth provider or TLS termination.
 - Warp `0.4.x` is required; a future Warp major version needs a matching adapter release.
 
