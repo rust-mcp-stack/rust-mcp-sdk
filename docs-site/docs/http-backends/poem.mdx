@@ -1,0 +1,29 @@
+---
+id: poem
+title: Poem Backend
+description: Standalone Poem MCP server and BYO mcp_route integration with rust-mcp-poem
+---
+
+`rust-mcp-poem` provides a full-parity MCP adapter for Poem 3.x. Poem also has the native `poem-mcpserver`; `rust-mcp-poem` is for applications using `rust-mcp-sdk` and its shared auth, health-check, and operational features.
+
+```toml
+rust-mcp-poem = "0.1"
+```
+
+Standalone:
+
+```rust
+use rust_mcp_poem::{create_poem_server, PoemServerOptions};
+
+let server = create_poem_server(server_details, handler, PoemServerOptions::default());
+server.run().await?;
+```
+
+BYO:
+
+```rust
+let app = poem::Route::new()
+    .nest("/", rust_mcp_poem::mcp_route(state, http_handler, &mount_options));
+```
+
+Default features are `sse` and `auth`; enable `ssl` for Poem Rustls TLS. See the [rust-mcp-poem README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem).

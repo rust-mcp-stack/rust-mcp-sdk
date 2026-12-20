@@ -12,8 +12,9 @@ Use the recipe registry so generated projects stay tested and version-aware.
 | Requirement | Recommended recipe |
 | --- | --- |
 | Local CLI / filesystem / agent-host integration | `stdio-server` |
-| Remote HTTP server (new project) | `http-axum` (or `http-actix`) |
+| Remote HTTP server (new project) | `http-axum`, `http-actix`, `http-warp`, `http-rocket`, or `http-poem` |
 | Add MCP to an existing Axum/Actix app | `byo-axum` / `byo-actix` |
+| Existing Warp, Rocket, or Poem app | use `rust-mcp-warp` (`mcp_filter`), `rust-mcp-rocket` (`mcp_routes`), or `rust-mcp-poem` (`mcp_route`) |
 | OAuth-protected remote server | start from `http-axum`, add auth per docs `auth/` |
 | Browser/WebMCP tools on a web page | `webmcp-bridge` |
 | MCP client (stdio) | `client-stdio` |

@@ -1,7 +1,7 @@
 ---
 id: overview
 title: HTTP Backends Overview
-description: Framework-agnostic mcp_http core, turnkey axum/actix factories, and bring-your-own-server wiring.
+description: Framework-agnostic mcp_http core, turnkey Axum/Actix/Warp/Rocket/Poem adapters, and bring-your-own-server wiring.
 ---
 
 import Tabs from '@theme/Tabs';
@@ -52,6 +52,30 @@ let server = create_actix_server(
 server.start().await?;
 ```
 </TabItem>
+<TabItem value="warp" label="Warp">
+
+```rust
+use rust_mcp_warp::{create_warp_server, WarpServerOptions};
+let server = create_warp_server(server_details, handler, WarpServerOptions::default());
+server.run().await?;
+```
+</TabItem>
+<TabItem value="rocket" label="Rocket">
+
+```rust
+use rust_mcp_rocket::{create_rocket_server, RocketServerOptions};
+let server = create_rocket_server(server_details, handler, RocketServerOptions::default());
+server.run().await?;
+```
+</TabItem>
+<TabItem value="poem" label="Poem">
+
+```rust
+use rust_mcp_poem::{create_poem_server, PoemServerOptions};
+let server = create_poem_server(server_details, handler, PoemServerOptions::default());
+server.run().await?;
+```
+</TabItem>
 <TabItem value="byo" label="Bring your own server">
 
 ```rust
@@ -65,7 +89,7 @@ let router = axum::Router::new().merge(rust_mcp_axum::mcp_routes(
 </TabItem>
 </Tabs>
 
-The turnkey factories (`create_axum_server` / `create_actix_server`) build the listener, body limits, TLS (feature `ssl`), DNS-rebinding protection, shutdown signal handling and the `McpHttpServer` runtime for you, and serve a route set with `POST /mcp` as the Streamable HTTP endpoint, the legacy `/sse` and `/messages` routes for old clients, and an optional `/health` probe. The BYO route builders — `mcp_routes` (axum) and `mcp_scope` (actix) — return that same route set so you can merge it into an existing application, which is the path to take when the web server already exists. In both styles the protocol logic is identical because it all lives in the shared core.
+The turnkey factories (`create_axum_server`, `create_actix_server`, `create_warp_server`, `create_rocket_server`, `create_poem_server`) build the listener, body limits, TLS (feature `ssl`), DNS-rebinding protection, shutdown signal handling and the `McpHttpServer` runtime for you, and serve a route set with `POST /mcp` as the Streamable HTTP endpoint, the legacy `/sse` and `/messages` routes for old clients, and an optional `/health` probe. The BYO builders — `mcp_routes` (Axum), `mcp_scope` (Actix), `mcp_filter` (Warp), `mcp_routes` (Rocket), and `mcp_route` (Poem) — return the same route set so you can merge it into an existing application, which is the path to take when the web server already exists. In both styles the protocol logic is identical because it all lives in the shared core.
 
 A final note on features: the backend crates require the `streamable-http` (or `sse`) feature of `rust-mcp-sdk` to compile `mcp_http` at all, and HTTPS support comes from their own `ssl` feature. See [Installation](/docs/getting-started/installation) for the exact feature matrix.
 
@@ -74,13 +98,16 @@ A final note on features: the backend crates require the `streamable-http` (or `
 - Running a plain MCP server? [Axum backend](/docs/http-backends/axum) or [Actix backend](/docs/http-backends/actix) is all you need.
 - Adding auth, CORS, logging, or a custom middleware chain? [Middleware](/docs/http-backends/middleware).
 - Embedding MCP into an existing web app? [BYO server](/docs/http-backends/byo-server) and [HTTP mounting](/docs/http-backends/http-mounting).
-- Serving on a framework other than axum/actix? [Custom HTTP framework integration](/docs/http-backends/custom-framework-integration).
+- Serving on another framework? [Custom HTTP framework integration](/docs/http-backends/custom-framework-integration).
 - Production hardening? [DNS rebinding](/docs/http-backends/dns-rebinding), [Health checks](/docs/http-backends/health-checks), [TLS](/docs/http-backends/tls).
 
 ## Related pages
 
 - [Axum backend](/docs/http-backends/axum)
 - [Actix backend](/docs/http-backends/actix)
+- [Warp backend](/docs/http-backends/warp)
+- [Rocket backend](/docs/http-backends/rocket)
+- [Poem backend](/docs/http-backends/poem)
 - [BYO server](/docs/http-backends/byo-server)
 - [HTTP mounting](/docs/http-backends/http-mounting)
 - [Middleware](/docs/http-backends/middleware)

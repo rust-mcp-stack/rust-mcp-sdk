@@ -7,13 +7,29 @@
       "sdk_version": "2.x",
       "transport": "stdio",
       "auth": "none",
-      "tags": ["stdio", "tools", "server"],
+      "tags": [
+        "stdio",
+        "tools",
+        "server"
+      ],
       "use_case": "Local CLI tools, filesystem access, or MCP servers launched by a desktop/agent host.",
       "architecture": "Stdio transport with ServerHandler; tools defined with #[mcp_tool] and dispatched via tool_box!.",
-      "commands": ["cargo build"],
-      "verify": ["cargo run (pipe MCP JSON-RPC over stdio)", "npx -y @modelcontextprotocol/inspector@latest ./target/debug/{{project_name}}"],
-      "next_steps": ["Add tools in src/tools.rs and register them in tool_box!.", "Use get_client_config with transport=stdio to connect a client."],
-      "docs_links": ["/docs/getting-started/quickstart", "/docs/getting-started/add-a-tool", "/docs/core-concepts/transports"]
+      "commands": [
+        "cargo build"
+      ],
+      "verify": [
+        "cargo run (pipe MCP JSON-RPC over stdio)",
+        "npx -y @modelcontextprotocol/inspector@latest ./target/debug/{{project_name}}"
+      ],
+      "next_steps": [
+        "Add tools in src/tools.rs and register them in tool_box!.",
+        "Use get_client_config with transport=stdio to connect a client."
+      ],
+      "docs_links": [
+        "/docs/getting-started/quickstart",
+        "/docs/getting-started/add-a-tool",
+        "/docs/core-concepts/transports"
+      ]
     },
     {
       "id": "http-axum",
@@ -22,13 +38,32 @@
       "sdk_version": "2.x",
       "transport": "http",
       "auth": "none",
-      "tags": ["axum", "http", "streamable-http", "server"],
+      "tags": [
+        "axum",
+        "http",
+        "streamable-http",
+        "server"
+      ],
       "use_case": "Remote/multi-user MCP servers or web services using Axum.",
       "architecture": "create_axum_server with AxumServerOptions, /mcp protocol 2026-07-28, /health endpoint, tracing subscriber.",
-      "commands": ["cargo build", "cargo run"],
-      "verify": ["curl http://127.0.0.1:8080/health", "POST MCP requests to http://127.0.0.1:8080/mcp"],
-      "next_steps": ["Add tools in src/main.rs or split into modules.", "Add OAuth/token verification for production in src/main.rs per docs/auth.", "Use get_client_config with transport=http and url=http://127.0.0.1:8080/mcp."],
-      "docs_links": ["/docs/http-backends/axum", "/docs/examples/servers/quick-start-streamable-http", "/docs/auth/overview"]
+      "commands": [
+        "cargo build",
+        "cargo run"
+      ],
+      "verify": [
+        "curl http://127.0.0.1:8080/health",
+        "POST MCP requests to http://127.0.0.1:8080/mcp"
+      ],
+      "next_steps": [
+        "Add tools in src/main.rs or split into modules.",
+        "Add OAuth/token verification for production in src/main.rs per docs/auth.",
+        "Use get_client_config with transport=http and url=http://127.0.0.1:8080/mcp."
+      ],
+      "docs_links": [
+        "/docs/http-backends/axum",
+        "/docs/examples/servers/quick-start-streamable-http",
+        "/docs/auth/overview"
+      ]
     },
     {
       "id": "http-actix",
@@ -37,13 +72,31 @@
       "sdk_version": "2.x",
       "transport": "http",
       "auth": "none",
-      "tags": ["actix", "http", "streamable-http", "server"],
+      "tags": [
+        "actix",
+        "http",
+        "streamable-http",
+        "server"
+      ],
       "use_case": "Remote/multi-user MCP servers or web services using Actix-web.",
       "architecture": "create_actix_server with ActixServerOptions, /mcp protocol 2026-07-28, /health endpoint, tracing subscriber.",
-      "commands": ["cargo build", "cargo run"],
-      "verify": ["curl http://127.0.0.1:8080/health", "POST MCP requests to http://127.0.0.1:8080/mcp"],
-      "next_steps": ["Add tools to the handler.", "Add OAuth/token verification for production per docs/auth.", "Use get_client_config with transport=http."],
-      "docs_links": ["/docs/http-backends/actix", "/docs/auth/overview"]
+      "commands": [
+        "cargo build",
+        "cargo run"
+      ],
+      "verify": [
+        "curl http://127.0.0.1:8080/health",
+        "POST MCP requests to http://127.0.0.1:8080/mcp"
+      ],
+      "next_steps": [
+        "Add tools to the handler.",
+        "Add OAuth/token verification for production per docs/auth.",
+        "Use get_client_config with transport=http."
+      ],
+      "docs_links": [
+        "/docs/http-backends/actix",
+        "/docs/auth/overview"
+      ]
     },
     {
       "id": "byo-axum",
@@ -52,13 +105,31 @@
       "sdk_version": "2.x",
       "transport": "byo",
       "auth": "none",
-      "tags": ["axum", "byo", "http", "server"],
+      "tags": [
+        "axum",
+        "byo",
+        "http",
+        "server"
+      ],
       "use_case": "Adding MCP endpoints to an existing Axum web service.",
       "architecture": "Shared McpAppState + McpHttpHandler, merged into an existing Router via mcp_routes().",
-      "commands": ["cargo build", "cargo run"],
-      "verify": ["curl http://127.0.0.1:8080/api/hello", "curl http://127.0.0.1:8080/health", "POST MCP requests to http://127.0.0.1:8080/mcp"],
-      "next_steps": ["Implement ServerHandler methods with your own tools.", "Mount your auth middleware around MCP routes as appropriate."],
-      "docs_links": ["/docs/http-backends/byo-server", "/docs/examples/byo-server/axum"]
+      "commands": [
+        "cargo build",
+        "cargo run"
+      ],
+      "verify": [
+        "curl http://127.0.0.1:8080/api/hello",
+        "curl http://127.0.0.1:8080/health",
+        "POST MCP requests to http://127.0.0.1:8080/mcp"
+      ],
+      "next_steps": [
+        "Implement ServerHandler methods with your own tools.",
+        "Mount your auth middleware around MCP routes as appropriate."
+      ],
+      "docs_links": [
+        "/docs/http-backends/byo-server",
+        "/docs/examples/byo-server/axum"
+      ]
     },
     {
       "id": "client-stdio",
@@ -67,13 +138,27 @@
       "sdk_version": "2.x",
       "transport": "stdio",
       "auth": "none",
-      "tags": ["client", "stdio"],
+      "tags": [
+        "client",
+        "stdio"
+      ],
       "use_case": "Building a Rust program that acts as an MCP client over stdio.",
       "architecture": "ClientHandler + StdioTransport::create_with_server_launch + client_runtime::create_client.",
-      "commands": ["cargo build", "cargo run"],
-      "verify": ["cargo run (requires npx and @modelcontextprotocol/server-everything)"],
-      "next_steps": ["Swap transport for Streamable HTTP for remote servers.", "Adapt request_tool_call arguments to your server tools."],
-      "docs_links": ["/docs/clients/overview", "/docs/examples/clients/quick-start-client-stdio"]
+      "commands": [
+        "cargo build",
+        "cargo run"
+      ],
+      "verify": [
+        "cargo run (requires npx and @modelcontextprotocol/server-everything)"
+      ],
+      "next_steps": [
+        "Swap transport for Streamable HTTP for remote servers.",
+        "Adapt request_tool_call arguments to your server tools."
+      ],
+      "docs_links": [
+        "/docs/clients/overview",
+        "/docs/examples/clients/quick-start-client-stdio"
+      ]
     },
     {
       "id": "webmcp-bridge",
@@ -82,13 +167,124 @@
       "sdk_version": "2.x",
       "transport": "webmcp",
       "auth": "none",
-      "tags": ["webmcp", "browser", "javascript", "bridge"],
+      "tags": [
+        "webmcp",
+        "browser",
+        "javascript",
+        "bridge"
+      ],
       "use_case": "Exposing an existing HTTP MCP server to WebMCP-capable browser agents.",
       "architecture": "web/webmcp.js feature-detects WebMCP APIs, registers tool descriptors, and calls via fetch JSON-RPC; graceful no-op without WebMCP.",
-      "commands": ["python3 -m http.server 8080 --directory web"],
-      "verify": ["Open http://localhost:8080 in a WebMCP-capable browser (flag/origin trial).", "Confirm no console errors when WebMCP is absent."],
-      "next_steps": ["Set WEBMCP_ENDPOINT in web/webmcp.js to your MCP server URL (same-origin recommended).", "Never embed auth tokens in browser JS; proxy auth via same-origin cookies/BFF."],
-      "docs_links": ["/docs/getting-started/welcome"]
+      "commands": [
+        "python3 -m http.server 8080 --directory web"
+      ],
+      "verify": [
+        "Open http://localhost:8080 in a WebMCP-capable browser (flag/origin trial).",
+        "Confirm no console errors when WebMCP is absent."
+      ],
+      "next_steps": [
+        "Set WEBMCP_ENDPOINT in web/webmcp.js to your MCP server URL (same-origin recommended).",
+        "Never embed auth tokens in browser JS; proxy auth via same-origin cookies/BFF."
+      ],
+      "docs_links": [
+        "/docs/getting-started/welcome"
+      ]
+    },
+    {
+      "id": "http-warp",
+      "title": "Streamable HTTP MCP server (Warp)",
+      "summary": "Turnkey rust-mcp-warp 0.1 server exposing POST /mcp, health endpoint, tracing, and a typed tool.",
+      "sdk_version": "2.x",
+      "transport": "http",
+      "auth": "none",
+      "tags": [
+        "warp",
+        "http",
+        "streamable-http",
+        "server"
+      ],
+      "use_case": "Remote/multi-user MCP servers or web services using Warp.",
+      "architecture": "create_warp_server with WarpServerOptions, /mcp protocol 2026-07-28, /health endpoint.",
+      "commands": [
+        "cargo build",
+        "cargo run"
+      ],
+      "verify": [
+        "curl http://127.0.0.1:8080/health",
+        "POST MCP requests to http://127.0.0.1:8080/mcp"
+      ],
+      "next_steps": [
+        "Add tools to the handler.",
+        "Add OAuth/token verification for production per docs/auth."
+      ],
+      "docs_links": [
+        "/docs/http-backends/warp",
+        "/docs/auth/overview"
+      ]
+    },
+    {
+      "id": "http-rocket",
+      "title": "Streamable HTTP MCP server (Rocket)",
+      "summary": "Turnkey rust-mcp-rocket 0.1 server exposing POST /mcp, health endpoint, tracing, and a typed tool.",
+      "sdk_version": "2.x",
+      "transport": "http",
+      "auth": "none",
+      "tags": [
+        "rocket",
+        "http",
+        "streamable-http",
+        "server"
+      ],
+      "use_case": "Remote/multi-user MCP servers or web services using Rocket.",
+      "architecture": "create_rocket_server with RocketServerOptions, /mcp protocol 2026-07-28, /health endpoint.",
+      "commands": [
+        "cargo build",
+        "cargo run"
+      ],
+      "verify": [
+        "curl http://127.0.0.1:8080/health",
+        "POST MCP requests to http://127.0.0.1:8080/mcp"
+      ],
+      "next_steps": [
+        "Add tools to the handler.",
+        "Add OAuth/token verification for production per docs/auth."
+      ],
+      "docs_links": [
+        "/docs/http-backends/rocket",
+        "/docs/auth/overview"
+      ]
+    },
+    {
+      "id": "http-poem",
+      "title": "Streamable HTTP MCP server (Poem)",
+      "summary": "Turnkey rust-mcp-poem 0.1 server exposing POST /mcp, health endpoint, tracing, and a typed tool.",
+      "sdk_version": "2.x",
+      "transport": "http",
+      "auth": "none",
+      "tags": [
+        "poem",
+        "http",
+        "streamable-http",
+        "server"
+      ],
+      "use_case": "Remote/multi-user MCP servers or web services using Poem.",
+      "architecture": "create_poem_server with PoemServerOptions, /mcp protocol 2026-07-28, /health endpoint.",
+      "commands": [
+        "cargo build",
+        "cargo run"
+      ],
+      "verify": [
+        "curl http://127.0.0.1:8080/health",
+        "POST MCP requests to http://127.0.0.1:8080/mcp"
+      ],
+      "next_steps": [
+        "Add tools to the handler.",
+        "Add OAuth/token verification for production per docs/auth."
+      ],
+      "docs_links": [
+        "/docs/http-backends/poem",
+        "/docs/auth/overview"
+      ]
     }
   ]
 }

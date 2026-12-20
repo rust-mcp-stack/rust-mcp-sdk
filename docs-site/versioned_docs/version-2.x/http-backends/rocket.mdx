@@ -1,0 +1,30 @@
+---
+id: rocket
+title: Rocket Backend
+description: Standalone Rocket MCP server and BYO mcp_routes integration with rust-mcp-rocket
+---
+
+`rust-mcp-rocket` provides a standalone Rocket MCP server and composable routes for existing Rocket applications.
+
+```toml
+rust-mcp-rocket = "0.1"
+```
+
+Standalone:
+
+```rust
+use rust_mcp_rocket::{create_rocket_server, RocketServerOptions};
+
+let server = create_rocket_server(server_details, handler, RocketServerOptions::default());
+server.run().await?;
+```
+
+BYO:
+
+```rust
+let mut routes = rust_mcp_rocket::mcp_routes(state, http_handler, &mount_options);
+routes.extend(rocket::routes![/* your routes */]);
+let app = rocket::build().mount("/", routes);
+```
+
+`mcp_routes` does not install a global catcher, so the host app keeps its own 404 handling. Default features are `sse` and `auth`; enable `ssl` for Rocket TLS. See the [rust-mcp-rocket README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-rocket).

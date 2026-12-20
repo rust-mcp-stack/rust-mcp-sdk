@@ -35,7 +35,7 @@ On the client side, `StdioTransport::create_with_server_launch("npx", vec!["-y".
 </TabItem>
 <TabItem value="http" label="Streamable HTTP (recommended)">
 
-The recommended remote transport, served by the built-in HTTP stack (`crates/rust-mcp-sdk/src/mcp_http/`) or the `rust-mcp-axum` / `rust-mcp-actix` backends (both `2.0.0`). Key 2026-07-28 properties:
+The recommended remote transport, served by the built-in HTTP stack (`crates/rust-mcp-sdk/src/mcp_http/`) or the `rust-mcp-axum`, `rust-mcp-actix`, `rust-mcp-warp`, `rust-mcp-rocket`, and `rust-mcp-poem` backends (both `2.0.0`). Key 2026-07-28 properties:
 
 - **POST-only.** The `/mcp` endpoint answers `GET` and `DELETE` with `405` - there is no server→client stream and no session to delete.
 - **Stateless.** Every request carries its `_meta`; responses may come back as plain `application/json` (single-shot) or as an SSE response stream for that one request. `subscriptions/listen` is the one request that intentionally holds its stream open.

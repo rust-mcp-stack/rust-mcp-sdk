@@ -260,9 +260,12 @@
               "client",
               "http",
               "javascript",
+              "poem",
+              "rocket",
               "server",
               "stdio",
               "streamable-http",
+              "warp",
               "tools",
               "webmcp"
             ],

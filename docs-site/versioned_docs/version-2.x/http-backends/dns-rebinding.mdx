@@ -4,7 +4,7 @@ title: DNS Rebinding Protection
 description: Host and Origin header validation on MCP HTTP backends — DnsRebindingOptions, auto-derived allowlists, and production configuration
 ---
 
-A DNS-rebinding attack tricks a victim's browser into resolving an attacker's domain to a private address — typically `127.0.0.1` — letting a hostile web page talk to services that "only listen on localhost". Same-origin policy won't stop it, because after the rebind the browser thinks it is on the same origin. The MCP spec therefore tells servers to validate the `Host` and `Origin` headers, and both backends do this by default on protocol 2026-07-28.
+A DNS-rebinding attack tricks a victim's browser into resolving an attacker's domain to a private address — typically `127.0.0.1` — letting a hostile web page talk to services that "only listen on localhost". Same-origin policy won't stop it, because after the rebind the browser thinks it is on the same origin. The MCP spec therefore tells servers to validate the `Host` and `Origin` headers, and the adapters do this by default on protocol 2026-07-28.
 
 ## How it works
 

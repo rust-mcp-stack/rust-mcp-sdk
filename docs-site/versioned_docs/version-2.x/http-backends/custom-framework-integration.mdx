@@ -4,7 +4,7 @@ title: Custom HTTP Framework Integration
 description: Build an MCP backend for any Rust HTTP framework by bridging http-crate types to McpHttpHandler and McpAppState
 ---
 
-`rust-mcp-axum` and `rust-mcp-actix` are thin adapters. The protocol logic lives in `rust_mcp_sdk::mcp_http`, which speaks only the standard [`http`](https://crates.io/crates/http) crate types — `http::Request`, `http::Response`, `HeaderMap` — plus `bytes::Bytes` bodies. Any framework (Hyper 1.x, Warp, Rocket, Salvo, or a hand-rolled `TcpListener`) can host MCP by translating to and from those types.
+The Axum, Actix, Warp, Rocket, and Poem adapters are thin wrappers. Any framework The protocol logic lives in `rust_mcp_sdk::mcp_http`, which speaks only the standard [`http`](https://crates.io/crates/http) crate types — `http::Request`, `http::Response`, `HeaderMap` — plus `bytes::Bytes` bodies. (Hyper 1.x, Salvo, or a hand-rolled `TcpListener`) can host MCP by translating to and from those types.
 
 ## The two integration points
 

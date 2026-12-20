@@ -55,7 +55,7 @@ const REQUIRED_FILES: Record<string, string[]> = {
   webmcp: ['web/index.html', 'web/webmcp.js'],
 };
 
-const RUST_SDK_CRATES = ['rust-mcp-sdk', 'rust-mcp-axum', 'rust-mcp-actix'] as const;
+const RUST_SDK_CRATES = ['rust-mcp-sdk', 'rust-mcp-axum', 'rust-mcp-actix', 'rust-mcp-warp', 'rust-mcp-rocket', 'rust-mcp-poem'] as const;
 
 function listFiles(dir: string, base = dir): string[] {
   const out: string[] = [];
@@ -205,6 +205,9 @@ describe('recipe manifest and sources', () => {
       'rust-mcp-sdk': crateVersion('rust-mcp-sdk'),
       'rust-mcp-axum': crateVersion('rust-mcp-axum'),
       'rust-mcp-actix': crateVersion('rust-mcp-actix'),
+      'rust-mcp-warp': crateVersion('rust-mcp-warp'),
+      'rust-mcp-rocket': crateVersion('rust-mcp-rocket'),
+      'rust-mcp-poem': crateVersion('rust-mcp-poem'),
     };
     for (const recipe of rustRecipes()) {
       const toml = readCargoToml(recipe.id);

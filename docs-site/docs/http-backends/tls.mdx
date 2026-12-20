@@ -8,12 +8,15 @@ MCP over HTTP should run on TLS in production — and OAuth makes it mandatory: 
 
 ## In-process TLS
 
-Both backends serve HTTPS directly through rustls. Enable the feature, then set three options:
+The Axum, Actix, Warp, Rocket, and Poem adapters support HTTPS directly through rustls where enabled. Enable the feature, then set three options:
 
 ```toml
 rust-mcp-axum = { version = "2.0.0", features = ["ssl"] }
 # or
 rust-mcp-actix = { version = "2.0.0", features = ["ssl"] }
+rust-mcp-warp = { version = "0.1", features = ["ssl"] }
+rust-mcp-rocket = { version = "0.1", features = ["ssl"] }
+rust-mcp-poem = { version = "0.1", features = ["ssl"] }
 ```
 
 ```rust
@@ -33,7 +36,7 @@ AxumServerOptions {
 | `tls-no-provider` | feature exists — links `axum-server` without auto-installing a crypto provider; it does not unlock `enable_ssl`, which still needs `ssl` | not available |
 | `enable_ssl: true` **without** the feature | **panics at startup** — fails loud | silently binds plain HTTP — double-check your features |
 
-TLS is transport-only for the route map and request gates: mounting, status codes, and the middleware chain are the same whether you serve plain HTTP or HTTPS. One thing does change, though — both backends negotiate HTTP/2 through ALPN, and an h2 request carries its authority in the `:authority` pseudo-header instead of `Host`, which the [DNS-rebinding guard](/docs/http-backends/dns-rebinding) reads. Result: every `POST /mcp` is rejected with `403` and `{"code":-32015,"message":"Invalid Host header: [unknown] "}`, while `/health` keeps passing because it bypasses that check. Smoke-test TLS with `curl --http1.1`, or turn the guard off (`dns_rebinding_protection: false`) for a server you front with a proxy. For local experiments a self-signed certificate is enough (e.g. `mkcert mcp.localhost`); real deployments should use ACME or your cloud provider's certificate manager — which is exactly what the proxy option below automates for you.
+TLS is transport-only for the route map and request gates: mounting, status codes, and the middleware chain are the same whether you serve plain HTTP or HTTPS. One thing does change, though — the backends negotiate HTTP/2 through ALPN, and an h2 request carries its authority in the `:authority` pseudo-header instead of `Host`, which the [DNS-rebinding guard](/docs/http-backends/dns-rebinding) reads. Result: every `POST /mcp` is rejected with `403` and `{"code":-32015,"message":"Invalid Host header: [unknown] "}`, while `/health` keeps passing because it bypasses that check. Smoke-test TLS with `curl --http1.1`, or turn the guard off (`dns_rebinding_protection: false`) for a server you front with a proxy. For local experiments a self-signed certificate is enough (e.g. `mkcert mcp.localhost`); real deployments should use ACME or your cloud provider's certificate manager — which is exactly what the proxy option below automates for you.
 
 ## Reverse proxy (recommended for the public internet)
 

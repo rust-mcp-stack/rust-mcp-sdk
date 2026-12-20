@@ -103,7 +103,7 @@ let server = create_axum_server(
     },
 );
 server.start().await?;`,
-    notes: ['Exposes POST /mcp for protocol 2026-07-28.', 'Use rust-mcp-actix with create_actix_server for Actix-web.'],
+    notes: ['Exposes POST /mcp for protocol 2026-07-28.', 'For Actix, Warp, Rocket, or Poem use their rust-mcp-* adapter and create_*_server factory.'],
     recipe: 'http-axum',
   },
   axum_embed: {

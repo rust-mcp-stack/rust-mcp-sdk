@@ -1,10 +1,10 @@
 ---
 id: byo-server
 title: BYO Server (Bring Your Own Server)
-description: Mount MCP routes into an existing Axum or Actix-web app with mcp_routes and mcp_scope, McpMountOptions, and shared McpAppState
+description: Mount MCP routes into existing Axum, Actix-web, Warp, Rocket, or Poem apps with McpMountOptions and shared McpAppState
 ---
 
-You already run an Axum or Actix-web application; you want MCP on the same port and process instead of a second server. Both backends expose their route sets as plain builders you merge into your own app — the same functions the turnkey factories use internally.
+You already run a web application and want MCP on the same port and process instead of a second server. The adapters expose route builders you compose into your own app — Warp `mcp_filter`, Rocket `mcp_routes`, Poem `mcp_route`, Axum `mcp_routes`, and Actix `mcp_scope`.
 
 Three building blocks:
 
@@ -129,3 +129,29 @@ A guided walkthrough, including request testing, is in the [Embed MCP in Your Ex
 - [HTTP Mounting and Status Codes](/docs/http-backends/http-mounting)
 - [Custom Framework Integration](/docs/http-backends/custom-framework-integration)
 - [Embed MCP in Your Existing App](/docs/tutorials/embed-mcp-byo)
+
+
+## Warp, Rocket, and Poem
+
+Warp:
+
+```rust
+let app = existing_routes
+    .or(rust_mcp_warp::mcp_filter(state, http_handler, &mount_opts))
+    .unify();
+```
+
+Rocket:
+
+```rust
+let mut routes = rust_mcp_rocket::mcp_routes(state, http_handler, &mount_opts);
+routes.extend(rocket::routes![/* your routes */]);
+let app = rocket::build().mount("/", routes);
+```
+
+Poem:
+
+```rust
+let app = poem::Route::new()
+    .nest("/", rust_mcp_poem::mcp_route(state, http_handler, &mount_opts));
+```

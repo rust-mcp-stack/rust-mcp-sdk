@@ -59,7 +59,7 @@ rust-mcp-sdk = { version = "2.0.0", default-features = false, features = ["serve
 
 ## HTTP backends (optional)
 
-The core crate is transport-agnostic; the Streamable HTTP *server host* lives in one of two thin backend crates. Pick either - both expose the MCP endpoint at `http://127.0.0.1:8080/mcp` by default:
+The core crate is transport-agnostic; the Streamable HTTP *server host* lives in thin backend crates. Pick one - each exposes the MCP endpoint at `http://127.0.0.1:8080/mcp` by default:
 
 ```toml
 # Axum backend
@@ -67,9 +67,14 @@ rust-mcp-axum = "2.0.0"
 
 # ...or Actix-web backend
 rust-mcp-actix = "2.0.0"
+
+# ...or Warp / Rocket / Poem backends
+rust-mcp-warp = "0.1"
+rust-mcp-rocket = "0.1"
+rust-mcp-poem = "0.1"
 ```
 
-Both are pure additions - no features need to be toggled in `rust-mcp-sdk` itself. `rust-mcp-axum` additionally offers `ssl` and `tls-no-provider` features for TLS termination; `rust-mcp-actix` offers `ssl`. See [HTTP Backends](/docs/http-backends/overview) and [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http).
+These are pure additions - no features need to be toggled in `rust-mcp-sdk` itself. `rust-mcp-axum` additionally offers `ssl` and `tls-no-provider` features for TLS termination; `rust-mcp-actix`, `rust-mcp-warp`, `rust-mcp-rocket`, and `rust-mcp-poem` offer `ssl`. See [HTTP Backends](/docs/http-backends/overview) and [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http).
 
 ## Macros crate (optional)
 

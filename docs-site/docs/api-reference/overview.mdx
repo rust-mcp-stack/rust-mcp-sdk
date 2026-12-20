@@ -14,6 +14,9 @@ The generated API reference for every published crate lives on docs.rs. The 2.x 
 | `rust-mcp-extra` | [docs.rs/rust-mcp-extra](https://docs.rs/rust-mcp-extra/latest) | Keycloak/WorkOS/Scalekit providers, token verifiers, ID generators |
 | `rust-mcp-axum` | [docs.rs/rust-mcp-axum](https://docs.rs/rust-mcp-axum/latest) | Axum HTTP backend (`create_axum_server`, `mcp_routes`) |
 | `rust-mcp-actix` | [docs.rs/rust-mcp-actix](https://docs.rs/rust-mcp-actix/latest) | Actix-web backend (`create_actix_server`, `mcp_scope`) |
+| `rust-mcp-warp` | [docs.rs/rust-mcp-warp](https://docs.rs/rust-mcp-warp/latest) | Warp backend (`create_warp_server`, `mcp_filter`) |
+| `rust-mcp-rocket` | [docs.rs/rust-mcp-rocket](https://docs.rs/rust-mcp-rocket/latest) | Rocket backend (`create_rocket_server`, `mcp_routes`) |
+| `rust-mcp-poem` | [docs.rs/rust-mcp-poem](https://docs.rs/rust-mcp-poem/latest) | Poem backend (`create_poem_server`, `mcp_route`) |
 
 Message types come from `rust-mcp-schema` ([latest](https://docs.rs/rust-mcp-schema/latest)), now a standalone crate: `rust-mcp-sdk::schema` re-exports its `mcp_2026_07_28` module (plus `schema_utils`), so all wire types - `ServerDetails`, `ServerResult`, `RequestMetaObject`, error codes - are one import away.
 
