@@ -118,7 +118,7 @@ For CLI agents or any runtime without WebMCP, fetch the static assets directly:
 Add to your Cargo.toml:
 ```toml
 [dependencies]
-rust-mcp-sdk = "2.0.0"  # Check crates.io for the latest version
+rust-mcp-sdk = "2.2.0"  # Check crates.io for the latest version
 ```
 <!-- x-release-please-end -->
 
@@ -580,7 +580,7 @@ All features are enabled by default:
 
 ```toml
 [dependencies]
-rust-mcp-sdk = "2.0.0"
+rust-mcp-sdk = "2.2.0"
 ```
 <!-- x-release-please-end -->
 
@@ -590,7 +590,7 @@ rust-mcp-sdk = "2.0.0"
 
 ```toml
 [dependencies]
-rust-mcp-sdk = { version = "2.0.0", default-features = false, features = ["server", "macros", "stdio"] }
+rust-mcp-sdk = { version = "2.2.0", default-features = false, features = ["server", "macros", "stdio"] }
 ```
 <!-- x-release-please-end -->
 
@@ -600,7 +600,7 @@ rust-mcp-sdk = { version = "2.0.0", default-features = false, features = ["serve
 
 ```toml
 [dependencies]
-rust-mcp-sdk = { version = "2.0.0", default-features = false, features = ["client", "stdio"] }
+rust-mcp-sdk = { version = "2.2.0", default-features = false, features = ["client", "stdio"] }
 ```
 <!-- x-release-please-end -->
 

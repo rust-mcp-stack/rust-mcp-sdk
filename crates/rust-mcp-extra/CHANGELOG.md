@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-extra-v2.1.2...rust-mcp-extra-v2.2.0) (2026-12-20)
+
+
+### 🚀 Features
+
+* **adapters:** Add BYO mount helpers and Actix task-board examples ([#330](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/330)) ([1a7fb02](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/1a7fb02acca8d2c7074fde0839fa747b832f72c8))
+
 ## [2.1.2](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-extra-v2.1.1...rust-mcp-extra-v2.1.2) (2026-12-18)
 
 
