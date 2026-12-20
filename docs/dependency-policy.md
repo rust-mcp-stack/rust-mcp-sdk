@@ -38,6 +38,7 @@ Versioning follows [Cargo SemVer](https://doc.rust-lang.org/cargo/reference/semv
 | `rust-mcp-extra` | Own version |
 | `rust-mcp-axum` | Own version |
 | `rust-mcp-actix` | Own version |
+| `rust-mcp-warp` | Own version |
 
 Inter-crate version pins in the workspace root `Cargo.toml` are updated automatically by the release workflow.
 

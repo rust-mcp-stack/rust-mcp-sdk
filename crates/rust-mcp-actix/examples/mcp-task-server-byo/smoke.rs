@@ -15,7 +15,7 @@ struct TestClientHandler;
 impl ClientHandler for TestClientHandler {}
 
 #[tokio::test]
-async fn smoke_and_coexistence_test_byo_task_board() {
+async fn smoke_and_coexistence_test_byo_task_server() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
     let port = listener.local_addr().expect("local addr").port();
 
@@ -84,7 +84,7 @@ async fn smoke_and_coexistence_test_byo_task_board() {
 
     let client_details = ClientDetails {
         client_info: Implementation {
-            name: "task-board-byo-smoke-client".into(),
+            name: "mcp-task-server-byo-smoke-client".into(),
             version: "0.1.0".into(),
             title: None,
             description: None,

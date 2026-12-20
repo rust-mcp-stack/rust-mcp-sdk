@@ -40,7 +40,7 @@ impl From<TaskStatusArg> for TaskStatus {
 
 #[mcp_tool(
     name = "create_task",
-    description = "Create a new task on the in-memory task board."
+    description = "Create a new task on the in-memory task server."
 )]
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct CreateTask {
@@ -127,12 +127,11 @@ fn list_tool_result(tasks: &[Task]) -> Result<CallToolResult, CallToolError> {
 pub fn server_details() -> ServerDetails {
     ServerDetails {
         server_info: Implementation {
-            name: "task-board-actix-standalone".into(),
+            name: "mcp-task-server-warp-byo".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            title: Some("Team Task Board MCP Server (Actix Standalone)".into()),
+            title: Some("MCP Task Server (Warp BYO)".into()),
             description: Some(
-                "Standalone Actix Web MCP 2026-07-28 server with tools, resources, and prompts."
-                    .into(),
+                "Existing Warp app mounting MCP 2026-07-28 alongside /api/tasks.".into(),
             ),
             icons: vec![],
             website_url: Some("https://github.com/rust-mcp-stack/rust-mcp-sdk".into()),
@@ -148,8 +147,8 @@ pub fn server_details() -> ServerDetails {
         },
         meta: None,
         instructions: Some(
-            "Use create_task, update_task_status, and search_tasks to manage the in-memory board. \
-             Read taskboard://guide for usage details or taskboard://tasks/{id} for a single task."
+            "Use create_task, update_task_status, and search_tasks to manage the shared board. \
+             Changes are immediately visible at GET /api/tasks."
                 .into(),
         ),
     }
@@ -263,7 +262,7 @@ impl ServerHandler for TaskBoardHandler {
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ServerResult, RpcError> {
         if params.uri == GuideResource::resource_uri() {
-            let guide = "# Team Task Board Guide\n\
+            let guide = "# MCP Task Server Guide\n\
                          \n\
                          - `create_task`: add a task (title required)\n\
                          - `update_task_status`: set status to `open`, `in_progress`, or `done`\n\
