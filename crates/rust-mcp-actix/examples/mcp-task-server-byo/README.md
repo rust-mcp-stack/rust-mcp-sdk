@@ -12,7 +12,7 @@ Using `mcp_configure` instead of `mcp_scope` avoids wrapping routes in `web::sco
 ## Run
 
 ```bash
-HOST=127.0.0.1 PORT=8080 cargo run -p rust-mcp-actix --example task-board-byo
+HOST=127.0.0.1 PORT=8080 cargo run -p rust-mcp-actix --example mcp-task-server-byo
 ```
 
 Endpoints:
@@ -40,7 +40,7 @@ For `tools/call`, `resources/read`, and `prompts/get`, also pass `Mcp-Name: <nam
 ## Test
 
 ```bash
-cargo test -p rust-mcp-actix --example task-board-byo
+cargo test -p rust-mcp-actix --example mcp-task-server-byo
 ```
 
 ## Security note (DNS rebinding)

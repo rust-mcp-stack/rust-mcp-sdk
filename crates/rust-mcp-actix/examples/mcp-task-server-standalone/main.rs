@@ -41,7 +41,7 @@ async fn main() -> SdkResult<()> {
     // `DnsRebindingOptions::allowed_hosts`.
     let runtime = server.start_runtime().await?;
     tracing::info!(
-        "MCP task board listening on http://127.0.0.1:{port}/mcp (use HOST/PORT env vars to override)"
+        "MCP task server listening on http://127.0.0.1:{port}/mcp (use HOST/PORT env vars to override)"
     );
 
     tokio::signal::ctrl_c()

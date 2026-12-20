@@ -5,7 +5,7 @@ Standalone ("from scratch") reference server using `rust-mcp-actix` (`create_act
 ## Run
 
 ```bash
-HOST=127.0.0.1 PORT=8080 cargo run -p rust-mcp-actix --example task-board-standalone
+HOST=127.0.0.1 PORT=8080 cargo run -p rust-mcp-actix --example mcp-task-server-standalone
 ```
 
 Endpoints:
@@ -31,7 +31,7 @@ For targeted requests (`tools/call`, `resources/read`, `prompts/get`), also incl
 ## Test
 
 ```bash
-cargo test -p rust-mcp-actix --example task-board-standalone
+cargo test -p rust-mcp-actix --example mcp-task-server-standalone
 ```
 
 ## Security note (DNS rebinding)

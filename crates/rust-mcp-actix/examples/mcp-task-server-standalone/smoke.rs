@@ -19,7 +19,7 @@ fn pick_unused_port() -> u16 {
 }
 
 #[tokio::test]
-async fn smoke_test_standalone_task_board() {
+async fn smoke_test_standalone_task_server() {
     let port = pick_unused_port();
     let mcp_url = format!("http://127.0.0.1:{port}/mcp");
     let health_url = format!("http://127.0.0.1:{port}/health");
@@ -64,7 +64,7 @@ async fn smoke_test_standalone_task_board() {
 
     let client_details = ClientDetails {
         client_info: Implementation {
-            name: "task-board-smoke-client".into(),
+            name: "mcp-task-server-smoke-client".into(),
             version: "0.1.0".into(),
             title: None,
             description: None,

@@ -40,7 +40,7 @@ impl From<TaskStatusArg> for TaskStatus {
 
 #[mcp_tool(
     name = "create_task",
-    description = "Create a new task on the in-memory task board."
+    description = "Create a new task on the in-memory task server."
 )]
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct CreateTask {
@@ -127,9 +127,9 @@ fn list_tool_result(tasks: &[Task]) -> Result<CallToolResult, CallToolError> {
 pub fn server_details() -> ServerDetails {
     ServerDetails {
         server_info: Implementation {
-            name: "task-board-actix-byo".into(),
+            name: "mcp-task-server-actix-byo".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            title: Some("Team Task Board MCP Server (Actix BYO)".into()),
+            title: Some("MCP Task Server (Actix BYO)".into()),
             description: Some(
                 "Existing Actix Web app mounting MCP 2026-07-28 alongside /api/tasks.".into(),
             ),
@@ -262,7 +262,7 @@ impl ServerHandler for TaskBoardHandler {
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ServerResult, RpcError> {
         if params.uri == GuideResource::resource_uri() {
-            let guide = "# Team Task Board Guide\n\
+            let guide = "# MCP Task Server Guide\n\
                          \n\
                          - `create_task`: add a task (title required)\n\
                          - `update_task_status`: set status to `open`, `in_progress`, or `done`\n\
