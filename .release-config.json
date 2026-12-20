@@ -89,7 +89,7 @@
     },
     "crates/rust-mcp-sdk": {
       "release-type": "rust",
-      "release-as": "2.1.3",
+      "release-as": "",
       "draft": false,
       "prerelease": false,
       "changelogPath": "CHANGELOG.md",
