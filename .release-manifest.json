@@ -18,5 +18,6 @@
   "examples/auth/server-oauth-remote": "0.1.35",
   "crates/conformance-client": "0.1.9",
   "crates/conformance-server": "0.1.12",
-  "crates/rust-mcp-warp": "0.0.0"
+  "crates/rust-mcp-warp": "0.0.0",
+  "crates/rust-mcp-rocket": "0.0.0"
 }

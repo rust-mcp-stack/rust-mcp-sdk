@@ -89,7 +89,7 @@ For CLI agents or any runtime without WebMCP, fetch the static assets directly:
   - [mcp_prompt](#-mcp_prompt)
   - [mcp_icon](#-mcp_icon)
 - [Authentication](#authentication)
-- [HTTP Server Backends (Axum, Actix & Warp)](#http-server-backends-axum-actix--warp)
+- [HTTP Server Backends (Axum, Actix, Warp & Rocket)](#http-server-backends-axum-actix-warp--rocket)
 - [Cargo features](#cargo-features)
 - [Handler Traits](#handler-traits)
 - [Message Observer (Telemetry & Monitoring)](#message-observer-telemetry--monitoring)
@@ -208,7 +208,7 @@ async fn main() -> SdkResult<()> {
 }
 ```
 
-## HTTP Server Backends (Axum, Actix & Warp)
+## HTTP Server Backends (Axum, Actix, Warp & Rocket)
 
 Creating a Streamable HTTP MCP server in `rust-mcp-sdk` allows multiple clients to connect simultaneously with no additional setup. The setup is nearly identical to the stdio example , the only difference is which HTTP backend crate you install and which function you call to create the server.
 
@@ -300,6 +300,29 @@ async fn main() -> SdkResult<()> {
 }
 ```
 
+### Rocket Backend (`rust-mcp-rocket`)
+
+Add [`rust-mcp-rocket`](https://crates.io/crates/rust-mcp-rocket) to your dependencies and use `create_rocket_server()` with `RocketServerOptions`.
+
+```rust
+use rust_mcp_sdk::error::SdkResult;
+use rust_mcp_rocket::{create_rocket_server, RocketServerOptions};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let server_details = ServerDetails { /* ... */ };
+    let handler = HelloHandler::default().to_mcp_server_handler();
+
+    let server = create_rocket_server(
+        server_details,
+        handler,
+        RocketServerOptions::default(),
+    );
+    server.run().await?;
+    Ok(())
+}
+```
+
 ### BYO-server: Embed MCP in your Existing App
 
 All backends support a **BYO-server** (Bring Your Own Server) mode, letting you mount MCP endpoints onto a router or app you already control - no need to hand over the server lifecycle.
@@ -309,10 +332,11 @@ All backends support a **BYO-server** (Bring Your Own Server) mode, letting you 
 | Axum | `mcp_routes(state, &mount_opts, http_handler)` | [`rust-mcp-axum` README](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-axum/README.md) |
 | Actix-web | `mcp_scope(state, http_handler, &mount_opts)` | [`rust-mcp-actix` README](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-actix/README.md) |
 | Warp | `mcp_filter(state, http_handler, &mount_opts)` | [`rust-mcp-warp` README](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-warp/README.md) |
+| Rocket | `mcp_routes(state, http_handler, &mount_opts)` | [`rust-mcp-rocket` README](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-rocket/README.md) |
 
 ### Custom HTTP Framework Integrations
 
-The SDK is completely framework-agnostic. If you are using a different HTTP framework (like Rocket or Salvo), you can build a custom integration by adapting your framework's native Request/Response types to the SDK's core HTTP handling logic.
+The SDK is completely framework-agnostic. If you are using a different HTTP framework (like Salvo), you can build a custom integration by adapting your framework's native Request/Response types to the SDK's core HTTP handling logic.
 
 See the [Custom HTTP Framework Integration Guide](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/doc/custom-http-framework-integration.md) for architectural details.
 

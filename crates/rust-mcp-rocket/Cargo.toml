@@ -1,0 +1,40 @@
+[package]
+name = "rust-mcp-rocket"
+version = "0.1.0"
+authors = ["Ali Hashemi"]
+categories = ["web-programming", "asynchronous", "network-programming"]
+description = "Rocket integration for building MCP servers with rust-mcp-sdk"
+repository = "https://github.com/rust-mcp-stack/rust-mcp-sdk"
+documentation = "https://docs.rs/rust-mcp-rocket"
+keywords = ["mcp", "rocket", "server", "http", "rust-mcp-sdk"]
+license = "MIT"
+edition = "2021"
+rust-version = { workspace = true }
+
+[dependencies]
+rust-mcp-sdk = { workspace = true, features = ["server", "streamable-http"] }
+rocket = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "rt", "sync"] }
+futures = { workspace = true }
+bytes = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[features]
+default = ["sse", "auth"]
+sse = ["rust-mcp-sdk/sse"]
+auth = ["rust-mcp-sdk/auth"]
+ssl = ["rocket/tls"]
+
+[dev-dependencies]
+async-trait = { workspace = true }
+rust-mcp-sdk = { workspace = true, features = ["macros", "server", "streamable-http"] }
+serde = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time"] }
+tracing-subscriber = { workspace = true }
+
+[lints]
+workspace = true
