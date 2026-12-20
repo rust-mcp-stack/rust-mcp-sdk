@@ -43,7 +43,7 @@ impl From<TaskStatusArg> for TaskStatus {
     description = "Create a new task on the in-memory task board."
 )]
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-pub struct CreateTaskTool {
+pub struct CreateTask {
     /// Short, non-empty task title.
     pub title: String,
     /// Optional task details.
@@ -57,7 +57,7 @@ pub struct CreateTaskTool {
     description = "Update the status of an existing task by ID."
 )]
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-pub struct UpdateTaskStatusTool {
+pub struct UpdateTaskStatus {
     /// Task identifier (for example `task-1`).
     pub id: String,
     /// New status: `open`, `in_progress`, or `done`.
@@ -69,17 +69,14 @@ pub struct UpdateTaskStatusTool {
     description = "Search tasks by optional keyword and/or status filter."
 )]
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-pub struct SearchTasksTool {
+pub struct SearchTasks {
     /// Case-insensitive substring matched against title and description.
     pub query: Option<String>,
     /// Optional status filter: `open`, `in_progress`, or `done`.
     pub status: Option<TaskStatusArg>,
 }
 
-tool_box!(
-    TaskBoardTools,
-    [CreateTaskTool, UpdateTaskStatusTool, SearchTasksTool]
-);
+tool_box!(TaskBoardTools, [CreateTask, UpdateTaskStatus, SearchTasks]);
 
 #[mcp_resource(
     name = "taskboard-guide",
@@ -194,7 +191,7 @@ impl ServerHandler for TaskBoardHandler {
         let tool = TaskBoardTools::try_from(params).map_err(CallToolError::new)?;
 
         let result = match tool {
-            TaskBoardTools::CreateTaskTool(args) => {
+            TaskBoardTools::CreateTask(args) => {
                 let task = self
                     .store
                     .create(
@@ -206,7 +203,7 @@ impl ServerHandler for TaskBoardHandler {
                     .map_err(|e| CallToolError::from_message(e.to_string()))?;
                 json_tool_result(&task)?
             }
-            TaskBoardTools::UpdateTaskStatusTool(args) => {
+            TaskBoardTools::UpdateTaskStatus(args) => {
                 let task = self
                     .store
                     .update_status(&args.id, args.status.into())
@@ -214,7 +211,7 @@ impl ServerHandler for TaskBoardHandler {
                     .map_err(|e| CallToolError::from_message(e.to_string()))?;
                 json_tool_result(&task)?
             }
-            TaskBoardTools::SearchTasksTool(args) => {
+            TaskBoardTools::SearchTasks(args) => {
                 let tasks = self
                     .store
                     .search(args.query.as_deref(), args.status.map(Into::into))
