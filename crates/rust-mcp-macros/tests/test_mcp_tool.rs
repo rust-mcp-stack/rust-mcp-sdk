@@ -88,10 +88,13 @@ fn test_attributes() {
                 "minLength": 1,
                 "maxLength": 100
             },
-            // Emit JSON-Schema-canonical `["string", "null"]` type union,
-            // NOT the OpenAPI 3.0 `nullable: true` extension keyword.
+            // Emit single-type `anyOf` branches, NOT an array-valued `type`
+            // and NOT the OpenAPI 3.0 `nullable: true` extension keyword.
             "email": {
-                "type": ["string", "null"],
+                "anyOf": [
+                    { "type": "string" },
+                    { "type": "null" }
+                ],
                 "title": "User Email",
                 "format": "email",
                 "minLength": 5,
@@ -491,4 +494,53 @@ fn test_multi_line_description() {
 
     let expected = r#"{"type":"object","properties":{"x":{"description":"X-axis value for the data point.\nTypically represents a category, label, or timestamp.","type":"string"}},"required":["x"]}"#;
     assert_eq!(serde_json::to_string(&schema).unwrap(), expected);
+}
+
+/// End-to-end: a generated `Option<String>` property carrying `x-mcp-header`
+/// uses the nullable `anyOf` shape and is accepted by the SEP-2243 parser on
+/// both the server (`annotations_for_tool`) and client
+/// (`filter_and_register`) paths.
+#[test]
+fn optional_x_mcp_header_property_is_accepted() {
+    #[allow(unused)]
+    #[derive(JsonSchema)]
+    #[mcp_tool(name = "optional_header_tool", description = "optional header")]
+    struct OptionalHeaderTool {
+        message: String,
+        #[json_schema(x_mcp_header = "Region")]
+        region: Option<String>,
+    }
+
+    let tool: Tool = OptionalHeaderTool::tool();
+    let props = tool
+        .input_schema
+        .extra
+        .as_ref()
+        .unwrap()
+        .get("properties")
+        .unwrap()
+        .as_object()
+        .unwrap();
+    assert_eq!(
+        props.get("region").unwrap(),
+        &json!({
+            "anyOf": [ { "type": "string" }, { "type": "null" } ],
+            "x-mcp-header": "Region"
+        })
+    );
+
+    let headers = mcp_sdk::tool_param_headers::annotations_for_tool(&tool)
+        .expect("generated nullable x-mcp-header property must parse");
+    assert_eq!(headers.len(), 1);
+    assert_eq!(headers[0].param_name, "region");
+    assert_eq!(headers[0].http_header_name(), "Mcp-Param-Region");
+
+    let registry = mcp_sdk::tool_param_headers::new_tool_header_registry();
+    let mut tools = vec![tool];
+    mcp_sdk::tool_param_headers::filter_and_register(&mut tools, &registry);
+    assert_eq!(
+        tools.len(),
+        1,
+        "valid tool must stay in the client tool set"
+    );
 }

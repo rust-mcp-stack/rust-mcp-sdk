@@ -90,6 +90,30 @@ pub fn is_option(ty: &Type) -> bool {
     false
 }
 
+/// Return the `T` of a single-segment `Option<T>`.
+fn option_inner_type(ty: &Type) -> Option<&Type> {
+    let Type::Path(type_path) = ty else {
+        return None;
+    };
+    if type_path.path.segments.len() != 1 {
+        return None;
+    }
+    let segment = &type_path.path.segments[0];
+    if segment.ident != "Option" {
+        return None;
+    }
+    let PathArguments::AngleBracketed(args) = &segment.arguments else {
+        return None;
+    };
+    if args.args.len() != 1 {
+        return None;
+    }
+    match &args.args[0] {
+        GenericArgument::Type(inner_ty) => Some(inner_ty),
+        _ => None,
+    }
+}
+
 #[allow(unused)]
 // Check if a type is a Vec<T>
 pub fn is_vec(ty: &Type) -> bool {
@@ -308,7 +332,39 @@ pub fn type_to_json_schema(ty: &Type, attrs: &[Attribute]) -> proc_macro2::Token
                     if let PathArguments::AngleBracketed(args) = &segment.arguments {
                         if args.args.len() == 1 {
                             if let syn::GenericArgument::Type(inner_ty) = &args.args[0] {
-                                let inner_schema = type_to_json_schema(inner_ty, attrs);
+                                // `Option<Option<T>>` is still one nullable T: collapse
+                                // syntactic nesting so only a single `anyOf` wrapper is emitted.
+                                let mut base_ty = inner_ty;
+                                while let Some(stripped) = option_inner_type(base_ty) {
+                                    base_ty = stripped;
+                                }
+                                let base_is_vec = is_vec(base_ty);
+                                // Build the branch schema with `&[]`: field-level annotations go
+                                // on the wrapper once, not duplicated inside the non-null branch.
+                                // A hand-written inner schema with an array-valued `type` is kept
+                                // as-is inside the non-null branch; only derived shapes are
+                                // guaranteed to emit single-type schemas.
+                                let inner_schema = type_to_json_schema(base_ty, &[]);
+                                // For `Option<Vec<T>>`, length constraints map to `minItems` /
+                                // `maxItems` on the array branch just as they do for `Vec<T>`.
+                                let min_items_quote = if base_is_vec {
+                                    min_length.as_ref().map(|min| {
+                                        quote! {
+                                            inner_map.insert("minItems".to_string(), serde_json::Value::Number(serde_json::Number::from(#min)));
+                                        }
+                                    })
+                                } else {
+                                    None
+                                };
+                                let max_items_quote = if base_is_vec {
+                                    max_length.as_ref().map(|max| {
+                                        quote! {
+                                            inner_map.insert("maxItems".to_string(), serde_json::Value::Number(serde_json::Number::from(#max)));
+                                        }
+                                    })
+                                } else {
+                                    None
+                                };
                                 let format_quote = format.as_ref().map(|f| {
                                     quote! {
                                         map.insert("format".to_string(), serde_json::Value::String(#f.to_string()));
@@ -336,55 +392,57 @@ pub fn type_to_json_schema(ty: &Type, attrs: &[Attribute]) -> proc_macro2::Token
                                 });
                                 return quote! {
                                     {
-                                        let mut map = #inner_schema;
-                                        // "nullable" is an OpenAPI 3.0 keyword that JSON Schema
-                                        // (Draft 7 / 2020-12, which MCP references for inputSchema)
-                                        // does not define. A conforming validator ignores it rather
-                                        // than rejecting it, which is exactly the problem: it asserts
-                                        // nothing, so the field still rejects the `null` that serde
-                                        // accepts for Option<T>. Encode nullability canonically instead.
-                                        //
-                                        // Widening `type` works whenever the inner schema has one:
-                                        // scalars, a Vec ("array") and a nested struct ("object") all
-                                        // do, and their type-specific keywords assert only against
-                                        // their own type, so `null` stays valid beside them. A derived
-                                        // enum emits `oneOf`/`enum` with no top-level `type`; there,
-                                        // widening is impossible and would be wrong anyway, since
-                                        // keywords in one schema object are conjunctive and a sibling
-                                        // `enum` would keep rejecting `null`. Wrap those in `anyOf` so
-                                        // the inner assertions stay intact.
-                                        match map.get("type").cloned() {
-                                            Some(serde_json::Value::String(t)) if t != "null" => {
-                                                map.insert(
-                                                    "type".to_string(),
-                                                    serde_json::Value::Array(vec![
-                                                        serde_json::Value::String(t),
-                                                        serde_json::Value::String("null".to_string()),
-                                                    ]),
-                                                );
+                                        let mut inner_map = #inner_schema;
+                                        #min_items_quote
+                                        #max_items_quote
+                                        let inner = serde_json::Value::Object(inner_map);
+                                        // Reuse an existing nullable `anyOf` wrapper (for example a
+                                        // hand-written schema that already carries a null branch)
+                                        // instead of nesting a second wrapper around it.
+                                        let already_nullable = inner
+                                            .get("anyOf")
+                                            .and_then(|v| v.as_array())
+                                            .map(|branches| {
+                                                let is_null_branch = |b: &serde_json::Value| {
+                                                    b.as_object()
+                                                        .map(|o| {
+                                                            o.len() == 1
+                                                                && o.get("type").and_then(|t| t.as_str())
+                                                                    == Some("null")
+                                                        })
+                                                        .unwrap_or(false)
+                                                };
+                                                branches.len() >= 2
+                                                    && branches
+                                                        .iter()
+                                                        .filter(|b| is_null_branch(b))
+                                                        .count()
+                                                        == 1
+                                            })
+                                            .unwrap_or(false);
+                                        let mut map = if already_nullable {
+                                            match inner {
+                                                serde_json::Value::Object(map) => map,
+                                                _ => serde_json::Map::new(),
                                             }
-                                            Some(serde_json::Value::Array(mut arr)) => {
-                                                let null_v = serde_json::Value::String("null".to_string());
-                                                if !arr.iter().any(|v| v == &null_v) {
-                                                    arr.push(null_v);
-                                                    map.insert("type".to_string(), serde_json::Value::Array(arr));
-                                                }
-                                            }
-                                            _ => {
-                                                // No primitive `type` to extend — wrap in anyOf so the schema
-                                                // remains JSON-Schema-valid.
-                                                let inner = serde_json::Value::Object(map);
-                                                let mut wrapper = serde_json::Map::new();
-                                                wrapper.insert(
-                                                    "anyOf".to_string(),
-                                                    serde_json::Value::Array(vec![
-                                                        inner,
-                                                        serde_json::json!({ "type": "null" }),
-                                                    ]),
-                                                );
-                                                map = wrapper;
-                                            }
-                                        }
+                                        } else {
+                                            // Encode nullability as `anyOf` with single-type branches
+                                            // rather than widening `type` to an array (`["X", "null"]`).
+                                            // Both are valid JSON Schema, but array-valued `type` is
+                                            // rejected or mishandled by portability checkers (MCP
+                                            // Inspector) and single-`type` client dialects. The OpenAPI
+                                            // 3.0 `nullable` keyword is not an option either: JSON Schema
+                                            // ignores it, so it never actually permits null.
+                                            let mut wrapper = serde_json::Map::new();
+                                            wrapper.insert(
+                                                "anyOf".to_string(),
+                                                serde_json::Value::Array(vec![
+                                                    inner,
+                                                    serde_json::json!({ "type": "null" }),
+                                                ]),
+                                            );
+                                            wrapper
+                                        };
                                         #description_quote
                                         #title_quote
                                         #format_quote
@@ -805,16 +863,34 @@ mod tests {
 
     #[test]
     fn test_type_to_json_schema_option() {
-        // Emit JSON-Schema-canonical `["X", "null"]` type union, NOT the
-        // OpenAPI 3.0 `nullable: true` extension keyword.
+        // Emit portable single-type `anyOf` branches, NOT a type array and NOT
+        // the OpenAPI 3.0 `nullable: true` extension keyword.
         let ty: Type = parse_quote!(Option<i32>);
         let attrs: Vec<Attribute> = vec![];
         let tokens = type_to_json_schema(&ty, &attrs);
-        let output = tokens.to_string();
+        let output = render(tokens);
         // Must NOT emit the OpenAPI extension.
         assert!(!output.contains("\"nullable\""));
-        // Must emit a `null` member that the type-union branch will append.
+        assert!(output.contains("\"anyOf\""));
         assert!(output.contains("\"null\""));
+        // Must not widen `type` to an array.
+        assert!(!output.contains("serde_json::Value::Array(vec![serde_json::Value::String"));
+    }
+
+    #[test]
+    fn test_option_nested_flattens_to_single_wrapper() {
+        let ty: Type = parse_quote!(Option<Option<String>>);
+        let tokens = type_to_json_schema(&ty, &[]);
+        let output = render(tokens);
+        assert_eq!(
+            output
+                .matches("serde_json::json!({\"type\":\"null\"})")
+                .count(),
+            1,
+            "Option<Option<T>> must emit a single null branch (got: {output})"
+        );
+        assert!(output.contains("\"anyOf\""));
+        assert!(!output.contains("\"nullable\""));
     }
 
     #[test]
@@ -1029,7 +1105,7 @@ mod tests {
 
     #[test]
     fn test_json_schema_option_of_number() {
-        // Emit JSON-Schema-canonical `["integer", "null"]` type union, NOT
+        // Emit portable single-type `anyOf` branches, NOT a type array and NOT
         // the OpenAPI 3.0 `nullable: true` extension keyword.
         let ty: syn::Type = parse_quote!(Option<u64>);
         let tokens = type_to_json_schema(&ty, &[]);
@@ -1039,11 +1115,15 @@ mod tests {
             !output.contains("\"nullable\""),
             "must not emit OpenAPI 3.0 nullable keyword (got: {output})"
         );
-        // Must produce code that constructs the union — both "integer" and
-        // "null" string literals appear in the emitted token stream.
+        // Must produce code that constructs the `anyOf` wrapper with the inner
+        // type and a null branch.
         assert!(
             output.contains("\"integer\""),
             "expected inner type string literal in emitted tokens (got: {output})"
+        );
+        assert!(
+            output.contains("\"anyOf\""),
+            "expected anyOf wrapper in emitted tokens (got: {output})"
         );
         assert!(
             output.contains("\"null\""),

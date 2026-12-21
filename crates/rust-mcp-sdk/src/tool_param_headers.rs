@@ -86,6 +86,84 @@ fn is_valid_header_name(name: &str) -> bool {
             .all(|c| matches!(c as u32, 0x21..=0x7E) && c != ':')
 }
 
+/// Primitive types allowed for `x-mcp-header` parameters by SEP-2243
+/// (`number` is excluded).
+fn is_header_primitive_type(ty: &str) -> bool {
+    matches!(ty, "string" | "integer" | "boolean")
+}
+
+/// Resolve whether a property schema describes a single allowed primitive
+/// type, accepting both the current nullable `anyOf` encoding
+/// (`{"anyOf": [{"type": "string"}, {"type": "null"}]}`) and the legacy
+/// nullable type-union encoding (`{"type": ["string", "null"]}`).
+///
+/// Multi-type branches/unions, nested combinators, and non-primitive types are
+/// rejected: a parameter carrying `x-mcp-header` must have one unambiguous
+/// primitive value.
+fn property_allows_header_primitive(prop: &serde_json::Map<String, serde_json::Value>) -> bool {
+    // A schema carrying both forms is ambiguous; our derive never emits both.
+    if prop.contains_key("type") && prop.contains_key("anyOf") {
+        return false;
+    }
+
+    if let Some(ty) = prop.get("type") {
+        // Legacy shape: a scalar type or a type union such as ["string", "null"].
+        if let Some(name) = ty.as_str() {
+            return is_header_primitive_type(name);
+        }
+        let Some(members) = ty.as_array() else {
+            return false;
+        };
+        let mut non_null: Option<&str> = None;
+        for member in members {
+            let Some(name) = member.as_str() else {
+                return false;
+            };
+            if name == "null" {
+                continue;
+            }
+            if non_null.is_some() || !is_header_primitive_type(name) {
+                return false;
+            }
+            non_null = Some(name);
+        }
+        return non_null.is_some();
+    }
+
+    // Current shape: `anyOf` with exactly one non-null branch whose scalar
+    // `type` is an allowed primitive; every other branch must be a null branch.
+    let Some(branches) = prop.get("anyOf").and_then(|v| v.as_array()) else {
+        return false;
+    };
+    if branches.is_empty() {
+        return false;
+    }
+    let mut non_null_type: Option<&str> = None;
+    for branch in branches {
+        let Some(branch_obj) = branch.as_object() else {
+            return false;
+        };
+        // Reject nested combinators: not a single unambiguous primitive.
+        if ["anyOf", "oneOf", "allOf"]
+            .iter()
+            .any(|key| branch_obj.contains_key(*key))
+        {
+            return false;
+        }
+        let Some(branch_ty) = branch_obj.get("type").and_then(|t| t.as_str()) else {
+            return false;
+        };
+        if branch_ty == "null" {
+            continue;
+        }
+        if !is_header_primitive_type(branch_ty) || non_null_type.is_some() {
+            return false;
+        }
+        non_null_type = Some(branch_ty);
+    }
+    non_null_type.is_some()
+}
+
 /// Extract and validate the `x-mcp-header` annotations of a single tool.
 fn parse_annotations(tool: &Tool) -> AnnotationParse {
     let Some(extra) = &tool.input_schema.extra else {
@@ -115,11 +193,7 @@ fn parse_annotations(tool: &Tool) -> AnnotationParse {
         }
 
         // SEP-2243 allows only these primitive types.
-        let primitive = matches!(
-            prop_obj.get("type").and_then(|t| t.as_str()),
-            Some("string") | Some("integer") | Some("boolean")
-        );
-        if !primitive {
+        if !property_allows_header_primitive(prop_obj) {
             return AnnotationParse::Invalid;
         }
 
@@ -392,6 +466,155 @@ mod tests {
             }));
             assert!(parse(&tool).is_none(), "type {bad} must be invalid");
         }
+    }
+
+    #[test]
+    fn nullable_anyof_primitives_are_valid() {
+        for (ty, header) in [
+            ("string", "StringHeader"),
+            ("integer", "IntegerHeader"),
+            ("boolean", "BooleanHeader"),
+        ] {
+            let tool = tool_with_properties(json!({
+                "p": {
+                    "anyOf": [ { "type": ty }, { "type": "null" } ],
+                    "x-mcp-header": header
+                }
+            }));
+            let headers = parse(&tool).expect("nullable primitive anyOf must be valid");
+            assert_eq!(headers.len(), 1);
+            assert_eq!(headers[0].param_name, "p");
+            assert_eq!(headers[0].header_name, header);
+        }
+    }
+
+    #[test]
+    fn nullable_anyof_allows_sibling_metadata_and_extra_null_branches() {
+        let tool = tool_with_properties(json!({
+            "region": {
+                "anyOf": [
+                    { "type": "string" },
+                    { "type": "null" },
+                    { "type": "null" }
+                ],
+                "title": "Region",
+                "description": "Deployment region",
+                "minLength": 2,
+                "x-mcp-header": "Region"
+            },
+            "count": {
+                "anyOf": [ { "type": "integer" } ],
+                "x-mcp-header": "Count"
+            }
+        }));
+        let headers = parse(&tool).expect("valid nullable and single-branch anyOf");
+        assert_eq!(headers.len(), 2);
+        assert!(headers
+            .iter()
+            .any(|h| h.param_name == "region" && h.header_name == "Region"));
+        assert!(headers
+            .iter()
+            .any(|h| h.param_name == "count" && h.header_name == "Count"));
+    }
+
+    #[test]
+    fn legacy_nullable_type_union_is_valid() {
+        for ty in [
+            json!(["string", "null"]),
+            json!(["null", "string"]),
+            json!(["integer", "null"]),
+            json!(["boolean", "null"]),
+            json!(["string", "null", "null"]),
+            json!(["string"]),
+        ] {
+            let tool = tool_with_properties(json!({
+                "p": { "type": ty, "x-mcp-header": "P" }
+            }));
+            assert!(parse(&tool).is_some(), "legacy type {ty} must be valid");
+        }
+    }
+
+    #[test]
+    fn invalid_type_unions_are_rejected() {
+        for ty in [
+            json!(["string", "integer"]),
+            json!(["string", "number", "null"]),
+            json!(["string", "string"]),
+            json!(["object", "null"]),
+            json!(["array", "null"]),
+            json!(["null"]),
+            json!([]),
+            json!([null]),
+            json!([1]),
+            json!({}),
+        ] {
+            let tool = tool_with_properties(json!({
+                "p": { "type": ty, "x-mcp-header": "P" }
+            }));
+            assert!(parse(&tool).is_none(), "type {ty} must be invalid");
+        }
+    }
+
+    #[test]
+    fn invalid_anyof_shapes_are_rejected() {
+        let invalid_props = [
+            json!({ "anyOf": [ { "type": "string" }, { "type": "integer" } ], "x-mcp-header": "X" }),
+            json!({ "anyOf": [ { "type": "string" }, { "type": "number" } ], "x-mcp-header": "X" }),
+            json!({ "anyOf": [ { "type": "object" }, { "type": "null" } ], "x-mcp-header": "X" }),
+            json!({ "anyOf": [ { "type": "array" }, { "type": "null" } ], "x-mcp-header": "X" }),
+            json!({ "anyOf": [ { "type": "null" } ], "x-mcp-header": "X" }),
+            json!({ "anyOf": [], "x-mcp-header": "X" }),
+            json!({ "anyOf": [ { "type": "string" }, { "type": "string" } ], "x-mcp-header": "X" }),
+            json!({ "anyOf": [ { "anyOf": [ { "type": "string" } ] }, { "type": "null" } ], "x-mcp-header": "X" }),
+            json!({ "anyOf": [ { "oneOf": [ { "type": "string" } ] }, { "type": "null" } ], "x-mcp-header": "X" }),
+            json!({ "anyOf": [ { "allOf": [ { "type": "string" } ] }, { "type": "null" } ], "x-mcp-header": "X" }),
+            json!({ "anyOf": [ { "enum": ["a"] }, { "type": "null" } ], "x-mcp-header": "X" }),
+            json!({ "anyOf": [ true, { "type": "null" } ], "x-mcp-header": "X" }),
+            json!({ "anyOf": "string", "x-mcp-header": "X" }),
+            json!({ "type": "string", "anyOf": [ { "type": "integer" }, { "type": "null" } ], "x-mcp-header": "X" }),
+            json!({ "type": "object", "anyOf": [ { "type": "string" }, { "type": "null" } ], "x-mcp-header": "X" }),
+        ];
+        for prop in invalid_props {
+            let tool = tool_with_properties(json!({ "p": prop }));
+            assert!(parse(&tool).is_none(), "property {prop} must be invalid");
+        }
+    }
+
+    #[test]
+    fn nullable_anyof_annotations_register_and_mirror_values() {
+        let registry = new_tool_header_registry();
+        let mut tools = vec![tool_with_properties(json!({
+            "region": {
+                "anyOf": [ { "type": "string" }, { "type": "null" } ],
+                "x-mcp-header": "Region"
+            }
+        }))];
+        tools[0].name = "nullable_tool".into();
+
+        filter_and_register(&mut tools, &registry);
+        assert_eq!(tools.len(), 1, "valid nullable tool must not be excluded");
+
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "nullable_tool", "arguments": { "region": "eu-west-1" } }
+        })
+        .to_string();
+        let headers = request_header_provider(&payload, &registry).expect("headers expected");
+        assert_eq!(headers.get("mcp-param-region").unwrap(), "eu-west-1");
+
+        let null_payload = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "nullable_tool", "arguments": { "region": null } }
+        })
+        .to_string();
+        assert!(
+            request_header_provider(&null_payload, &registry).is_none(),
+            "null annotated parameter must not produce a header"
+        );
     }
 
     #[test]
