@@ -54,19 +54,10 @@ fn assert_no_array_type(value: &Value) {
     }
 }
 
-/// The `Option<T>` null encoding, asserted on the raw emitted schema.
-///
-/// This pins the schema a tool's `inputSchema` carries. Nullability must use
-/// single-type `anyOf` branches, not an array-valued `type` (which portability
-/// checkers such as MCP Inspector reject or warn about). The elicit form test is
-/// deliberately not a substitute: that path projects the wrapper back to a scalar
-/// before its assertions, so it cannot see whether the wrapper was applied at all.
-///
-/// The whole schema is compared by equality rather than field by field. Keywords in
-/// one schema object are conjunctive, so a stray sibling assertion — an `enum` beside
-/// a wrapper, or a top-level `oneOf` beside the `anyOf` wrapper — makes `null` invalid
-/// again while every targeted assertion still passes. Only exact equality rules that
-/// out.
+/// Pins the raw `Option<T>` schema a tool's `inputSchema` carries: single-type
+/// `anyOf` branches, not array-valued `type`. Compared by equality because JSON
+/// Schema keywords are conjunctive — a stray sibling can reject `null` while
+/// targeted assertions still pass.
 #[test]
 fn test_option_null_encoding_per_inner_shape() {
     #[allow(unused)]
@@ -184,10 +175,8 @@ impl MultiType {
     }
 }
 
-/// Pins the custom multi-type inner schema behavior: the derive only layers
-/// nullability around the author's schema and does not rewrite an array-valued
-/// `type` inside the non-null branch. Derived types never emit type arrays, but
-/// hand-written multi-type schemas remain the author's responsibility.
+/// Custom multi-type schemas keep their array `type` inside the branch; derived
+/// types never emit type arrays.
 #[test]
 fn test_option_wraps_custom_array_type_schema_in_anyof() {
     #[allow(unused)]
@@ -220,7 +209,6 @@ fn test_option_annotations_stay_on_wrapper_once() {
     #[allow(unused)]
     #[derive(JsonSchema)]
     struct Holder {
-        /// Email address.
         #[json_schema(
             title = "Email",
             description = "The email address",

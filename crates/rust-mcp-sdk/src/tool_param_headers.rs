@@ -86,28 +86,21 @@ fn is_valid_header_name(name: &str) -> bool {
             .all(|c| matches!(c as u32, 0x21..=0x7E) && c != ':')
 }
 
-/// Primitive types allowed for `x-mcp-header` parameters by SEP-2243
-/// (`number` is excluded).
+/// Primitive types allowed for `x-mcp-header` parameters by SEP-2243.
 fn is_header_primitive_type(ty: &str) -> bool {
     matches!(ty, "string" | "integer" | "boolean")
 }
 
-/// Resolve whether a property schema describes a single allowed primitive
-/// type, accepting both the current nullable `anyOf` encoding
-/// (`{"anyOf": [{"type": "string"}, {"type": "null"}]}`) and the legacy
-/// nullable type-union encoding (`{"type": ["string", "null"]}`).
-///
-/// Multi-type branches/unions, nested combinators, and non-primitive types are
-/// rejected: a parameter carrying `x-mcp-header` must have one unambiguous
-/// primitive value.
+/// True when a property resolves to one allowed primitive, accepting nullable
+/// `anyOf` and legacy nullable `type` unions. Multi-type and nested combinator
+/// shapes are rejected.
 fn property_allows_header_primitive(prop: &serde_json::Map<String, serde_json::Value>) -> bool {
-    // A schema carrying both forms is ambiguous; our derive never emits both.
     if prop.contains_key("type") && prop.contains_key("anyOf") {
         return false;
     }
 
     if let Some(ty) = prop.get("type") {
-        // Legacy shape: a scalar type or a type union such as ["string", "null"].
+        // Scalar type or legacy nullable union such as ["string", "null"].
         if let Some(name) = ty.as_str() {
             return is_header_primitive_type(name);
         }
@@ -130,8 +123,7 @@ fn property_allows_header_primitive(prop: &serde_json::Map<String, serde_json::V
         return non_null.is_some();
     }
 
-    // Current shape: `anyOf` with exactly one non-null branch whose scalar
-    // `type` is an allowed primitive; every other branch must be a null branch.
+    // Nullable `anyOf`: exactly one non-null primitive branch, the rest null.
     let Some(branches) = prop.get("anyOf").and_then(|v| v.as_array()) else {
         return false;
     };
@@ -143,7 +135,6 @@ fn property_allows_header_primitive(prop: &serde_json::Map<String, serde_json::V
         let Some(branch_obj) = branch.as_object() else {
             return false;
         };
-        // Reject nested combinators: not a single unambiguous primitive.
         if ["anyOf", "oneOf", "allOf"]
             .iter()
             .any(|key| branch_obj.contains_key(*key))

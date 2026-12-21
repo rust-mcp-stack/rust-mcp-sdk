@@ -332,21 +332,15 @@ pub fn type_to_json_schema(ty: &Type, attrs: &[Attribute]) -> proc_macro2::Token
                     if let PathArguments::AngleBracketed(args) = &segment.arguments {
                         if args.args.len() == 1 {
                             if let syn::GenericArgument::Type(inner_ty) = &args.args[0] {
-                                // `Option<Option<T>>` is still one nullable T: collapse
-                                // syntactic nesting so only a single `anyOf` wrapper is emitted.
+                                // Option<Option<T>> is still one nullable T.
                                 let mut base_ty = inner_ty;
                                 while let Some(stripped) = option_inner_type(base_ty) {
                                     base_ty = stripped;
                                 }
                                 let base_is_vec = is_vec(base_ty);
-                                // Build the branch schema with `&[]`: field-level annotations go
-                                // on the wrapper once, not duplicated inside the non-null branch.
-                                // A hand-written inner schema with an array-valued `type` is kept
-                                // as-is inside the non-null branch; only derived shapes are
-                                // guaranteed to emit single-type schemas.
+                                // Annotations go on the wrapper, not inside the branch.
                                 let inner_schema = type_to_json_schema(base_ty, &[]);
-                                // For `Option<Vec<T>>`, length constraints map to `minItems` /
-                                // `maxItems` on the array branch just as they do for `Vec<T>`.
+                                // Vec length constraints belong on the array branch.
                                 let min_items_quote = if base_is_vec {
                                     min_length.as_ref().map(|min| {
                                         quote! {
@@ -396,9 +390,7 @@ pub fn type_to_json_schema(ty: &Type, attrs: &[Attribute]) -> proc_macro2::Token
                                         #min_items_quote
                                         #max_items_quote
                                         let inner = serde_json::Value::Object(inner_map);
-                                        // Reuse an existing nullable `anyOf` wrapper (for example a
-                                        // hand-written schema that already carries a null branch)
-                                        // instead of nesting a second wrapper around it.
+                                        // Reuse an existing nullable wrapper instead of nesting another.
                                         let already_nullable = inner
                                             .get("anyOf")
                                             .and_then(|v| v.as_array())
@@ -426,13 +418,9 @@ pub fn type_to_json_schema(ty: &Type, attrs: &[Attribute]) -> proc_macro2::Token
                                                 _ => serde_json::Map::new(),
                                             }
                                         } else {
-                                            // Encode nullability as `anyOf` with single-type branches
-                                            // rather than widening `type` to an array (`["X", "null"]`).
-                                            // Both are valid JSON Schema, but array-valued `type` is
-                                            // rejected or mishandled by portability checkers (MCP
-                                            // Inspector) and single-`type` client dialects. The OpenAPI
-                                            // 3.0 `nullable` keyword is not an option either: JSON Schema
-                                            // ignores it, so it never actually permits null.
+                                            // Single-type `anyOf` branches are portable; array-valued
+                                            // `type` trips checkers (MCP Inspector) and single-`type`
+                                            // client dialects. `nullable` is ignored by JSON Schema.
                                             let mut wrapper = serde_json::Map::new();
                                             wrapper.insert(
                                                 "anyOf".to_string(),

@@ -168,27 +168,14 @@ pub fn generate_form_schema(
 ) -> proc_macro2::TokenStream {
     quote! {
         {
-            // Companion to the `Option<T>` schema emission: an optional field's
-            // schema is `{"anyOf": [<inner>, {"type": "null"}], ...metadata}`.
-            //
-            // An elicit form schema is deliberately restricted to primitive
-            // definitions whose `type` is a single scalar, so
-            // `PrimitiveSchemaDefinition::TryFrom` resolves it via `.as_str()`.
-            // That yields `None` for an `anyOf` wrapper (and for the legacy
-            // `{"type": ["X", "null"]}` union), the conversion fails, and the
-            // `filter_map` below drops the property.
-            //
-            // Project the nullable schema back to its non-null primitive for
-            // this path only. Note which schema is which: this builds the elicit
-            // `requestedSchema`, so an elicitation client receives the projected
-            // scalar. The tool `inputSchema` keeps the `anyOf` wrapper.
+            // Form properties only accept scalar `type`, and
+            // `PrimitiveSchemaDefinition::TryFrom` ignores `anyOf`. Project
+            // nullable wrappers back to the non-null primitive for the elicit
+            // `requestedSchema`; the tool `inputSchema` keeps the wrapper.
             fn __mcp_project_nullable_schema(
                 obj: &serde_json::Map<String, serde_json::Value>,
             ) -> serde_json::Map<String, serde_json::Value> {
-                // New shape: `anyOf` with exactly one non-null object branch
-                // and at least one exact `{"type": "null"}` branch. Project to
-                // the non-null branch and merge outer metadata (description,
-                // title, default, ...) so form definitions keep it.
+                // anyOf wrapper: keep the single non-null branch and outer metadata.
                 if let Some(branches) = obj.get("anyOf").and_then(|v| v.as_array()) {
                     let is_null_branch = |b: &serde_json::Value| {
                         b.as_object()
@@ -214,15 +201,11 @@ pub fn generate_form_schema(
                         return out;
                     }
                 }
-                // Legacy shape: exact `[T, "null"]` type union emitted by older
-                // macros (and hand-written schemas). Keep collapsing it.
+                // Legacy `[T, "null"]` union emitted by older macros.
                 let mut out = obj.clone();
                 if let Some(serde_json::Value::Array(arr)) = out.get("type").cloned() {
-                    // Collapse only the exact `[T, "null"]` union. A `type`
-                    // union is order-independent and may legitimately carry
-                    // several non-null members; picking one of those would
-                    // silently change the schema's meaning. Anything else is
-                    // left untouched so the conversion below rejects it.
+                    // Only collapse the exact two-member union; multi-type unions
+                    // stay untouched so the conversion below rejects them.
                     let null_count = arr.iter().filter(|v| v.as_str() == Some("null")).count();
                     let non_null: Vec<&str> = arr
                         .iter()

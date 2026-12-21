@@ -428,19 +428,13 @@ fn readme_example_elicitation_url() {
     assert_eq!(user.email.unwrap(), "alice@Borderland.com");
 }
 
-/// Regression guard for the `Option<T>` nullable `anyOf` encoding.
+/// Regression guard for `Option<T>` form projection.
 ///
-/// `Option<T>` fields emit `{"anyOf": [<inner>, {"type": "null"}]}`.
-/// `PrimitiveSchemaDefinition::TryFrom` resolves a schema's type via `.as_str()`, which
-/// yields `None` for an `anyOf` wrapper; the conversion then fails and
-/// `generate_form_schema` silently drops the field. The generator compensates by projecting
-/// the wrapper back to its non-null primitive for the form path only. Without that step
-/// every optional field disappears from the elicit form, so assert each one still survives.
-///
-/// Only primitive inner types are covered: `Vec<T>` maps to an array schema, which
-/// `PrimitiveSchemaDefinition` accepts solely as a multi-select enum (`items` carrying
-/// `enum`/`anyOf`), so a plain `Option<Vec<String>>` is dropped here for reasons unrelated
-/// to nullable-schema handling.
+/// Derived optional fields use `{"anyOf": [<inner>, {"type": "null"}]}`.
+/// `PrimitiveSchemaDefinition::TryFrom` only reads scalar `type`, so without
+/// projection every optional field is dropped from `requestedSchema`.
+/// `Option<Vec<String>>` is excluded: plain arrays are dropped by
+/// `PrimitiveSchemaDefinition` for unrelated reasons.
 #[test]
 fn test_optional_fields_survive_form_schema_conversion() {
     #[derive(Debug, Clone, JsonSchema)]
@@ -505,9 +499,8 @@ fn test_optional_fields_survive_form_schema_conversion() {
     }
 }
 
-/// The raw derived schema must be an `anyOf` wrapper (not a scalar `type`), and
-/// the form generator must project it to the right primitive while preserving
-/// outer metadata on the projected definition.
+/// Optional fields are `anyOf` in the raw schema but project to the right
+/// primitive with outer metadata preserved.
 #[test]
 fn test_optional_field_is_anyof_and_projects_with_metadata() {
     #[allow(unused)]

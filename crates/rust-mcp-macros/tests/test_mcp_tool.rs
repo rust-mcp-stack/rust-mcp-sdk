@@ -496,10 +496,8 @@ fn test_multi_line_description() {
     assert_eq!(serde_json::to_string(&schema).unwrap(), expected);
 }
 
-/// End-to-end: a generated `Option<String>` property carrying `x-mcp-header`
-/// uses the nullable `anyOf` shape and is accepted by the SEP-2243 parser on
-/// both the server (`annotations_for_tool`) and client
-/// (`filter_and_register`) paths.
+/// Generated `Option<String>` + `x-mcp-header` is accepted by the SEP-2243
+/// parser on both server and client paths.
 #[test]
 fn optional_x_mcp_header_property_is_accepted() {
     #[allow(unused)]
