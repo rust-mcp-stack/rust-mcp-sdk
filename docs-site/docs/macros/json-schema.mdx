@@ -33,7 +33,7 @@ let schema = User::json_schema(); // {"type":"object","properties":{...},"requir
 | `f32`/`f64` | `"type": "number"` |
 | `bool` | `"type": "boolean"` |
 | `Vec<T>` | `"type": "array"` with `items` (`min_length`/`max_length` become `minItems`/`maxItems`) |
-| `Option<T>` | type union `"type": ["X", "null"]` - the JSON-Schema-canonical encoding. For schemas without a plain `type` (derived enums), the inner schema is wrapped in `anyOf: [inner, {"type":"null"}]` |
+| `Option<T>` | nullable wrapper `"anyOf": [<T schema>, {"type": "null"}]` with single-type branches for portability (MCP Inspector, Gemini). Field annotations stay beside `anyOf` on the wrapper; `Option<Option<T>>` flattens to one wrapper; a hand-written inner array `type` is kept as-is inside the non-null branch |
 | struct (must also derive `JsonSchema`) | inlined `"type": "object"` with `properties`/`required` |
 | `serde_json::Value` / unrecognised types | empty schema `{}` (accepts anything) |
 

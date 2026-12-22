@@ -428,19 +428,13 @@ fn readme_example_elicitation_url() {
     assert_eq!(user.email.unwrap(), "alice@Borderland.com");
 }
 
-/// Regression guard for the `Option<T>` type-union encoding.
+/// Regression guard for `Option<T>` form projection.
 ///
-/// `Option<T>` fields emit the JSON-Schema-canonical union `{"type": ["X", "null"]}`.
-/// `PrimitiveSchemaDefinition::TryFrom` resolves a schema's type via `.as_str()`, which
-/// yields `None` for an array-valued `type`; the conversion then fails and
-/// `generate_form_schema` silently drops the field. The generator compensates by collapsing
-/// the union back to its non-null primitive for the form path only. Without that step every
-/// optional field disappears from the elicit form, so assert each one still survives.
-///
-/// Only primitive inner types are covered: `Vec<T>` maps to an array schema, which
-/// `PrimitiveSchemaDefinition` accepts solely as a multi-select enum (`items` carrying
-/// `enum`/`anyOf`), so a plain `Option<Vec<String>>` is dropped here for reasons unrelated
-/// to null-union handling.
+/// Derived optional fields use `{"anyOf": [<inner>, {"type": "null"}]}`.
+/// `PrimitiveSchemaDefinition::TryFrom` only reads scalar `type`, so without
+/// projection every optional field is dropped from `requestedSchema`.
+/// `Option<Vec<String>>` is excluded: plain arrays are dropped by
+/// `PrimitiveSchemaDefinition` for unrelated reasons.
 #[test]
 fn test_optional_fields_survive_form_schema_conversion() {
     #[derive(Debug, Clone, JsonSchema)]
@@ -459,7 +453,7 @@ fn test_optional_fields_survive_form_schema_conversion() {
             for field in ["name", "nickname", "age", "visits", "subscribed"] {
                 assert!(
                     properties.contains_key(field),
-                    "`{field}` is missing from the form properties: the Option<T> type union was not collapsed back to its primitive"
+                    "`{field}` is missing from the form properties: the Option<T> anyOf wrapper was not projected back to its primitive"
                 );
             }
 
@@ -498,8 +492,58 @@ fn test_optional_fields_survive_form_schema_conversion() {
                 properties.get("subscribed")
             );
 
-            // Optionality stays encoded by `required`, not by the null union.
+            // Optionality stays encoded by `required`, not by the nullable wrapper.
             assert_eq!(form.requested_schema.required, vec!["name"]);
+        }
+        _ => panic!("Expected FormParams"),
+    }
+}
+
+/// Optional fields are `anyOf` in the raw schema but project to the right
+/// primitive with outer metadata preserved.
+#[test]
+fn test_optional_field_is_anyof_and_projects_with_metadata() {
+    #[allow(unused)]
+    #[derive(Debug, Clone, JsonSchema)]
+    #[mcp_elicit(message = "Profile", mode = form)]
+    pub struct Profile {
+        #[json_schema(
+            title = "Nick",
+            description = "Preferred name",
+            min_length = 2,
+            max_length = 20
+        )]
+        pub nickname: Option<String>,
+    }
+
+    let raw = serde_json::Value::Object(Profile::json_schema());
+    assert_eq!(
+        raw.pointer("/properties/nickname"),
+        Some(&serde_json::json!({
+            "anyOf": [ { "type": "string" }, { "type": "null" } ],
+            "title": "Nick",
+            "description": "Preferred name",
+            "minLength": 2,
+            "maxLength": 20
+        })),
+        "derived Option schema must use anyOf branches with wrapper annotations"
+    );
+
+    match Profile::elicit_request_params() {
+        ElicitRequestParams::FormParams(form) => {
+            let Some(PrimitiveSchemaDefinition::StringSchema(schema)) =
+                form.requested_schema.properties.get("nickname")
+            else {
+                panic!(
+                    "expected projected StringSchema, got {:?}",
+                    form.requested_schema.properties.get("nickname")
+                );
+            };
+            assert_eq!(schema.title.as_deref(), Some("Nick"));
+            assert_eq!(schema.description.as_deref(), Some("Preferred name"));
+            assert_eq!(schema.min_length, Some(2));
+            assert_eq!(schema.max_length, Some(20));
+            assert!(form.requested_schema.required.is_empty());
         }
         _ => panic!("Expected FormParams"),
     }

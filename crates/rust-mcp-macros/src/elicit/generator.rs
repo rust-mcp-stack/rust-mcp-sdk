@@ -168,30 +168,44 @@ pub fn generate_form_schema(
 ) -> proc_macro2::TokenStream {
     quote! {
         {
-            // Companion to the JSON-Schema-canonical `Option<T>` emission: an
-            // optional field's schema uses the type union `{"type": ["X", "null"]}`
-            // rather than the OpenAPI 3.0 `nullable` extension keyword.
-            //
-            // An elicit form schema is deliberately restricted to primitive
-            // definitions whose `type` is a single scalar, so
-            // `PrimitiveSchemaDefinition::TryFrom` resolves it via `.as_str()`.
-            // That yields `None` for a union, the conversion fails, and the
-            // `filter_map` below drops the property.
-            //
-            // Project the union back to its non-null primitive for this path
-            // only. Note which schema is which: this builds the elicit
-            // `requestedSchema`, so an elicitation client receives the
-            // projected scalar. The tool `inputSchema` keeps the union.
-            fn __mcp_strip_null_from_type(
+            // Form properties only accept scalar `type`, and
+            // `PrimitiveSchemaDefinition::TryFrom` ignores `anyOf`. Project
+            // nullable wrappers back to the non-null primitive for the elicit
+            // `requestedSchema`; the tool `inputSchema` keeps the wrapper.
+            fn __mcp_project_nullable_schema(
                 obj: &serde_json::Map<String, serde_json::Value>,
             ) -> serde_json::Map<String, serde_json::Value> {
+                // anyOf wrapper: keep the single non-null branch and outer metadata.
+                if let Some(branches) = obj.get("anyOf").and_then(|v| v.as_array()) {
+                    let is_null_branch = |b: &serde_json::Value| {
+                        b.as_object()
+                            .map(|o| {
+                                o.len() == 1
+                                    && o.get("type").and_then(|t| t.as_str()) == Some("null")
+                            })
+                            .unwrap_or(false)
+                    };
+                    let null_count = branches.iter().filter(|b| is_null_branch(b)).count();
+                    let mut non_null = branches.iter().filter(|b| !is_null_branch(b));
+                    let non_null_branch = match (non_null.next(), non_null.next()) {
+                        (Some(branch), None) if null_count >= 1 => branch.as_object(),
+                        _ => None,
+                    };
+                    if let Some(branch) = non_null_branch {
+                        let mut out = branch.clone();
+                        for (key, value) in obj {
+                            if key != "anyOf" {
+                                out.insert(key.clone(), value.clone());
+                            }
+                        }
+                        return out;
+                    }
+                }
+                // Legacy `[T, "null"]` union emitted by older macros.
                 let mut out = obj.clone();
                 if let Some(serde_json::Value::Array(arr)) = out.get("type").cloned() {
-                    // Collapse only the exact `[T, "null"]` union this derive emits for
-                    // `Option<T>`. A `type` union is order-independent and may legitimately
-                    // carry several non-null members; picking one of those would silently
-                    // change the schema's meaning. Anything else is left untouched so the
-                    // conversion below rejects it instead of guessing.
+                    // Only collapse the exact two-member union; multi-type unions
+                    // stay untouched so the conversion below rejects them.
                     let null_count = arr.iter().filter(|v| v.as_str() == Some("null")).count();
                     let non_null: Vec<&str> = arr
                         .iter()
@@ -214,7 +228,7 @@ pub fn generate_form_schema(
                 .into_iter()
                 .flatten()
                 .filter_map(|(k, v)| {
-                    let normalized = __mcp_strip_null_from_type(v.as_object()?);
+                    let normalized = __mcp_project_nullable_schema(v.as_object()?);
                     #base::PrimitiveSchemaDefinition::try_from(&normalized).ok().map(|def| (k.clone(), def))
                 })
                 .collect();
