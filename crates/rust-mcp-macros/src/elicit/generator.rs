@@ -168,68 +168,13 @@ pub fn generate_form_schema(
 ) -> proc_macro2::TokenStream {
     quote! {
         {
-            // Form properties only accept scalar `type`, and
-            // `PrimitiveSchemaDefinition::TryFrom` ignores `anyOf`. Project
-            // nullable wrappers back to the non-null primitive for the elicit
-            // `requestedSchema`; the tool `inputSchema` keeps the wrapper.
-            fn __mcp_project_nullable_schema(
-                obj: &serde_json::Map<String, serde_json::Value>,
-            ) -> serde_json::Map<String, serde_json::Value> {
-                // anyOf wrapper: keep the single non-null branch and outer metadata.
-                if let Some(branches) = obj.get("anyOf").and_then(|v| v.as_array()) {
-                    let is_null_branch = |b: &serde_json::Value| {
-                        b.as_object()
-                            .map(|o| {
-                                o.len() == 1
-                                    && o.get("type").and_then(|t| t.as_str()) == Some("null")
-                            })
-                            .unwrap_or(false)
-                    };
-                    let null_count = branches.iter().filter(|b| is_null_branch(b)).count();
-                    let mut non_null = branches.iter().filter(|b| !is_null_branch(b));
-                    let non_null_branch = match (non_null.next(), non_null.next()) {
-                        (Some(branch), None) if null_count >= 1 => branch.as_object(),
-                        _ => None,
-                    };
-                    if let Some(branch) = non_null_branch {
-                        let mut out = branch.clone();
-                        for (key, value) in obj {
-                            if key != "anyOf" {
-                                out.insert(key.clone(), value.clone());
-                            }
-                        }
-                        return out;
-                    }
-                }
-                // Legacy `[T, "null"]` union emitted by older macros.
-                let mut out = obj.clone();
-                if let Some(serde_json::Value::Array(arr)) = out.get("type").cloned() {
-                    // Only collapse the exact two-member union; multi-type unions
-                    // stay untouched so the conversion below rejects them.
-                    let null_count = arr.iter().filter(|v| v.as_str() == Some("null")).count();
-                    let non_null: Vec<&str> = arr
-                        .iter()
-                        .filter_map(|v| v.as_str())
-                        .filter(|s| *s != "null")
-                        .collect();
-                    if arr.len() == 2 && null_count == 1 && non_null.len() == 1 {
-                        out.insert(
-                            "type".to_string(),
-                            serde_json::Value::String(non_null[0].to_string()),
-                        );
-                    }
-                }
-                out
-            }
-
             let json = #struct_name::json_schema();
             let properties = json.get("properties")
                 .and_then(|v| v.as_object())
                 .into_iter()
                 .flatten()
                 .filter_map(|(k, v)| {
-                    let normalized = __mcp_project_nullable_schema(v.as_object()?);
-                    #base::PrimitiveSchemaDefinition::try_from(&normalized).ok().map(|def| (k.clone(), def))
+                    #base::PrimitiveSchemaDefinition::try_from(v.as_object()?).ok().map(|def| (k.clone(), def))
                 })
                 .collect();
 
