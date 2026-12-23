@@ -1,7 +1,8 @@
 //! End-to-end tests for the standalone notes MCP server.
 //!
-//! The first test drives the raw HTTP wire contract; the second exercises the
-//! same server through [`rust-mcp-sdk`](https://github.com/rust-mcp-stack/rust-mcp-sdk)'s client runtime.
+//! These cover the raw HTTP wire contract, resource subscription delivery, and
+//! the same server through the [`rust-mcp-sdk`](https://github.com/rust-mcp-stack/rust-mcp-sdk)
+//! client runtime.
 
 use std::{sync::Arc, time::Duration};
 

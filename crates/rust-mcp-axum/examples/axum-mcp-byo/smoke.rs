@@ -1,7 +1,7 @@
 //! End-to-end tests for the BYO ("bring your own") notes application.
 //!
-//! These verify that the existing HTTP API, host middleware, and custom 404
-//! keep working next to the mounted MCP endpoint, and that both share one
+//! These verify that the existing HTTP API, host routing, and 404 handling keep
+//! working next to the mounted MCP endpoint, and that both share one
 //! `Arc<NoteStore>`.
 
 use std::{sync::Arc, time::Duration};

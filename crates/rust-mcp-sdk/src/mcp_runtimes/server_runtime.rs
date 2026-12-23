@@ -865,8 +865,8 @@ impl ServerRuntime {
                         result?; // Propagate errors
                     }
 
-                    // close the stream after all messages are sent, unless it is a standalone stream
-                    // or a long-lived `subscriptions/listen` stream
+                    // Close one-shot streams after all messages are sent; standalone
+                    // and `subscriptions/listen` streams stay open.
                     if !stream_id.eq(DEFAULT_STREAM_ID) && !keep_open {
                         drop(tx);
                         while let Some(result) = rx.recv().await {

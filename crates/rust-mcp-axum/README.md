@@ -144,7 +144,7 @@ struct HelloHandler;
 #[async_trait::async_trait]
 impl ServerHandler for HelloHandler {}
 
-// STEP 1: Build the shared MCP application state
+// Build the shared MCP application state
 let state = Arc::new(McpAppState {
     id_generator: Arc::new(UuidGenerator {}),
     stream_id_gen: Arc::new(FastIdGenerator::new(Some("s_"))),
@@ -160,10 +160,10 @@ let state = Arc::new(McpAppState {
     listen_hub: Default::default(),
 });
 
-// STEP 2: Create the HTTP handler (handles auth, middlewares, health)
+// Create the HTTP handler (auth, middlewares, health)
 let http_handler = McpHttpHandler::new(None, vec![], None);
 
-// STEP 3: Define MCP endpoint mount paths
+// Define MCP endpoint mount paths
 let mount = McpMountOptions {
     streamable_http_endpoint: "/mcp".into(),
     sse_endpoint: "/sse".into(),
@@ -172,12 +172,12 @@ let mount = McpMountOptions {
     ..Default::default()
 };
 
-// STEP 4: Merge MCP routes into your existing Axum router
+// Merge MCP routes into the existing Axum router
 let app = Router::new()
     .route("/api/custom", get(my_custom_handler))
     .merge(mcp_routes(state, &mount, http_handler));
 
-// STEP 5: Bind and serve as usual
+// Bind and serve as usual
 axum_server::bind("127.0.0.1:8080".parse()?)
     .serve(app.into_make_service())
     .await?;
