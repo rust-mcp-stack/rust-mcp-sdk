@@ -6,6 +6,7 @@ use crate::{
     utils::join_url,
 };
 use serde::{Deserialize, Serialize};
+#[cfg(any(feature = "server-auth-remote", feature = "auth-client"))]
 use serde_json::Value;
 use thiserror::Error;
 use url::Url;
@@ -129,6 +130,7 @@ impl<'a> AuthMetadataBuilder<'a> {
         Self::with_defaults(protected_resource_url)
     }
 
+    #[cfg(any(feature = "server-auth-remote", feature = "auth-client"))]
     pub async fn from_discovery_url<S>(
         discovery_url: &str,
         protected_resource: S,

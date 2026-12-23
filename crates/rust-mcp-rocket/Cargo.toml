@@ -12,7 +12,7 @@ edition = "2021"
 rust-version = { workspace = true }
 
 [dependencies]
-rust-mcp-sdk = { workspace = true, features = ["server", "streamable-http"] }
+rust-mcp-sdk = { workspace = true, features = ["server", "server-http"] }
 rocket = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "rt", "sync"] }
 futures = { workspace = true }
@@ -24,8 +24,8 @@ thiserror = { workspace = true }
 
 [features]
 default = ["sse", "auth"]
-sse = ["rust-mcp-sdk/sse"]
-auth = ["rust-mcp-sdk/auth"]
+sse = ["rust-mcp-sdk/server-sse"]
+auth = ["rust-mcp-sdk/server-auth"]
 ssl = ["rocket/tls"]
 
 [dev-dependencies]

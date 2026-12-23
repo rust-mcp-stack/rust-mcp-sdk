@@ -57,7 +57,7 @@ impl SseLineFramer {
         self.buffer.len()
     }
 
-    #[cfg(feature = "streamable-http")]
+    #[cfg(feature = "streamable-http-client")]
     pub(crate) fn max_buffer_bytes(&self) -> usize {
         self.max_buffer_bytes
     }

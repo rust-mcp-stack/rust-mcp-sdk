@@ -1,4 +1,4 @@
-#[cfg(feature = "auth")]
+#[cfg(feature = "server-auth")]
 mod auth_middleware;
 mod cors_middleware;
 mod dns_rebind_protector;
@@ -7,7 +7,7 @@ pub mod logging_middleware;
 use super::types::{GenericBody, RequestHandler};
 use crate::mcp_http::McpHttpResult;
 use crate::mcp_http::{McpAppState, MiddlewareNext};
-#[cfg(feature = "auth")]
+#[cfg(feature = "server-auth")]
 pub use auth_middleware::*;
 pub use cors_middleware::*;
 pub use dns_rebind_protector::*;

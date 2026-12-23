@@ -8,7 +8,7 @@ use crate::utils::{
 use crate::{IoStream, McpDispatch, TransportDispatcher, TransportOptions};
 use async_trait::async_trait;
 use bytes::Bytes;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use http::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::Client;
 use tokio::sync::oneshot::Sender;
 use tokio::task::JoinHandle;
@@ -184,7 +184,7 @@ where
     /// * `TransportResult<String>` - The validated endpoint URL or an error
     pub fn validate_message_endpoint(&self, endpoint: String) -> TransportResult<String> {
         let base =
-            reqwest::Url::parse(&self.base_url).map_err(|err| TransportError::Configuration {
+            url::Url::parse(&self.base_url).map_err(|err| TransportError::Configuration {
                 message: format!("Invalid base origin '{}': {err}", self.base_url),
             })?;
         let resolved = base

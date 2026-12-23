@@ -563,14 +563,28 @@ OAuthProxy enables authentication with OAuth providers that don't support DCR.
 
 ### Available Features
 
+Role features:
+
 - `server`: Activates MCP server capabilities
 - `client`: Activates MCP client capabilities
 - `macros`: Procedural macros for Tool, Elicit, Resource structures
-- `sse`: Server-Sent Events (SSE) transport
-- `streamable-http`: Streamable HTTP transport
+- `server-http`: Server-side HTTP support (`mcp_http`), including Streamable HTTP and the shared HTTP validation pipeline. No `reqwest`, no client transports.
+- `server-sse`: Legacy server-side SSE routes (`/sse`, `/messages`); implies `server-http`
+- `transport-streamable-http-client`: Client Streamable HTTP transport (currently reqwest-backed)
+- `transport-sse-client`: Client SSE transport (currently reqwest-backed)
 - `stdio`: Standard input/output (stdio) transport
-- `auth`: OAuth authentication support for MCP servers
-- `tls-no-provider`: TLS without a crypto provider
+- `server-auth`: Server-side OAuth/JWT token verification and auth endpoints (`jsonwebtoken`); no `reqwest`
+- `server-auth-remote`: Server auth helpers that fetch remote metadata/JWKS over HTTP (adds `reqwest`)
+- `auth-client`: Client-side OAuth discovery, DCR, PKCE, and token flows (adds `reqwest`)
+
+Compatibility umbrellas (preserve existing 2.x behavior):
+
+- `streamable-http`: `server-http` + `transport-streamable-http-client-reqwest`
+- `sse`: `server-sse` + `transport-sse-client-reqwest`
+- `auth`: `server-auth` + `server-auth-remote` + `auth-client`
+
+`reqwest` is only enabled by client transport/auth features and `server-auth-remote`; server-only
+builds with `server-http` (and `server-auth` when local JWT verification is needed) do not pull it.
 
 ### Default Features
 
@@ -590,9 +604,15 @@ rust-mcp-sdk = "2.2.0"
 
 ```toml
 [dependencies]
-rust-mcp-sdk = { version = "2.2.0", default-features = false, features = ["server", "macros", "stdio"] }
+rust-mcp-sdk = { version = "2.2.0", default-features = false, features = ["server-http", "macros", "stdio"] }
 ```
 <!-- x-release-please-end -->
+
+For an HTTP server with legacy SSE routes and local JWT verification (no `reqwest`):
+
+```toml
+rust-mcp-sdk = { version = "2.2.0", default-features = false, features = ["server-http", "server-sse", "server-auth", "macros"] }
+```
 
 ### Using Only the Client Features
 
@@ -603,6 +623,12 @@ rust-mcp-sdk = { version = "2.2.0", default-features = false, features = ["serve
 rust-mcp-sdk = { version = "2.2.0", default-features = false, features = ["client", "stdio"] }
 ```
 <!-- x-release-please-end -->
+
+For a Streamable HTTP client with OAuth support:
+
+```toml
+rust-mcp-sdk = { version = "2.2.0", default-features = false, features = ["client", "transport-streamable-http-client", "auth-client"] }
+```
 
 ## Handler Traits
 

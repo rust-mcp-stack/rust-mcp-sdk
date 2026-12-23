@@ -25,6 +25,8 @@ tokio-stream = { workspace = true }
 bytes = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }
+http = { workspace = true }
+url = { workspace = true, optional = true }
 reqwest = { workspace = true, default-features = false, features = [
     "stream",
     "rustls-tls",
@@ -46,5 +48,11 @@ workspace = true
 default = ["stdio", "sse", "streamable-http"] # Default features
 
 stdio = []
-sse = ["reqwest"]
-streamable-http = ["reqwest"]
+# Shared server-side SSE transport; no reqwest/client code.
+sse-server = []
+# Client transports currently use reqwest as their HTTP backend.
+sse-client = ["reqwest", "url"]
+streamable-http-client = ["reqwest"]
+# Backward-compatible umbrellas for existing consumers.
+sse = ["sse-server", "sse-client"]
+streamable-http = ["sse-server", "streamable-http-client"]

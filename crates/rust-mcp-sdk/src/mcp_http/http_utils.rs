@@ -47,7 +47,7 @@ const DUPLEX_BUFFER_SIZE: usize = 8192;
 ///
 /// # Returns
 /// * `Result<Event, Infallible>` - The constructed SSE event, infallible
-#[cfg(feature = "sse")]
+#[cfg(feature = "server-sse")]
 fn initial_sse_event(endpoint: &str) -> Result<Bytes, McpHttpError> {
     Ok(SseEvent::default()
         .with_event("endpoint")
@@ -55,25 +55,15 @@ fn initial_sse_event(endpoint: &str) -> Result<Bytes, McpHttpError> {
         .as_bytes())
 }
 
-#[cfg(feature = "auth")]
-pub fn url_base(url: &url::Url) -> String {
-    match url.port() {
-        Some(port) => format!(
-            "{}://{}:{}",
-            url.scheme(),
-            url.host_str().unwrap_or_default(),
-            port
-        ),
-        None => format!("{}://{}", url.scheme(), url.host_str().unwrap_or_default()),
-    }
-}
+#[cfg(feature = "server-auth")]
+pub use crate::auth::url_base;
 
 /// Parse a `WWW-Authenticate` header with Bearer-style key/value parameters
 /// into a JSON object (`serde_json::Map`).
 ///
 /// `Bearer` challenges are preferred; when none is present every challenge is
 /// scanned, preserving behavior for scheme-less and single-challenge headers.
-#[cfg(feature = "auth")]
+#[cfg(feature = "server-auth")]
 fn parse_www_authenticate(header: &str) -> Option<Map<String, Value>> {
     let challenges = crate::auth::parse_auth_challenges(header);
 
@@ -93,18 +83,52 @@ fn parse_www_authenticate(header: &str) -> Option<Map<String, Value>> {
     result
 }
 
-/// Extract the most meaningful error message from an HTTP response.
-/// This is useful for handling OAuth2 / OpenID Connect Bearer errors
+#[cfg(feature = "server-auth")]
+fn www_authenticate_error(www_authenticate: &str) -> Option<String> {
+    let map = parse_www_authenticate(www_authenticate)?;
+    if let Some(Value::String(s)) = map.get("error_description") {
+        return Some(s.clone());
+    }
+    if let Some(Value::String(s)) = map.get("error") {
+        return Some(s.clone());
+    }
+
+    let values: Vec<&str> = map
+        .values()
+        .filter_map(|v| match v {
+            Value::String(s) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect();
+    if values.is_empty() {
+        None
+    } else {
+        Some(values.join(", "))
+    }
+}
+
+/// Derive the most meaningful error message from a `WWW-Authenticate` header
+/// and an already-read response body.
 ///
 /// Extraction order:
 /// 1. If the `WWW-Authenticate` header exists and contains a Bearer error:
 ///    - Return `error_description` if present
 ///    - Else return `error` if present
 ///    - Else join all string values in the header
-/// 2. If no usable info is found in the header:
-///    - Return the response body text
-///    - If body cannot be read, return `default_message`
-#[cfg(feature = "auth")]
+/// 2. Otherwise return the response body, falling back to `default_message`.
+#[cfg(feature = "server-auth")]
+pub fn error_message_from_parts(
+    www_authenticate: &str,
+    body: Option<&str>,
+    default_message: &str,
+) -> String {
+    www_authenticate_error(www_authenticate)
+        .unwrap_or_else(|| body.unwrap_or(default_message).to_owned())
+}
+
+/// Extract the most meaningful error message from an HTTP response.
+/// This is useful for handling OAuth2 / OpenID Connect Bearer errors.
+#[cfg(feature = "server-auth-remote")]
 pub async fn error_message_from_response(
     response: reqwest::Response,
     default_message: &str,
@@ -117,30 +141,14 @@ pub async fn error_message_from_response(
         .collect::<Vec<_>>()
         .join(", ");
 
-    if !www_authenticate.is_empty() {
-        if let Some(map) = parse_www_authenticate(&www_authenticate) {
-            if let Some(Value::String(s)) = map.get("error_description") {
-                return s.clone();
-            }
-            if let Some(Value::String(s)) = map.get("error") {
-                return s.clone();
-            }
-
-            // Fallback: join all string values
-            let values: Vec<&str> = map
-                .values()
-                .filter_map(|v| match v {
-                    Value::String(s) => Some(s.as_str()),
-                    _ => None,
-                })
-                .collect();
-            if !values.is_empty() {
-                return values.join(", ");
-            }
-        }
+    if let Some(message) = www_authenticate_error(&www_authenticate) {
+        return message;
     }
 
-    response.text().await.unwrap_or(default_message.to_owned())
+    response
+        .text()
+        .await
+        .unwrap_or_else(|_| default_message.to_owned())
 }
 
 #[cfg(feature = "server")]
@@ -1026,7 +1034,7 @@ pub fn jsonrpc_error_response(
         .map_err(|err| McpHttpError::HttpError(err.to_string()))
 }
 
-#[cfg(all(feature = "sse", feature = "server"))]
+#[cfg(feature = "server-sse")]
 pub(crate) async fn handle_sse_connection(
     state: Arc<McpAppState>,
     sse_message_endpoint: Option<&str>,
@@ -1311,9 +1319,31 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "auth"))]
+#[cfg(all(test, feature = "server-auth"))]
 mod www_authenticate_tests {
     use super::*;
+
+    #[test]
+    fn error_message_prefers_bearer_error_description() {
+        let h = r#"Bearer error="invalid_token", error_description="expired""#;
+        assert_eq!(
+            error_message_from_parts(h, Some("body"), "default"),
+            "expired"
+        );
+    }
+
+    #[test]
+    fn error_message_falls_back_to_body_then_default() {
+        assert_eq!(
+            error_message_from_parts("", Some("body"), "default"),
+            "body"
+        );
+        assert_eq!(error_message_from_parts("", None, "default"), "default");
+        assert_eq!(
+            error_message_from_parts("Bearer", Some("body"), "default"),
+            "body"
+        );
+    }
 
     #[test]
     fn keeps_commas_inside_quoted_values() {
@@ -1416,6 +1446,7 @@ mod www_authenticate_tests {
         assert_eq!(map["scope"], "first");
     }
 
+    #[cfg(feature = "server-auth-remote")]
     #[tokio::test]
     async fn reads_bearer_from_all_header_lines() {
         use wiremock::matchers::method;
@@ -1439,5 +1470,30 @@ mod www_authenticate_tests {
             error_message_from_response(response, "default").await,
             "expired"
         );
+    }
+
+    #[cfg(feature = "server-auth-remote")]
+    #[tokio::test]
+    async fn falls_back_to_response_body() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(401).set_body_string("body text"))
+            .mount(&server)
+            .await;
+
+        let response = reqwest::get(server.uri()).await.expect("request");
+        assert_eq!(
+            error_message_from_response(response, "default").await,
+            "body text"
+        );
+    }
+
+    #[cfg(feature = "server-auth-remote")]
+    #[test]
+    fn error_message_uses_default_when_header_and_body_absent() {
+        assert_eq!(error_message_from_parts("", None, "default"), "default");
     }
 }

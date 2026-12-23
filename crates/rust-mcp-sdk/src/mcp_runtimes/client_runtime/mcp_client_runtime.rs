@@ -1,6 +1,6 @@
 use super::ClientRuntime;
 use super::McpClientOptions;
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "transport-streamable-http-client")]
 use crate::mcp_traits::ClientDetails;
 use crate::schema::{
     schema_utils::{
@@ -9,12 +9,12 @@ use crate::schema::{
     },
     RpcError,
 };
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "transport-streamable-http-client")]
 use crate::McpObserver;
 use crate::{error::SdkResult, mcp_client::ClientHandler, mcp_traits::McpClientHandler, McpClient};
 use async_trait::async_trait;
 use rust_mcp_schema::schema_utils::ServerJsonrpcRequest;
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "transport-streamable-http-client")]
 use rust_mcp_transport::StreamableTransportOptions;
 use rust_mcp_transport::TransportDispatcher;
 use std::sync::Arc;
@@ -62,7 +62,7 @@ where
     runtime
 }
 
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "transport-streamable-http-client")]
 pub fn with_transport_options(
     client_details: ClientDetails,
     transport_options: StreamableTransportOptions,
@@ -77,7 +77,7 @@ pub fn with_transport_options(
     ))
 }
 
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "transport-streamable-http-client")]
 pub fn with_transport_options_and_cache(
     client_details: ClientDetails,
     transport_options: StreamableTransportOptions,

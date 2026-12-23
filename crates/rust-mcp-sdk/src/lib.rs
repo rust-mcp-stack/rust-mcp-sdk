@@ -2,7 +2,7 @@ pub mod error;
 mod mcp_handlers;
 pub mod tool_param_headers;
 
-#[cfg(any(feature = "sse", feature = "streamable-http", feature = "auth"))]
+#[cfg(feature = "server-http")]
 pub mod mcp_http;
 mod mcp_macros;
 mod mcp_runtimes;
@@ -75,7 +75,7 @@ pub mod mcp_server {
     pub use super::mcp_runtimes::server_runtime::{McpServerOptions, ServerRuntime};
 
     pub use super::utils::enforce_compatible_protocol_version;
-    #[cfg(feature = "auth")]
+    #[cfg(any(feature = "server-auth", feature = "auth-client"))]
     pub use super::utils::join_url;
 
     pub use super::mcp_handlers::request_state_codec::RequestStateCodec;

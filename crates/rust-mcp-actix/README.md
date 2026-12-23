@@ -245,8 +245,8 @@ server.start().await?;
 
 | Feature | Description |
 |---|---|
-| `sse` *(default)* | Mounts legacy SSE endpoints and enables the SDK `sse` feature. Disable for stateless-only integration. |
-| `auth` *(default)* | Enables OAuth authentication support and the SDK `auth` feature. |
+| `sse` *(default)* | Mounts legacy SSE endpoints and enables the SDK `server-sse` feature (no `reqwest`). Disable for stateless-only integration. |
+| `auth` *(default)* | Enables server-side OAuth authentication support via the SDK `server-auth` feature (no `reqwest`). Enable `rust-mcp-sdk/server-auth-remote` directly if you use remote metadata/JWKS fetching helpers. |
 | `ssl` | Enables TLS/SSL via Actix-web + `rustls`. Requires `ssl_cert_path` and `ssl_key_path` in options. |
 
 > **Note:** Unlike `rust-mcp-axum`, Actix-web has no optional crypto provider split, so there is no `tls-no-provider` variant.

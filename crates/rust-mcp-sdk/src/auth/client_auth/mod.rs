@@ -7,7 +7,6 @@ pub mod registration;
 pub mod scope;
 pub mod store;
 pub mod token;
-pub mod www_authenticate;
 
 pub use client::{McpAuthClient, McpAuthConfig};
 pub use discovery::{
@@ -21,5 +20,3 @@ pub use registration::RegistrationResponse;
 pub use scope::{select_scope, union_scopes};
 pub use store::{TokenStore, TokenStoreError};
 pub use token::{GrantType, TokenResponse};
-pub use www_authenticate::parse_www_authenticate_param;
-pub(crate) use www_authenticate::{parse_auth_challenges, select_challenges, unquote_header_value};

@@ -12,7 +12,7 @@ edition = "2021"
 rust-version = { workspace = true }
 
 [dependencies]
-rust-mcp-sdk = { workspace = true, features = ["server", "streamable-http"] }
+rust-mcp-sdk = { workspace = true, features = ["server", "server-http"] }
 thiserror = { workspace = true }
 async-trait = { workspace = true }
 axum = { workspace = true }
@@ -38,8 +38,8 @@ axum-server = { workspace = true }
 
 [features]
 default = ["sse", "auth"]
-sse = ["rust-mcp-sdk/sse"]
-auth = ["rust-mcp-sdk/auth"]
+sse = ["rust-mcp-sdk/server-sse"]
+auth = ["rust-mcp-sdk/server-auth"]
 ssl = ["axum-server/tls-rustls", "dep:rustls"]
 tls-no-provider = ["axum-server/tls-rustls-no-provider"]
 

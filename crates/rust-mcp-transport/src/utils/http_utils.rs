@@ -1,10 +1,10 @@
 use crate::error::{TransportError, TransportResult};
 use crate::{SessionId, MCP_SESSION_ID_HEADER};
 
-use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE};
+use http::header::{HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE};
 use reqwest::{Client, Response};
 
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "streamable-http-client")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResponseType {
     EventStream,
@@ -12,9 +12,9 @@ pub enum ResponseType {
 }
 
 /// Determines the response type based on the `Content-Type` header.
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "streamable-http-client")]
 pub async fn validate_response_type(response: &Response) -> TransportResult<ResponseType> {
-    match response.headers().get(reqwest::header::CONTENT_TYPE) {
+    match response.headers().get(CONTENT_TYPE) {
         Some(content_type) => {
             let content_type_str = content_type.to_str().map_err(|_| {
                 TransportError::UnexpectedContentType("<invalid UTF-8>".to_string())
@@ -93,7 +93,7 @@ pub async fn http_post(
     Ok(response)
 }
 
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "streamable-http-client")]
 pub async fn http_get(
     client: &Client,
     url: &str,
@@ -123,7 +123,7 @@ pub async fn http_get(
     Ok(response)
 }
 
-#[cfg(feature = "sse")]
+#[cfg(feature = "sse-client")]
 pub fn extract_origin(url: &str) -> Option<String> {
     // Remove the fragment first (everything after '#')
     let url = url.split('#').next()?; // Keep only part before `#`
@@ -139,10 +139,10 @@ pub fn extract_origin(url: &str) -> Option<String> {
     Some(format!("{scheme}://{host_port}"))
 }
 
-#[cfg(all(test, feature = "sse"))]
+#[cfg(all(test, feature = "sse-client"))]
 mod tests {
     use super::*;
-    use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+    use http::header::{HeaderMap, HeaderName, HeaderValue};
     use wiremock::{
         matchers::{body_json_string, header, method, path},
         Mock, MockServer, ResponseTemplate,
