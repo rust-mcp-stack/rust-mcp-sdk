@@ -144,6 +144,17 @@ describe('docs tools', () => {
     expect(out).toContain('Next tools:');
   });
 
+  it('indexes the updated HTTP adapter examples', async () => {
+    const page = await readPage({ path: '/docs/examples/byo-server/actix' }, makeCtx());
+    expect(page).toContain('actix-mcp-byo');
+    expect(page).not.toContain('byo-server.rs');
+    const overview = await readPage({ path: '/docs/examples/overview' }, makeCtx());
+    expect(overview).toContain('axum-mcp-standalone');
+    expect(overview).toContain('warp-mcp-byo');
+    const search = JSON.parse(await searchDocs({ query: 'actix-mcp-byo', limit: 3 }, makeCtx()));
+    expect(search.results.some((r: { path: string }) => r.path.endsWith('/docs/examples/byo-server/actix'))).toBe(true);
+  });
+
   it('search_docs returns ranked results and validates versions', async () => {
     const out = JSON.parse(await searchDocs({ query: 'quickstart', limit: 3 }, makeCtx()));
     expect(out.version).toBe('2.x');
@@ -261,6 +272,9 @@ describe('agent identity & scaffolding tools', () => {
     const unknown = JSON.parse(await getCodeExample({ topic: 'nope' }, makeCtx()));
     expect(unknown.found).toBe(false);
     expect(unknown.available_topics).toContain('mcp_tool');
+    const embed = JSON.parse(await getCodeExample({ topic: 'axum_embed' }, makeCtx()));
+    expect(embed.code).toContain('mcp_routes_without_fallback');
+    expect(embed.notes.join(' ')).toContain('listen_hub');
   });
 
   it('scaffold_project returns structured files with AGENTS.md and validates inputs', async () => {

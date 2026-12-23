@@ -1,5 +1,5 @@
 use axum::{routing::get, Router};
-use rust_mcp_axum::{mcp_routes, McpMountOptions};
+use rust_mcp_axum::{McpMountOptions, mcp_routes_without_fallback};
 use rust_mcp_sdk::{
     id_generator::{FastIdGenerator, UuidGenerator},
     mcp_http::{McpAppState, McpHttpHandler},
@@ -45,6 +45,7 @@ async fn main() -> std::io::Result<()> {
         extensions: Arc::new(tokio::sync::RwLock::new(None)),
         active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
         max_listen_streams: rust_mcp_sdk::mcp_http::DEFAULT_MAX_LISTEN_STREAMS,
+        listen_hub: Default::default(),
     });
 
     let http_handler = McpHttpHandler::new(None, vec![], None);
@@ -58,7 +59,8 @@ async fn main() -> std::io::Result<()> {
 
     let app = Router::new()
         .route("/api/hello", get(|| async { "Hello from my custom API!" }))
-        .merge(mcp_routes(state, &mount_opts, http_handler));
+        .fallback(|| async { (axum::http::StatusCode::NOT_FOUND, "not found") })
+        .merge(mcp_routes_without_fallback(state, &mount_opts, http_handler));
 
     let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let port: u16 = std::env::var("PORT")

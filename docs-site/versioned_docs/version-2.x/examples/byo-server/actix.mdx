@@ -4,15 +4,15 @@ title: BYO Server (Actix)
 description: Mount MCP endpoints on an existing Actix-web application
 ---
 
-Location: `crates/rust-mcp-actix/examples/byo-server.rs`
+Location: `crates/rust-mcp-actix/examples/actix-mcp-byo/`
 
-Embeds MCP in an app that already runs Actix-web: `mcp_scope()` with `McpMountOptions` returns an Actix `Scope` you attach next to your own routes, backed by the shared `McpAppState` and `McpHttpHandler` from `rust-mcp-sdk`.
+Embeds MCP in an app that already runs Actix-web: `mcp_configure()` with `McpMountOptions` registers the MCP endpoints next to your own routes without installing a catch-all route or replacing your 404 handler, backed by the shared `McpAppState` and `McpHttpHandler` from `rust-mcp-sdk`. The example serves an in-memory notes collection over both `POST /mcp` and `GET /api/notes`.
 
 ```bash
-cargo run --example byo-server -p rust-mcp-actix
+cargo run --example actix-mcp-byo -p rust-mcp-actix
 ```
 
-The same crate also ships `hello-world-server` (`cargo run --example hello-world-server -p rust-mcp-actix`) using the all-in-one `create_actix_server()` builder.
+See the [example README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-actix/examples/actix-mcp-byo) for tools, resources, subscriptions, prompts, and completions. The same crate also ships `actix-mcp-standalone` and `actix-mcp-hello-world` (for example `cargo run --example actix-mcp-hello-world -p rust-mcp-actix`).
 
 ## Related pages
 

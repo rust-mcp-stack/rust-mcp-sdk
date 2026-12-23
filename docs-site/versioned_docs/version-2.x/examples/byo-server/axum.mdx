@@ -4,15 +4,15 @@ title: BYO Server (Axum)
 description: Mount MCP routes on an existing Axum application
 ---
 
-Location: `crates/rust-mcp-axum/examples/byo-server.rs`
+Location: `crates/rust-mcp-axum/examples/axum-mcp-byo/`
 
-Adds MCP to an app that already owns its Axum router: `mcp_routes()` plus `McpMountOptions` mount the Streamable HTTP handler alongside your own routes, sharing an `McpAppState` and `McpHttpHandler`. No `create_axum_server()` required.
+Adds MCP to an app that already owns its Axum router: `mcp_routes_without_fallback()` plus `McpMountOptions` merge the Streamable HTTP handler alongside your own routes and fallback, sharing an `McpAppState` and `McpHttpHandler`. No `create_axum_server()` required. The example serves an in-memory notes collection over both `POST /mcp` and `GET /api/notes`.
 
 ```bash
-cargo run --example byo-server -p rust-mcp-axum
+cargo run --example axum-mcp-byo -p rust-mcp-axum
 ```
 
-The same crate also ships `hello-world-server` (`cargo run --example hello-world-server -p rust-mcp-axum`) using the all-in-one `create_axum_server()` builder.
+See the [example README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum/examples/axum-mcp-byo) for tools, resources, subscriptions, prompts, and completions. The same crate also ships `axum-mcp-standalone` and `axum-mcp-hello-world` (for example `cargo run --example axum-mcp-hello-world -p rust-mcp-axum`).
 
 ## Related pages
 

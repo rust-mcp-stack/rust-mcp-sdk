@@ -130,6 +130,7 @@ A guided walkthrough, including request testing, is in the [Embed MCP in Your Ex
 - [Middleware](/docs/http-backends/middleware)
 - [HTTP Mounting and Status Codes](/docs/http-backends/http-mounting)
 - [Custom Framework Integration](/docs/http-backends/custom-framework-integration)
+- [Examples Overview](/docs/examples/overview)
 - [Embed MCP in Your Existing App](/docs/tutorials/embed-mcp-byo)
 
 
@@ -158,4 +159,4 @@ let app = poem::Route::new()
     .nest("/", rust_mcp_poem::mcp_route(state, http_handler, &mount_opts));
 ```
 
-Full notes examples with tools, resources, resource subscriptions, prompts, completions, and smoke tests live in each adapter crate under `crates/rust-mcp-<adapter>/examples/<adapter>-mcp-{standalone,byo}/`.
+Set `include_sse = false` with `mcp_filter_with_sse(..., false)`, `mcp_routes_with_sse(..., false)`, or `mcp_route_with_sse(..., false)` to mount only the stateless `/mcp` and health endpoints, as the notes BYO examples do. Full notes examples with tools, resources, resource subscriptions, prompts, completions, and smoke tests live in each adapter crate under `crates/rust-mcp-<adapter>/examples/<adapter>-mcp-{standalone,byo}/`, and are listed in the [Examples Overview](/docs/examples/overview).

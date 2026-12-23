@@ -84,7 +84,7 @@ Note the v2 signatures: `tools/list` answers a plain `ListToolsResult` (with the
 
 ## Step 2 - The three mount pieces (same on both frameworks)
 
-1. **`McpAppState`** - the shared state every MCP route needs: server identity, your boxed handler, id generators, and subscription tracking. There is no session, event, or task store to construct - nothing to resume or tear down.
+1. **`McpAppState`** - the shared state every MCP route needs: server identity, your boxed handler, id generators, and the listen-stream registry (`active_listen_streams`, `listen_hub`, `max_listen_streams`). There is no session, event, or task store to construct - nothing to resume or tear down.
 2. **`McpHttpHandler::new(auth, middlewares, health_handler)`** - auth provider, SDK-level middlewares, and an optional custom `/health` responder.
 3. **`McpMountOptions`** (`rust_mcp_sdk::mcp_http`) - the endpoint paths: `streamable_http_endpoint` (`/mcp`), `sse_endpoint` (`/sse`) and `sse_messages_endpoint` (`/messages`) for legacy SSE clients, optional `health_endpoint`, and `max_request_body_size` (default 4 MiB; larger POSTs get `413`).
 
@@ -150,6 +150,7 @@ async fn main() -> std::io::Result<()> {
         extensions: Arc::new(tokio::sync::RwLock::new(None)),
         active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
         max_listen_streams: DEFAULT_MAX_LISTEN_STREAMS,
+        listen_hub: Default::default(),
     });
 
     // 2. HTTP handler: no auth provider, no SDK middlewares, default health
@@ -238,6 +239,7 @@ async fn main() -> std::io::Result<()> {
         extensions: Arc::new(tokio::sync::RwLock::new(None)),
         active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
         max_listen_streams: DEFAULT_MAX_LISTEN_STREAMS,
+        listen_hub: Default::default(),
     });
 
     // 2. HTTP handler - Actix takes it as an Arc
@@ -269,6 +271,8 @@ async fn main() -> std::io::Result<()> {
 
 :::warning The argument orders differ
 Axum: `mcp_routes(state, &mount_opts, http_handler)` with `McpHttpHandler` by value. Actix: `mcp_scope(state.clone(), http_handler.clone(), &mount_opts)` with `Arc<McpHttpHandler>`. Copy-pasting a mount line between frameworks without swapping the last two arguments will not compile - and that is the one real footgun of this page.
+
+For host-owned fallbacks, use `mcp_routes_without_fallback` (Axum) or `mcp_configure` (Actix); the notes BYO examples in `crates/rust-mcp-<adapter>/examples/<adapter>-mcp-byo/` use those variants and keep the host 404 handler in control.
 :::
 
 ## Step 3 - Middleware, auth, shared state

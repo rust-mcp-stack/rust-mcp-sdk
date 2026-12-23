@@ -109,7 +109,7 @@ server.start().await?;`,
   axum_embed: {
     title: 'Mount MCP in an existing Axum app',
     language: 'rust',
-    code: `use rust_mcp_axum::{mcp_routes, McpMountOptions};
+    code: `use rust_mcp_axum::{McpMountOptions, mcp_routes_without_fallback};
 use axum::{routing::get, Router};
 
 let http_handler = McpHttpHandler::new(None, vec![], None);
@@ -123,8 +123,12 @@ let mount_opts = McpMountOptions {
 
 let app = Router::new()
     .route("/api/hello", get(|| async { "Hello!" }))
-    .merge(mcp_routes(state, &mount_opts, http_handler));`,
-    notes: ['Build McpAppState with server_details, handler, id generators, and listener limits.'],
+    .fallback(|| async { (axum::http::StatusCode::NOT_FOUND, "not found") })
+    .merge(mcp_routes_without_fallback(state, &mount_opts, http_handler));`,
+    notes: [
+      'Build McpAppState::new(server_details, handler) or include active_listen_streams, listen_hub, and max_listen_streams when using a struct literal.',
+      'Use mcp_routes_without_fallback to keep the host fallback; mcp_routes installs its own 404 fallback.',
+    ],
     recipe: 'byo-axum',
   },
   actix_embed: {
@@ -147,7 +151,7 @@ HttpServer::new(move || {
 .bind("127.0.0.1:8080")?
 .run()
 .await`,
-    notes: ['McpHttpHandler must be shared via Arc in Actix.'],
+    notes: ['McpHttpHandler must be shared via Arc in Actix.', 'Use mcp_configure instead of mcp_scope to keep the host 404 handler in control.'],
   },
   client_stdio: {
     title: 'Minimal stdio MCP client',

@@ -131,7 +131,7 @@ Differences worth knowing:
 
 | | Axum | Actix |
 |---|---|---|
-| BYO mount | `mcp_routes(state, &mount, http_handler)` | `mcp_scope(state, http_handler, &mount)` — handler as `Arc`, **different argument order** |
+| BYO mount | `mcp_routes` / `mcp_routes_without_fallback` | `mcp_scope` / `mcp_configure` — handler as `Arc`, **different argument order** |
 | TLS features | `ssl`, `tls-no-provider` | `ssl` only |
 | Runtime handle | `AxumRuntime` | `ActixRuntime` (same `await_server` / `graceful_shutdown` shape) |
 
@@ -141,10 +141,17 @@ The actix mount takes the handler wrapped in an `Arc` because actix-web builds i
 
 `start()` blocks until shutdown; `start_runtime()` hands back an `ActixRuntime` that also implements `McpHttpServer`. As in v2 generally, `sessions()` is empty and `runtime_by_session()` always fails — no long-lived sessions exist, so the default `notify_*` methods cannot deliver; server-originated events belong on an open `subscriptions/listen` stream. Graceful shutdown stops listen streams first, then the actix server.
 
+## Examples
+
+- `actix-mcp-hello-world` — minimal server above (`cargo run --example actix-mcp-hello-world -p rust-mcp-actix`)
+- `actix-mcp-standalone` — notes server with tools, resources, resource subscriptions, prompts, and completions ([README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-actix/examples/actix-mcp-standalone))
+- `actix-mcp-byo` — notes server mounted into an existing Actix-web app ([BYO guide](/docs/examples/byo-server/actix), [README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-actix/examples/actix-mcp-byo))
+
 ## Related pages
 
 - [HTTP Backends Overview](/docs/http-backends/overview)
 - [Axum Backend](/docs/http-backends/axum)
 - [BYO Server](/docs/http-backends/byo-server)
 - [HTTP Mounting and Status Codes](/docs/http-backends/http-mounting)
+- [Examples Overview](/docs/examples/overview)
 - [TLS](/docs/http-backends/tls)

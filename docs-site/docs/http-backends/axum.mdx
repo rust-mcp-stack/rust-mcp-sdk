@@ -130,7 +130,7 @@ async fn main() -> SdkResult<()> {
 | `host` / `port` | `String` / `u16` | `"127.0.0.1"` / `8080` | Bind address; `http(s)://` prefixes are stripped |
 | `custom_streamable_http_endpoint` | `Option<String>` | `None` → `/mcp` | The POST endpoint |
 | `custom_sse_endpoint` / `custom_messages_endpoint` | `Option<String>` | `None` → `/sse` / `/messages` | Legacy SSE paths — see [Legacy SSE](/docs/transports/sse-legacy) |
-| `sse_support` | `bool` | `true` | Controls the startup log line only; the legacy routes are mounted either way and `POST /messages` answers `410 Gone` |
+| `sse_support` | `bool` | `true` | Enable the legacy `/sse` and `/messages` routes |
 | `transport_options` | `Arc<TransportOptions>` | defaults | Request `timeout`, `max_line_length`, `channel_capacity` |
 | `enable_json_response` | `Option<bool>` | `None` → `false` | `true` = single-shot JSON replies instead of an SSE response stream |
 | `ping_interval` | `Duration` | 12 s | Keep-alive pacing on open response streams. **Not** a JSON-RPC `ping` request — 2026-07-28 has no ping RPC |
@@ -153,10 +153,17 @@ async fn main() -> SdkResult<()> {
 - `ssl` — rustls via `axum-server` (`tls-rustls`), installs the `aws_lc_rs` default provider.
 - `tls-no-provider` — links `axum-server` without auto-installing a crypto provider (bring your own). It is not an alternative to `ssl`: the in-process `enable_ssl` path is compiled only with `ssl`, so enabling TLS through the options struct without it still panics.
 
+## Examples
+
+- `axum-mcp-hello-world` — minimal server above (`cargo run --example axum-mcp-hello-world -p rust-mcp-axum`)
+- `axum-mcp-standalone` — notes server with tools, resources, resource subscriptions, prompts, and completions ([README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum/examples/axum-mcp-standalone))
+- `axum-mcp-byo` — notes server mounted into an existing Axum app ([BYO guide](/docs/examples/byo-server/axum), [README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum/examples/axum-mcp-byo))
+
 ## Related pages
 
 - [HTTP Backends Overview](/docs/http-backends/overview)
 - [HTTP Mounting and Status Codes](/docs/http-backends/http-mounting)
 - [BYO Server](/docs/http-backends/byo-server)
 - [TLS](/docs/http-backends/tls)
+- [Examples Overview](/docs/examples/overview)
 - [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http)

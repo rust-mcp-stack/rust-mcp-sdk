@@ -101,7 +101,7 @@
     {
       "id": "byo-axum",
       "title": "Mount MCP in an existing Axum app",
-      "summary": "Add MCP routes to an Axum application that already owns its router and state using mcp_routes + McpMountOptions.",
+      "summary": "Add MCP routes to an Axum application that already owns its router and state using mcp_routes_without_fallback + McpMountOptions.",
       "sdk_version": "2.x",
       "transport": "byo",
       "auth": "none",
@@ -112,7 +112,7 @@
         "server"
       ],
       "use_case": "Adding MCP endpoints to an existing Axum web service.",
-      "architecture": "Shared McpAppState + McpHttpHandler, merged into an existing Router via mcp_routes().",
+      "architecture": "Shared McpAppState + McpHttpHandler, merged into an existing Router via mcp_routes_without_fallback() so the host keeps its fallback.",
       "commands": [
         "cargo build",
         "cargo run"

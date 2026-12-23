@@ -13,9 +13,9 @@ The SDK ships its HTTP transport as two layers: a framework-agnostic core (`mcp_
 
 `McpHttpHandler` (compiled into `rust-mcp-sdk` with the `streamable-http` feature) is framework-neutral: it accepts an `http::Request<&str>` and an `Arc<McpAppState>` and returns an `http::Response<GenericBody>`. The backend adapters pick which of its endpoint methods to call from the request path, and inside `handle_streamable_http` it dispatches by HTTP method; it also enforces the header gates described in [Transports overview](/docs/transports/overview). Nothing in it imports axum or actix types, which is why one handler can serve any framework.
 
-`McpAppState` carries everything the handler needs: the server handler, server details, id generators, transport options, ping interval, the listen-stream registry with its `max_listen_streams` ceiling, and an optional message observer.
+`McpAppState` carries everything the handler needs: the server handler, server details, id generators, transport options, ping interval, the listen-stream registry (`active_listen_streams`, `listen_hub`, `max_listen_streams`), and an optional message observer.
 
-The protocol (`2026-07-28`) is fully stateless: every request is handled on its own, with no handshake, session identifier, or server-side event retention. The backends below reflect that — none of them configure session or event stores, and graceful shutdown only has to drain in-flight streaming responses.
+The protocol (`2026-07-28`) is fully stateless: every request is handled on its own, with no handshake, session identifier, or server-side event retention. The backends below reflect that — none of them configure session or event stores; `listen_hub` routes subscription-scoped notifications between requests, and graceful shutdown closes open `subscriptions/listen` streams before draining in-flight responses.
 
 ## Two ways in
 
@@ -89,7 +89,7 @@ let router = axum::Router::new().merge(rust_mcp_axum::mcp_routes(
 </TabItem>
 </Tabs>
 
-The turnkey factories (`create_axum_server`, `create_actix_server`, `create_warp_server`, `create_rocket_server`, `create_poem_server`) build the listener, body limits, TLS (feature `ssl`), DNS-rebinding protection, shutdown signal handling and the `McpHttpServer` runtime for you, and serve a route set with `POST /mcp` as the Streamable HTTP endpoint, the legacy `/sse` and `/messages` routes for old clients, and an optional `/health` probe. The BYO builders — `mcp_routes` (Axum), `mcp_scope` (Actix), `mcp_filter` (Warp), `mcp_routes` (Rocket), and `mcp_route` (Poem) — return the same route set so you can merge it into an existing application, which is the path to take when the web server already exists. In both styles the protocol logic is identical because it all lives in the shared core.
+The turnkey factories (`create_axum_server`, `create_actix_server`, `create_warp_server`, `create_rocket_server`, `create_poem_server`) build the listener, body limits, TLS (feature `ssl`), DNS-rebinding protection, shutdown signal handling and the `McpHttpServer` runtime for you, and serve a route set with `POST /mcp` as the Streamable HTTP endpoint, the legacy `/sse` and `/messages` routes for old clients when `sse_support` is enabled, and an optional `/health` probe. The BYO builders — `mcp_routes` / `mcp_routes_without_fallback` (Axum), `mcp_scope` / `mcp_configure` (Actix), `mcp_filter` / `mcp_filter_with_sse` (Warp), `mcp_routes` / `mcp_routes_with_sse` (Rocket), and `mcp_route` / `mcp_route_with_sse` (Poem) — return the same route set so you can merge it into an existing application, which is the path to take when the web server already exists. In both styles the protocol logic is identical because it all lives in the shared core.
 
 A final note on features: the backend crates require the `streamable-http` (or `sse`) feature of `rust-mcp-sdk` to compile `mcp_http` at all, and HTTPS support comes from their own `ssl` feature. See [Installation](/docs/getting-started/installation) for the exact feature matrix.
 
