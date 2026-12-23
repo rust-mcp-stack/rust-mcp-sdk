@@ -32,3 +32,17 @@ let app = existing_routes.or(mcp).unify();
 ```
 
 `mcp_filter` rejects non-MCP paths before reading the body so it can be composed ahead of existing Warp routes. Default features are `server`, `sse`, and `auth`; enable `ssl` for standalone TLS. See the [rust-mcp-warp README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp).
+
+The notes BYO example uses `mcp_filter_with_sse(..., false)` to mount only the stateless `/mcp` and health endpoints.
+
+## Examples
+
+- `warp-mcp-hello-world` — minimal turnkey `say_hello` server (`cargo run --example warp-mcp-hello-world -p rust-mcp-warp`)
+- `warp-mcp-standalone` — notes server with tools, resources, resource subscriptions, prompts, and completions ([README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp/examples/warp-mcp-standalone))
+- `warp-mcp-byo` — notes server mounted beside `GET /api/notes` in an existing Warp app ([README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp/examples/warp-mcp-byo))
+
+## Related pages
+
+- [HTTP Backends Overview](/docs/http-backends/overview)
+- [BYO Server](/docs/http-backends/byo-server)
+- [Examples Overview](/docs/examples/overview)

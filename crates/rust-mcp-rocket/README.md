@@ -149,9 +149,10 @@ For targeted calls such as `tools/call`, `resources/read`, and `prompts/get`, al
 ## Examples
 
 ```sh
-cargo run -p rust-mcp-rocket --example mcp-task-server-standalone
-cargo run -p rust-mcp-rocket --example mcp-task-server-byo
+cargo run -p rust-mcp-rocket --example rocket-mcp-hello-world
+cargo run -p rust-mcp-rocket --example rocket-mcp-standalone
+cargo run -p rust-mcp-rocket --example rocket-mcp-byo
 ```
 
-- [`examples/mcp-task-server-standalone`](./examples/mcp-task-server-standalone/README.md)
-- [`examples/mcp-task-server-byo`](./examples/mcp-task-server-byo/README.md)
+- [`examples/rocket-mcp-standalone`](./examples/rocket-mcp-standalone/README.md)
+- [`examples/rocket-mcp-byo`](./examples/rocket-mcp-byo/README.md)

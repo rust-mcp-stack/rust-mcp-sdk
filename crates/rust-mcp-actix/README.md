@@ -155,6 +155,7 @@ let state = Arc::new(McpAppState {
     extensions: Arc::new(tokio::sync::RwLock::new(None)),
     active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
     max_listen_streams: rust_mcp_sdk::mcp_http::DEFAULT_MAX_LISTEN_STREAMS,
+    listen_hub: Default::default(),
 });
 
 let http_handler = Arc::new(McpHttpHandler::new(None, vec![], None));
@@ -179,7 +180,7 @@ HttpServer::new(move || {
 .await?;
 ```
 
-👉 See the full working example: [`examples/byo-server.rs`](examples/byo-server.rs)
+👉 See the full working example: [`examples/actix-mcp-byo/`](examples/actix-mcp-byo/README.md)
 
 ---
 
@@ -279,13 +280,15 @@ When using Streamable HTTP transport, follow these best practices:
 
 | Example | Description |
 |---|---|
-| [`hello-world-server.rs`](examples/hello-world-server.rs) | Minimal turnkey Actix MCP server |
-| [`byo-server.rs`](examples/byo-server.rs) | Mount MCP on an existing Actix-web app via `mcp_scope()` |
+| [`actix-mcp-hello-world.rs`](examples/actix-mcp-hello-world.rs) | Minimal turnkey Actix MCP server with a `say_hello` tool |
+| [`actix-mcp-standalone/`](examples/actix-mcp-standalone/README.md) | Notes MCP server with tools, resources, subscriptions, prompts, and completions |
+| [`actix-mcp-byo/`](examples/actix-mcp-byo/README.md) | Mount the notes MCP server on an existing Actix-web app via `mcp_configure()` |
 
 Run them with:
 ```bash
-cargo run -p rust-mcp-actix --example hello-world-server
-cargo run -p rust-mcp-actix --example byo-server
+cargo run -p rust-mcp-actix --example actix-mcp-hello-world
+cargo run -p rust-mcp-actix --example actix-mcp-standalone
+cargo run -p rust-mcp-actix --example actix-mcp-byo
 ```
 
 ---

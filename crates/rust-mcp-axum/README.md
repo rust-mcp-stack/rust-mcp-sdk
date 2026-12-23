@@ -144,7 +144,7 @@ struct HelloHandler;
 #[async_trait::async_trait]
 impl ServerHandler for HelloHandler {}
 
-// STEP 1: Build the shared MCP application state
+// Build the shared MCP application state
 let state = Arc::new(McpAppState {
     id_generator: Arc::new(UuidGenerator {}),
     stream_id_gen: Arc::new(FastIdGenerator::new(Some("s_"))),
@@ -157,12 +157,13 @@ let state = Arc::new(McpAppState {
     extensions: Arc::new(tokio::sync::RwLock::new(None)),
     active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
     max_listen_streams: DEFAULT_MAX_LISTEN_STREAMS,
+    listen_hub: Default::default(),
 });
 
-// STEP 2: Create the HTTP handler (handles auth, middlewares, health)
+// Create the HTTP handler (auth, middlewares, health)
 let http_handler = McpHttpHandler::new(None, vec![], None);
 
-// STEP 3: Define MCP endpoint mount paths
+// Define MCP endpoint mount paths
 let mount = McpMountOptions {
     streamable_http_endpoint: "/mcp".into(),
     sse_endpoint: "/sse".into(),
@@ -171,18 +172,18 @@ let mount = McpMountOptions {
     ..Default::default()
 };
 
-// STEP 4: Merge MCP routes into your existing Axum router
+// Merge MCP routes into the existing Axum router
 let app = Router::new()
     .route("/api/custom", get(my_custom_handler))
     .merge(mcp_routes(state, &mount, http_handler));
 
-// STEP 5: Bind and serve as usual
+// Bind and serve as usual
 axum_server::bind("127.0.0.1:8080".parse()?)
     .serve(app.into_make_service())
     .await?;
 ```
 
-👉 See the full working example: [`examples/byo-server.rs`](examples/byo-server.rs)
+👉 See the full working example: [`examples/axum-mcp-byo/`](examples/axum-mcp-byo/README.md)
 
 ---
 
@@ -281,16 +282,18 @@ When using Streamable HTTP transport, follow these best practices:
 
 | Example | Description |
 |---|---|
-| [`hello-world-server.rs`](examples/hello-world-server.rs) | Minimal turnkey Axum MCP server |
-| [`byo-server.rs`](examples/byo-server.rs) | Mount MCP on an existing Axum router via `mcp_routes()` |
+| [`axum-mcp-hello-world.rs`](examples/axum-mcp-hello-world.rs) | Minimal turnkey Axum MCP server with a `say_hello` tool |
+| [`axum-mcp-standalone/`](examples/axum-mcp-standalone/README.md) | Notes MCP server with tools, resources, subscriptions, prompts, and completions |
+| [`axum-mcp-byo/`](examples/axum-mcp-byo/README.md) | Mount the notes MCP server on an existing Axum router via `mcp_routes_without_fallback()` |
 
 Run them with:
 ```bash
-cargo run -p rust-mcp-axum --example hello-world-server
-cargo run -p rust-mcp-axum --example byo-server
+cargo run -p rust-mcp-axum --example axum-mcp-hello-world
+cargo run -p rust-mcp-axum --example axum-mcp-standalone
+cargo run -p rust-mcp-axum --example axum-mcp-byo
 ```
 
-Also see the more complete examples in [`crates/rust-mcp-sdk/examples/`](../rust-mcp-sdk/examples/).
+Also see the SDK-level examples in [`crates/rust-mcp-sdk/examples/`](../rust-mcp-sdk/examples/).
 
 ---
 

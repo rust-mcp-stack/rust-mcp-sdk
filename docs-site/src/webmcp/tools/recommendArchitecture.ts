@@ -26,7 +26,7 @@ export async function recommendArchitecture(args: Record<string, unknown>, ctx: 
     reasoning.push('The use case describes acting as an MCP client rather than exposing a server.');
   } else if (existingWebApp) {
     recipe = 'byo-axum';
-    architecture = 'Mount MCP routes into the existing Axum app with mcp_routes() + McpMountOptions.';
+    architecture = 'Mount MCP routes into the existing Axum app with mcp_routes_without_fallback() + McpMountOptions.';
     reasoning.push('Existing web app: mount MCP alongside existing routes instead of creating a second server.');
     reasoning.push('Use byo-actix if the existing app is Actix-web.');
   } else if (needsBrowserWebmcp) {

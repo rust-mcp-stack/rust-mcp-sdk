@@ -34,7 +34,9 @@ ssl = ["server", "dep:rustls", "dep:tokio-rustls", "dep:hyper-util"]
 
 [dev-dependencies]
 async-trait = { workspace = true }
-rust-mcp-sdk = { workspace = true, features = ["macros", "server", "streamable-http"] }
+base64 = { workspace = true }
+reqwest = { workspace = true }
+rust-mcp-sdk = { workspace = true, features = ["client", "macros", "server", "streamable-http"] }
 serde = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time"] }

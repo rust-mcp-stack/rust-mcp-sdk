@@ -28,3 +28,17 @@ let app = rocket::build().mount("/", routes);
 ```
 
 `mcp_routes` does not install a global catcher, so the host app keeps its own 404 handling. Default features are `sse` and `auth`; enable `ssl` for Rocket TLS. See the [rust-mcp-rocket README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-rocket).
+
+The notes BYO example uses `mcp_routes_with_sse(..., false)` to mount only the stateless `/mcp` and health endpoints alongside the host routes and catcher.
+
+## Examples
+
+- `rocket-mcp-hello-world` — minimal turnkey `say_hello` server (`cargo run --example rocket-mcp-hello-world -p rust-mcp-rocket`)
+- `rocket-mcp-standalone` — notes server with tools, resources, resource subscriptions, prompts, and completions ([README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-rocket/examples/rocket-mcp-standalone))
+- `rocket-mcp-byo` — notes server mounted beside `GET /api/notes` in an existing Rocket app ([README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-rocket/examples/rocket-mcp-byo))
+
+## Related pages
+
+- [HTTP Backends Overview](/docs/http-backends/overview)
+- [BYO Server](/docs/http-backends/byo-server)
+- [Examples Overview](/docs/examples/overview)

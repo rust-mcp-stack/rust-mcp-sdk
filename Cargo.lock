@@ -2806,6 +2806,7 @@ dependencies = [
  "actix-rt",
  "actix-web",
  "async-trait",
+ "base64 0.23.1",
  "bytes",
  "futures",
  "futures-util",
@@ -2829,9 +2830,11 @@ dependencies = [
  "async-trait",
  "axum",
  "axum-server",
+ "base64 0.23.1",
  "futures",
  "http 1.6.0",
  "http-body-util",
+ "reqwest",
  "rust-mcp-sdk",
  "rustls",
  "serde",
@@ -2889,6 +2892,7 @@ name = "rust-mcp-poem"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "bytes",
  "futures",
  "http 1.6.0",
@@ -2909,6 +2913,7 @@ name = "rust-mcp-rocket"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "bytes",
  "futures",
  "http 1.6.0",
@@ -2992,11 +2997,13 @@ name = "rust-mcp-warp"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "bytes",
  "futures",
  "http 1.6.0",
  "http-body-util",
  "hyper-util",
+ "reqwest",
  "rust-mcp-sdk",
  "rustls",
  "serde",

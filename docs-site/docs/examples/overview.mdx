@@ -4,7 +4,7 @@ title: Examples Overview
 description: Ready-to-run MCP server, client, auth and BYO-server examples
 ---
 
-The v2 examples mirror the MCP **2026-07-28** stateless protocol and live in four crates.
+The v2 examples mirror the MCP **2026-07-28** stateless protocol and live across the SDK, auth, and HTTP adapter crates.
 
 ## Categories
 
@@ -13,15 +13,31 @@ The v2 examples mirror the MCP **2026-07-28** stateless protocol and live in fou
 | Servers (stdio, Streamable HTTP, core variants, health) | `rust-mcp-sdk` | [Quick Start Server (Stdio)](/docs/examples/servers/quick-start-server-stdio) · [Quick Start Server (Streamable HTTP)](/docs/examples/servers/quick-start-streamable-http) · [Hello World Server (Stdio)](/docs/examples/servers/hello-world-mcp-server-stdio) · [Hello World Server (Stdio Core)](/docs/examples/servers/hello-world-mcp-server-stdio-core) · [Hello World Server (Streamable HTTP)](/docs/examples/servers/hello-world-server-streamable-http) · [Hello World Server (Streamable HTTP Core)](/docs/examples/servers/hello-world-server-streamable-http-core) · [Streamable HTTP Health Check](/docs/examples/servers/streamable-http-healthcheck) |
 | Clients (stdio, Streamable HTTP, legacy SSE, core variants) | `rust-mcp-sdk` | [Quick Start Client](/docs/examples/clients/quick-start-client-stdio) · [Simple Client (Stdio)](/docs/examples/clients/simple-mcp-client-stdio) · [Simple Client (Stdio Core)](/docs/examples/clients/simple-mcp-client-stdio-core) · [Simple Client (SSE Legacy)](/docs/examples/clients/simple-mcp-client-sse) · [Simple Client (SSE Legacy Core)](/docs/examples/clients/simple-mcp-client-sse-core) · [Simple Client (Streamable HTTP)](/docs/examples/clients/simple-mcp-client-streamable-http) · [Simple Client (Streamable HTTP Core)](/docs/examples/clients/simple-mcp-client-streamable-http-core) |
 | Auth | `rust-mcp-sdk`, `rust-mcp-extra` | [Server OAuth](/docs/examples/auth/server-oauth-remote) · [Client OAuth](/docs/examples/auth/client-oauth) · [Keycloak](/docs/examples/auth/keycloak) · [WorkOS](/docs/examples/auth/workos) · [Scalekit](/docs/examples/auth/scalekit) |
-| BYO-server | `rust-mcp-axum`, `rust-mcp-actix` | [BYO Server (Axum)](/docs/examples/byo-server/axum) · [BYO Server (Actix)](/docs/examples/byo-server/actix) |
+| HTTP adapter examples | `rust-mcp-actix`, `rust-mcp-axum`, `rust-mcp-warp`, `rust-mcp-rocket`, `rust-mcp-poem` | Every adapter ships `<adapter>-mcp-hello-world`, `<adapter>-mcp-standalone`, and `<adapter>-mcp-byo` — see [HTTP adapter examples](#http-adapter-examples) below |
+| BYO-server guides | `rust-mcp-axum`, `rust-mcp-actix` | [BYO Server (Axum)](/docs/examples/byo-server/axum) · [BYO Server (Actix)](/docs/examples/byo-server/actix) |
+
+## HTTP adapter examples
+
+Each HTTP adapter crate ships the same three example targets:
+
+| Adapter crate | Hello world | Notes standalone | Notes BYO |
+| --- | --- | --- | --- |
+| `rust-mcp-actix` | `actix-mcp-hello-world` | `actix-mcp-standalone` | `actix-mcp-byo` |
+| `rust-mcp-axum` | `axum-mcp-hello-world` | `axum-mcp-standalone` | `axum-mcp-byo` |
+| `rust-mcp-warp` | `warp-mcp-hello-world` | `warp-mcp-standalone` | `warp-mcp-byo` |
+| `rust-mcp-rocket` | `rocket-mcp-hello-world` | `rocket-mcp-standalone` | `rocket-mcp-byo` |
+| `rust-mcp-poem` | `poem-mcp-hello-world` | `poem-mcp-standalone` | `poem-mcp-byo` |
+
+The hello-world targets expose a single `say_hello` tool. The notes targets expose an in-memory notes collection with `create_note`, `update_note`, `delete_note`, and `search_notes`; `notes://guide`, `notes://notes`, `notes://notes/{id}`, and `notes://assets/notes-badge.png` resources; `subscriptions/listen` resource updates; the `summarize_notes` prompt; and completions. Each standalone/BYO directory includes a README and smoke tests runnable with `cargo test -p rust-mcp-<adapter> --example <target>`. The BYO variants also serve `GET /api/notes` and `GET /api/notes/{id}` from the same `Arc<NoteStore>` as MCP.
 
 ## Running examples
 
 ```bash
 git clone https://github.com/rust-mcp-stack/rust-mcp-sdk.git
 cd rust-mcp-sdk
-# The repo is a virtual workspace, so always pass -p; example names match file names
+# The repo is a virtual workspace, so always pass -p; targets match file or directory names
 cargo run --example hello-world-mcp-server-stdio -p rust-mcp-sdk
+cargo run --example axum-mcp-standalone -p rust-mcp-axum
 ```
 
 No extra `--features` are needed — the required features are enabled by default. The `rust-mcp-extra` auth examples (`keycloak-auth`, `workos-auth`, `scalekit-auth`) read provider settings from environment variables; see their pages.
@@ -32,4 +48,4 @@ Server and client examples import `examples/common/`: shared `ExampleServerHandl
 
 ## Pairing
 
-Client examples target `@modelcontextprotocol/server-everything` (launched directly over stdio; SSE/HTTP variants expect it on port 3001). SDK server examples listen on port 8080 (`mcp-server-oauth-remote` and the `rust-mcp-extra` servers on 3000) and pair naturally with [MCP Inspector](/docs/deployment/mcp-inspector), or with the SDK HTTP clients when you point the URL at them. The two quick-start pages are the server/client pair from the [Quickstart](/docs/getting-started/quickstart) guide.
+Client examples target `@modelcontextprotocol/server-everything` (launched directly over stdio; SSE/HTTP variants expect it on port 3001). SDK server examples listen on port 8080 (`mcp-server-oauth-remote` and the `rust-mcp-extra` servers on 3000) and pair naturally with [MCP Inspector](/docs/deployment/mcp-inspector), or with the SDK HTTP clients when you point the URL at them. The two quick-start pages are the server/client pair from the [Quickstart](/docs/getting-started/quickstart) guide. The HTTP adapter notes examples also listen on port 8080; their BYO variants add `GET /api/notes` on the same port.

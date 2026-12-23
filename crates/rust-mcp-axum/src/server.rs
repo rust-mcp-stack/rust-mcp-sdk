@@ -355,6 +355,7 @@ impl AxumServer {
             extensions: Arc::new(tokio::sync::RwLock::new(None)),
             active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
             max_listen_streams: server_options.max_listen_streams,
+            listen_hub: Default::default(),
         });
 
         // populate middlewares

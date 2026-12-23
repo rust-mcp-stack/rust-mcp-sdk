@@ -12,11 +12,11 @@ The generated API reference for every published crate lives on docs.rs. The 2.x 
 | `rust-mcp-transport` | [docs.rs/rust-mcp-transport](https://docs.rs/rust-mcp-transport/latest) | Stdio, SSE (legacy) and Streamable HTTP transports |
 | `rust-mcp-macros` | [docs.rs/rust-mcp-macros](https://docs.rs/rust-mcp-macros/latest) | `#[mcp_tool]`, `mcp_icon!`, `JsonSchema` and friends |
 | `rust-mcp-extra` | [docs.rs/rust-mcp-extra](https://docs.rs/rust-mcp-extra/latest) | Keycloak/WorkOS/Scalekit providers, token verifiers, ID generators |
-| `rust-mcp-axum` | [docs.rs/rust-mcp-axum](https://docs.rs/rust-mcp-axum/latest) | Axum HTTP backend (`create_axum_server`, `mcp_routes`) |
-| `rust-mcp-actix` | [docs.rs/rust-mcp-actix](https://docs.rs/rust-mcp-actix/latest) | Actix-web backend (`create_actix_server`, `mcp_scope`) |
-| `rust-mcp-warp` | [docs.rs/rust-mcp-warp](https://docs.rs/rust-mcp-warp/latest) | Warp backend (`create_warp_server`, `mcp_filter`) |
-| `rust-mcp-rocket` | [docs.rs/rust-mcp-rocket](https://docs.rs/rust-mcp-rocket/latest) | Rocket backend (`create_rocket_server`, `mcp_routes`) |
-| `rust-mcp-poem` | [docs.rs/rust-mcp-poem](https://docs.rs/rust-mcp-poem/latest) | Poem backend (`create_poem_server`, `mcp_route`) |
+| `rust-mcp-axum` | [docs.rs/rust-mcp-axum](https://docs.rs/rust-mcp-axum/latest) | Axum HTTP backend (`create_axum_server`, `mcp_routes`, `mcp_routes_without_fallback`) |
+| `rust-mcp-actix` | [docs.rs/rust-mcp-actix](https://docs.rs/rust-mcp-actix/latest) | Actix-web backend (`create_actix_server`, `mcp_scope`, `mcp_configure`) |
+| `rust-mcp-warp` | [docs.rs/rust-mcp-warp](https://docs.rs/rust-mcp-warp/latest) | Warp backend (`create_warp_server`, `mcp_filter`, `mcp_filter_with_sse`) |
+| `rust-mcp-rocket` | [docs.rs/rust-mcp-rocket](https://docs.rs/rust-mcp-rocket/latest) | Rocket backend (`create_rocket_server`, `mcp_routes`, `mcp_routes_with_sse`) |
+| `rust-mcp-poem` | [docs.rs/rust-mcp-poem](https://docs.rs/rust-mcp-poem/latest) | Poem backend (`create_poem_server`, `mcp_route`, `mcp_route_with_sse`) |
 
 Message types come from `rust-mcp-schema` ([latest](https://docs.rs/rust-mcp-schema/latest)), now a standalone crate: `rust-mcp-sdk::schema` re-exports its `mcp_2026_07_28` module (plus `schema_utils`), so all wire types - `ServerDetails`, `ServerResult`, `RequestMetaObject`, error codes - are one import away.
 
@@ -27,7 +27,7 @@ Message types come from `rust-mcp-schema` ([latest](https://docs.rs/rust-mcp-sch
 | `mcp_handlers` | `ServerHandler`, `ClientHandler` and the raw-dispatch `*HandlerCore` traits; `RequestStateCodec` (re-exported through `mcp_server` / `mcp_client`) |
 | `mcp_runtimes` | `ServerRuntime` / `ClientRuntime` and the `server_runtime` / `client_runtime` entry points |
 | `mcp_traits` | `McpServer`, `McpClient`, `McpDispatch`, `McpHttpServer` (default notification proxies), `RequestContext` |
-| `mcp_http` | Framework-agnostic HTTP layer: `McpHttpHandler`, `McpAppState`, middleware, DNS-rebinding guard, `HealthHandler` (needs the `sse`, `streamable-http` or `auth` feature) |
+| `mcp_http` | Framework-agnostic HTTP layer: `McpHttpHandler`, `McpAppState`, `ListenHub`, middleware, DNS-rebinding guard, `HealthHandler` (needs the `sse`, `streamable-http` or `auth` feature) |
 | `auth` | Client and server OAuth 2.0: discovery, DCR, PKCE, token stores, `RemoteAuthProvider` |
 | `id_generator` | `FastIdGenerator`, `UuidGenerator` and other ID strategies |
 | `schema` | Re-export of `rust-mcp-schema` 2.x (`mcp_2026_07_28` + `schema_utils`) |

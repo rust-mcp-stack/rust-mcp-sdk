@@ -293,31 +293,22 @@ MCP_CLIENT_ID=my-client-id MCP_CLIENT_SECRET=my-client-secret MCP_SCOPE="mcp too
 
 ---
 
-## Actix-web Examples
+## HTTP adapter examples
 
-Examples for the `rust-mcp-actix` crate (Actix-web HTTP backend) live in a separate location:
+Each HTTP adapter crate ships a matching set of examples:
 
-```
-crates/rust-mcp-actix/examples/
-```
+| Example target | Description |
+| --- | --- |
+| `<adapter>-mcp-hello-world` | Minimal turnkey MCP server with a `say_hello` tool |
+| `<adapter>-mcp-standalone` | Notes MCP server with tools, resources, subscriptions, prompts, and completions |
+| `<adapter>-mcp-byo` | Notes MCP server mounted into an existing application with ordinary HTTP routes |
 
-- [`hello-world-server.rs`](../../../crates/rust-mcp-actix/examples/hello-world-server.rs) - Minimal Actix MCP server (Streamable HTTP + SSE)
-- [`byo-server.rs`](../../../crates/rust-mcp-actix/examples/byo-server.rs) - Mount MCP on an existing Actix-web app using `mcp_scope()`
-
-To run them:
-```bash
-cargo run -p rust-mcp-actix --example hello-world-server
-cargo run -p rust-mcp-actix --example byo-server
-```
-
-Similarly, Axum BYO-server examples live in:
-```
-crates/rust-mcp-axum/examples/
-```
-- [`hello-world-server.rs`](../../../crates/rust-mcp-axum/examples/hello-world-server.rs) - Minimal Axum MCP server
-- [`byo-server.rs`](../../../crates/rust-mcp-axum/examples/byo-server.rs) - Mount MCP on an existing Axum router using `mcp_routes()`
+`<adapter>` is one of `actix`, `axum`, `warp`, `rocket`, or `poem`, for example:
 
 ```bash
-cargo run -p rust-mcp-axum --example hello-world-server
-cargo run -p rust-mcp-axum --example byo-server
+cargo run -p rust-mcp-axum --example axum-mcp-hello-world
+cargo run -p rust-mcp-axum --example axum-mcp-standalone
+cargo run -p rust-mcp-axum --example axum-mcp-byo
 ```
+
+Each `examples/<adapter>-mcp-standalone/` and `examples/<adapter>-mcp-byo/` directory in the adapter crate has its own README with run instructions, tool/resource details, and smoke-test notes.

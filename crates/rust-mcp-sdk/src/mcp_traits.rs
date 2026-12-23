@@ -23,5 +23,7 @@ pub use mcp_handler::*;
 #[cfg(feature = "server")]
 pub use mcp_http_server::*;
 #[cfg(feature = "server")]
+pub(crate) use mcp_server::notification_matches_filter;
+#[cfg(feature = "server")]
 pub use mcp_server::*;
 pub use request_id_gen::*;

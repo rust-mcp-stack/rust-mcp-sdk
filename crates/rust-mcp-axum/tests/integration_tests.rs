@@ -45,6 +45,7 @@ fn make_app(http_handler: McpHttpHandler, mount: &McpMountOptions) -> Router {
         extensions: Arc::new(tokio::sync::RwLock::new(None)),
         active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
         max_listen_streams: rust_mcp_sdk::mcp_http::DEFAULT_MAX_LISTEN_STREAMS,
+        listen_hub: Default::default(),
     });
     mcp_routes(state, mount, http_handler)
 }

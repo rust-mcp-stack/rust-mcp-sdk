@@ -8,7 +8,7 @@ The Axum, Actix, Warp, Rocket, and Poem adapters are thin wrappers. Any framewor
 
 ## The two integration points
 
-1. **`McpAppState`** — a plain `Arc`-able struct holding `server_details`, your `handler` (`Arc<dyn McpServerHandler>`), id generators, `ping_interval`, `transport_options`, `enable_json_response`, `message_observer`, and the `subscriptions/listen` registry. Build it exactly as shown on the [BYO Server](/docs/http-backends/byo-server) page — the field set is framework-neutral.
+1. **`McpAppState`** — a plain `Arc`-able struct holding `server_details`, your `handler` (`Arc<dyn McpServerHandler>`), id generators, `ping_interval`, `transport_options`, `enable_json_response`, `message_observer`, and the `subscriptions/listen` registry (`active_listen_streams`, `listen_hub`, `max_listen_streams`). Build it exactly as shown on the [BYO Server](/docs/http-backends/byo-server) page — the field set is framework-neutral.
 2. **`McpHttpHandler`** — the dispatch surface. Created with `McpHttpHandler::new(auth, middlewares, health_handler)`, it exposes one method per endpoint group:
 
 ```rust

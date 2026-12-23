@@ -19,23 +19,22 @@ tracing-subscriber = "0.3"
 
 ## Minimal server
 
-This is `crates/rust-mcp-axum/examples/hello-world-server.rs` — complete and runnable (`cargo run --example hello-world-server -p rust-mcp-axum` from the repository):
+This is `crates/rust-mcp-axum/examples/axum-mcp-hello-world.rs` — complete and runnable (`cargo run --example axum-mcp-hello-world -p rust-mcp-axum` from the repository):
 
 ```rust
 use async_trait::async_trait;
-use rust_mcp_axum::{create_axum_server, AxumServerOptions};
 use rust_mcp_sdk::{
-    error::SdkResult, macros, mcp_icon,
+    McpServer, RequestContext, ServerDetails, error::SdkResult, macros, mcp_icon,
     mcp_server::{ServerHandler, ToMcpServerHandler},
     schema::*,
-    McpServer, RequestContext, ServerDetails,
 };
+use rust_mcp_axum::{AxumServerOptions, create_axum_server};
 
 #[macros::mcp_tool(
     name = "say_hello",
     description = "Returns a \"Hello from Rust MCP SDK!\" message"
 )]
-#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, macros::JsonSchema)]
+#[derive(Debug, serde::Deserialize, serde::Serialize, macros::JsonSchema)]
 pub struct SayHelloTool {}
 
 #[derive(Default)]
@@ -45,7 +44,7 @@ struct HelloHandler;
 impl ServerHandler for HelloHandler {
     async fn handle_list_tools_request(
         &self,
-        _params: Option<PaginatedRequestParams>,
+        _request: Option<PaginatedRequestParams>,
         _context: &RequestContext,
         _runtime: std::sync::Arc<dyn McpServer>,
     ) -> std::result::Result<ListToolsResult, RpcError> {
@@ -67,7 +66,8 @@ impl ServerHandler for HelloHandler {
     ) -> std::result::Result<ServerResult, CallToolError> {
         if params.name == "say_hello" {
             let text_content: ContentBlock =
-                TextContent::new("Hello from Rust MCP SDK (Axum)!".to_string(), None, None).into();
+                TextContent::new("Hello from Rust MCP SDK (Axum)!".to_string(), None, None)
+                    .into();
             Ok(ServerResult::CallToolResult(CallToolResult {
                 content: vec![text_content],
                 is_error: None,
@@ -80,7 +80,6 @@ impl ServerHandler for HelloHandler {
         }
     }
 }
-
 #[tokio::main]
 async fn main() -> SdkResult<()> {
     tracing_subscriber::fmt::init();
@@ -104,7 +103,9 @@ async fn main() -> SdkResult<()> {
             ..Default::default()
         },
         meta: None,
-        instructions: Some("An axum-based hello-world MCP server.".into()),
+        instructions: Some(
+            "Minimal hello-world MCP server built with rust-mcp-sdk and Axum.".into(),
+        ),
     };
 
     let server = create_axum_server(
@@ -113,12 +114,12 @@ async fn main() -> SdkResult<()> {
         AxumServerOptions {
             host: "127.0.0.1".into(),
             health_endpoint: Some("/health".into()),
+            sse_support: false,
             ..Default::default()
         },
     );
 
-    server.start().await?;
-    Ok(())
+    server.start().await
 }
 ```
 
@@ -129,7 +130,7 @@ async fn main() -> SdkResult<()> {
 | `host` / `port` | `String` / `u16` | `"127.0.0.1"` / `8080` | Bind address; `http(s)://` prefixes are stripped |
 | `custom_streamable_http_endpoint` | `Option<String>` | `None` → `/mcp` | The POST endpoint |
 | `custom_sse_endpoint` / `custom_messages_endpoint` | `Option<String>` | `None` → `/sse` / `/messages` | Legacy SSE paths — see [Legacy SSE](/docs/transports/sse-legacy) |
-| `sse_support` | `bool` | `true` | Controls the startup log line only; the legacy routes are mounted either way and `POST /messages` answers `410 Gone` |
+| `sse_support` | `bool` | `true` | Enable the legacy `/sse` and `/messages` routes |
 | `transport_options` | `Arc<TransportOptions>` | defaults | Request `timeout`, `max_line_length`, `channel_capacity` |
 | `enable_json_response` | `Option<bool>` | `None` → `false` | `true` = single-shot JSON replies instead of an SSE response stream |
 | `ping_interval` | `Duration` | 12 s | Keep-alive pacing on open response streams. **Not** a JSON-RPC `ping` request — 2026-07-28 has no ping RPC |
@@ -152,10 +153,17 @@ async fn main() -> SdkResult<()> {
 - `ssl` — rustls via `axum-server` (`tls-rustls`), installs the `aws_lc_rs` default provider.
 - `tls-no-provider` — links `axum-server` without auto-installing a crypto provider (bring your own). It is not an alternative to `ssl`: the in-process `enable_ssl` path is compiled only with `ssl`, so enabling TLS through the options struct without it still panics.
 
+## Examples
+
+- `axum-mcp-hello-world` — minimal server above (`cargo run --example axum-mcp-hello-world -p rust-mcp-axum`)
+- `axum-mcp-standalone` — notes server with tools, resources, resource subscriptions, prompts, and completions ([README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum/examples/axum-mcp-standalone))
+- `axum-mcp-byo` — notes server mounted into an existing Axum app ([BYO guide](/docs/examples/byo-server/axum), [README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum/examples/axum-mcp-byo))
+
 ## Related pages
 
 - [HTTP Backends Overview](/docs/http-backends/overview)
 - [HTTP Mounting and Status Codes](/docs/http-backends/http-mounting)
 - [BYO Server](/docs/http-backends/byo-server)
 - [TLS](/docs/http-backends/tls)
+- [Examples Overview](/docs/examples/overview)
 - [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http)

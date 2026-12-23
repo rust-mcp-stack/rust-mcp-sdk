@@ -68,6 +68,7 @@ async fn main() -> std::io::Result<()> {
         extensions: Arc::new(tokio::sync::RwLock::new(None)),
         active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
         max_listen_streams: rust_mcp_sdk::mcp_http::DEFAULT_MAX_LISTEN_STREAMS,
+        listen_hub: Default::default(),
     });
 
     let mut dns_rebinding = DnsRebindingOptions {

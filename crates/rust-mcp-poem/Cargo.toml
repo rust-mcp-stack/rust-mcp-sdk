@@ -30,9 +30,10 @@ ssl = ["poem/rustls"]
 
 [dev-dependencies]
 async-trait = { workspace = true }
+base64 = { workspace = true }
 reqwest = { workspace = true }
 poem = { workspace = true, features = ["test"] }
-rust-mcp-sdk = { workspace = true, features = ["macros", "server", "streamable-http"] }
+rust-mcp-sdk = { workspace = true, features = ["client", "macros", "server", "streamable-http"] }
 serde = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time"] }
 tracing = { workspace = true }

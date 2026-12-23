@@ -19,30 +19,37 @@ tracing-subscriber = "0.3"
 
 ## Minimal server
 
-Derived from `crates/rust-mcp-actix/examples/hello-world-server.rs` (schema types come from the SDK's re-export, `rust_mcp_sdk::schema`):
+Derived from `crates/rust-mcp-actix/examples/actix-mcp-hello-world.rs` (schema types come from the SDK's re-export, `rust_mcp_sdk::schema`):
 
 ```rust
-use rust_mcp_actix::{create_actix_server, ActixServerOptions};
+use async_trait::async_trait;
 use rust_mcp_sdk::{
-    error::SdkResult, mcp_icon,
-    mcp_server::ServerHandler,
+    McpServer, RequestContext, ServerDetails, error::SdkResult, macros, mcp_icon,
+    mcp_server::{ServerHandler, ToMcpServerHandler},
     schema::*,
-    McpServer, RequestContext, ServerDetails, ToMcpServerHandler,
 };
-use std::sync::Arc;
+use rust_mcp_actix::{ActixServerOptions, create_actix_server};
 
+#[macros::mcp_tool(
+    name = "say_hello",
+    description = "Returns a \"Hello from Rust MCP SDK!\" message"
+)]
+#[derive(Debug, serde::Deserialize, serde::Serialize, macros::JsonSchema)]
+pub struct SayHelloTool {}
+
+#[derive(Default)]
 struct HelloHandler;
 
-#[async_trait::async_trait]
+#[async_trait]
 impl ServerHandler for HelloHandler {
     async fn handle_list_tools_request(
         &self,
-        _params: Option<PaginatedRequestParams>,
+        _request: Option<PaginatedRequestParams>,
         _context: &RequestContext,
-        _runtime: Arc<dyn McpServer>,
+        _runtime: std::sync::Arc<dyn McpServer>,
     ) -> std::result::Result<ListToolsResult, RpcError> {
         Ok(ListToolsResult {
-            tools: vec![],
+            tools: vec![SayHelloTool::tool()],
             meta: None,
             next_cursor: None,
             cache_scope: ListToolsResultCacheScope::Private,
@@ -55,34 +62,34 @@ impl ServerHandler for HelloHandler {
         &self,
         params: CallToolRequestParams,
         _context: &RequestContext,
-        _runtime: Arc<dyn McpServer>,
+        _runtime: std::sync::Arc<dyn McpServer>,
     ) -> std::result::Result<ServerResult, CallToolError> {
-        let text_content: ContentBlock = TextContent::new(
-            format!("Hello from Actix MCP! You asked: {}", params.name),
-            None,
-            None,
-        )
-        .into();
-        Ok(ServerResult::CallToolResult(CallToolResult {
-            content: vec![text_content],
-            is_error: None,
-            meta: None,
-            result_type: "complete".to_string(),
-            structured_content: None,
-        }))
+        if params.name == "say_hello" {
+            let text_content: ContentBlock =
+                TextContent::new("Hello from Rust MCP SDK (Actix Web)!".to_string(), None, None)
+                    .into();
+            Ok(ServerResult::CallToolResult(CallToolResult {
+                content: vec![text_content],
+                is_error: None,
+                meta: None,
+                result_type: "complete".to_string(),
+                structured_content: None,
+            }))
+        } else {
+            Err(CallToolError::unknown_tool(params.name))
+        }
     }
 }
-
 #[tokio::main]
 async fn main() -> SdkResult<()> {
     tracing_subscriber::fmt::init();
 
     let server_details = ServerDetails {
         server_info: Implementation {
-            name: "Hello World MCP Server (Actix)".into(),
+            name: "Hello World MCP Server (Actix Web)".into(),
             version: "0.1.0".into(),
-            title: Some("Hello World MCP (Actix)".into()),
-            description: Some("test server, by Rust MCP SDK + Actix".into()),
+            title: Some("Hello World MCP (Actix Web)".into()),
+            description: Some("Minimal Actix Web MCP server by rust-mcp-sdk".into()),
             icons: vec![mcp_icon!(
                 src = "https://raw.githubusercontent.com/rust-mcp-stack/rust-mcp-sdk/main/assets/rust-mcp-icon.png",
                 mime_type = "image/png",
@@ -96,7 +103,9 @@ async fn main() -> SdkResult<()> {
             ..Default::default()
         },
         meta: None,
-        instructions: Some("server instructions...".into()),
+        instructions: Some(
+            "Minimal hello-world MCP server built with rust-mcp-sdk and Actix Web.".into(),
+        ),
     };
 
     let server = create_actix_server(
@@ -105,6 +114,7 @@ async fn main() -> SdkResult<()> {
         ActixServerOptions {
             host: "127.0.0.1".into(),
             health_endpoint: Some("/health".into()),
+            sse_support: false,
             ..Default::default()
         },
     );
@@ -121,7 +131,7 @@ Differences worth knowing:
 
 | | Axum | Actix |
 |---|---|---|
-| BYO mount | `mcp_routes(state, &mount, http_handler)` | `mcp_scope(state, http_handler, &mount)` — handler as `Arc`, **different argument order** |
+| BYO mount | `mcp_routes` / `mcp_routes_without_fallback` | `mcp_scope` / `mcp_configure` — handler as `Arc`, **different argument order** |
 | TLS features | `ssl`, `tls-no-provider` | `ssl` only |
 | Runtime handle | `AxumRuntime` | `ActixRuntime` (same `await_server` / `graceful_shutdown` shape) |
 
@@ -131,10 +141,17 @@ The actix mount takes the handler wrapped in an `Arc` because actix-web builds i
 
 `start()` blocks until shutdown; `start_runtime()` hands back an `ActixRuntime` that also implements `McpHttpServer`. As in v2 generally, `sessions()` is empty and `runtime_by_session()` always fails — no long-lived sessions exist, so the default `notify_*` methods cannot deliver; server-originated events belong on an open `subscriptions/listen` stream. Graceful shutdown stops listen streams first, then the actix server.
 
+## Examples
+
+- `actix-mcp-hello-world` — minimal server above (`cargo run --example actix-mcp-hello-world -p rust-mcp-actix`)
+- `actix-mcp-standalone` — notes server with tools, resources, resource subscriptions, prompts, and completions ([README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-actix/examples/actix-mcp-standalone))
+- `actix-mcp-byo` — notes server mounted into an existing Actix-web app ([BYO guide](/docs/examples/byo-server/actix), [README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-actix/examples/actix-mcp-byo))
+
 ## Related pages
 
 - [HTTP Backends Overview](/docs/http-backends/overview)
 - [Axum Backend](/docs/http-backends/axum)
 - [BYO Server](/docs/http-backends/byo-server)
 - [HTTP Mounting and Status Codes](/docs/http-backends/http-mounting)
+- [Examples Overview](/docs/examples/overview)
 - [TLS](/docs/http-backends/tls)

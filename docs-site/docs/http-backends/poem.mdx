@@ -27,3 +27,17 @@ let app = poem::Route::new()
 ```
 
 Default features are `sse` and `auth`; enable `ssl` for Poem Rustls TLS. See the [rust-mcp-poem README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem).
+
+The notes BYO example uses `mcp_route_with_sse(..., false)` to mount only the stateless `/mcp` and health endpoints alongside the host routes.
+
+## Examples
+
+- `poem-mcp-hello-world` — minimal turnkey `say_hello` server (`cargo run --example poem-mcp-hello-world -p rust-mcp-poem`)
+- `poem-mcp-standalone` — notes server with tools, resources, resource subscriptions, prompts, and completions ([README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem/examples/poem-mcp-standalone))
+- `poem-mcp-byo` — notes server mounted beside `GET /api/notes` in an existing Poem app ([README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem/examples/poem-mcp-byo))
+
+## Related pages
+
+- [HTTP Backends Overview](/docs/http-backends/overview)
+- [BYO Server](/docs/http-backends/byo-server)
+- [Examples Overview](/docs/examples/overview)
