@@ -54,4 +54,7 @@ cd docs-site && pnpm recipes:smoke
   - Allowed types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`, `deps`
   - Subject must start with a lowercase letter (e.g., `fix(axum): preserve host fallback in BYO mode`).
 - Confirm no unintended edits to generated/CI-owned files (`docs-site/static/generated/`, frozen `docs-site/versioned_docs/`, `CHANGELOG.md`, `.release-manifest.json`).
-- Review your diff for comment hygiene: remove self-explanatory comments, verbose AI-style prose, and session/task-specific notes (keep only concise comments meant for long-term users and contributors).
+
+## 4. Final critical review
+
+Complete the **Final critical review** checklist in `AGENTS.md` before handing back: re-read the full `git status`/`git diff`; check correctness, performance/zero-copy opportunities, and architecture; confirm edge cases are covered by tests; anticipate likely maintainer PR comments and address them; review comment hygiene on every added or modified comment; verify scope; and report what you actually verified.
