@@ -430,11 +430,9 @@ fn readme_example_elicitation_url() {
 
 /// Regression guard for `Option<T>` form projection.
 ///
-/// Derived optional fields use `{"anyOf": [<inner>, {"type": "null"}]}`.
-/// `PrimitiveSchemaDefinition::TryFrom` only reads scalar `type`, so without
-/// projection every optional field is dropped from `requestedSchema`.
-/// `Option<Vec<String>>` is excluded: plain arrays are dropped by
-/// `PrimitiveSchemaDefinition` for unrelated reasons.
+/// Derived optional fields use `{"anyOf": [<inner>, {"type": "null"}]}` and must
+/// survive the schema crate's `PrimitiveSchemaDefinition` conversion.
+/// `Option<Vec<String>>` is excluded: plain arrays are not supported as form fields.
 #[test]
 fn test_optional_fields_survive_form_schema_conversion() {
     #[derive(Debug, Clone, JsonSchema)]
@@ -453,7 +451,7 @@ fn test_optional_fields_survive_form_schema_conversion() {
             for field in ["name", "nickname", "age", "visits", "subscribed"] {
                 assert!(
                     properties.contains_key(field),
-                    "`{field}` is missing from the form properties: the Option<T> anyOf wrapper was not projected back to its primitive"
+                    "`{field}` is missing from the form properties: the Option<T> wrapper did not convert"
                 );
             }
 
@@ -496,6 +494,25 @@ fn test_optional_fields_survive_form_schema_conversion() {
             assert_eq!(form.requested_schema.required, vec!["name"]);
         }
         _ => panic!("Expected FormParams"),
+    }
+}
+
+/// Legacy `[T, "null"]` unions are handled by the schema crate's conversion too.
+#[test]
+fn test_legacy_nullable_union_converts_through_schema_crate() {
+    let raw = serde_json::json!({
+        "type": ["string", "null"],
+        "title": "Nick",
+        "minLength": 2
+    });
+    let parsed = PrimitiveSchemaDefinition::try_from(raw.as_object().unwrap())
+        .expect("legacy nullable union should convert");
+    match parsed {
+        PrimitiveSchemaDefinition::StringSchema(schema) => {
+            assert_eq!(schema.title.as_deref(), Some("Nick"));
+            assert_eq!(schema.min_length, Some(2));
+        }
+        other => panic!("expected StringSchema, got {other:?}"),
     }
 }
 

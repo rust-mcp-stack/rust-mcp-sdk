@@ -2926,9 +2926,9 @@ dependencies = [
 
 [[package]]
 name = "rust-mcp-schema"
-version = "2.0.0"
+version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a66664d256795cdd61b7d4d6516d8afe041c947bedd1d10aff9e41e15771b43"
+checksum = "e7f1b5ea8c24112db6941948e61ff26d997189ffb5fe579f8ad915a1055c5cd9"
 dependencies = [
  "serde",
  "serde_json",
