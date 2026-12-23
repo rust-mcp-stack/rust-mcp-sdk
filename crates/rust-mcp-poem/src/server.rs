@@ -2,9 +2,9 @@ use crate::routes::mcp_route_with_sse;
 use poem::listener::TcpListener;
 #[cfg(feature = "ssl")]
 use poem::listener::{Listener, RustlsCertificate, RustlsConfig};
-#[cfg(feature = "auth")]
+#[cfg(any(feature = "auth", feature = "server-auth"))]
 use rust_mcp_sdk::auth::AuthProvider;
-#[cfg(feature = "auth")]
+#[cfg(any(feature = "auth", feature = "server-auth"))]
 use rust_mcp_sdk::mcp_http::middleware::AuthMiddleware;
 use rust_mcp_sdk::mcp_http::{
     resolve_dns_middleware, DnsRebindingOptions, McpAppState, McpHttpHandler, McpMountOptions,
@@ -23,7 +23,7 @@ pub struct PoemServerOptions {
     pub mount_options: McpMountOptions,
     pub dns_rebinding: DnsRebindingOptions,
     pub sse_support: bool,
-    #[cfg(feature = "auth")]
+    #[cfg(any(feature = "auth", feature = "server-auth"))]
     pub auth: Option<Arc<dyn AuthProvider>>,
     #[cfg(feature = "ssl")]
     pub enable_ssl: bool,
@@ -41,7 +41,7 @@ impl Default for PoemServerOptions {
             mount_options: McpMountOptions::default(),
             dns_rebinding: DnsRebindingOptions::default(),
             sse_support: true,
-            #[cfg(feature = "auth")]
+            #[cfg(any(feature = "auth", feature = "server-auth"))]
             auth: None,
             #[cfg(feature = "ssl")]
             enable_ssl: false,
@@ -129,7 +129,7 @@ pub fn create_poem_server(
         middlewares.push(Arc::new(dns) as _);
     }
     let http_handler = Arc::new({
-        #[cfg(feature = "auth")]
+        #[cfg(any(feature = "auth", feature = "server-auth"))]
         {
             let auth_provider = options.auth.take();
             if let Some(auth_provider) = auth_provider.as_ref() {
@@ -137,7 +137,7 @@ pub fn create_poem_server(
             }
             McpHttpHandler::new(auth_provider, middlewares, None)
         }
-        #[cfg(not(feature = "auth"))]
+        #[cfg(not(any(feature = "auth", feature = "server-auth")))]
         {
             McpHttpHandler::without_auth(middlewares, None)
         }

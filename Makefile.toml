@@ -66,6 +66,11 @@ cargo check -p rust-mcp-actix --no-default-features
 cargo check -p rust-mcp-warp --no-default-features
 cargo check -p rust-mcp-rocket --no-default-features
 cargo check -p rust-mcp-poem --no-default-features
+cargo check -p rust-mcp-axum --no-default-features --features "server-sse,server-auth"
+cargo check -p rust-mcp-actix --no-default-features --features "server-sse,server-auth"
+cargo check -p rust-mcp-warp --no-default-features --features "server,server-sse,server-auth"
+cargo check -p rust-mcp-rocket --no-default-features --features "server-sse,server-auth"
+cargo check -p rust-mcp-poem --no-default-features --features "server-sse,server-auth"
 '''
 
 
@@ -78,6 +83,15 @@ for crate in rust-mcp-axum rust-mcp-actix rust-mcp-warp rust-mcp-rocket rust-mcp
   if printf '%s\n' "$tree" | grep -Eq '^(reqwest|jsonwebtoken|aws-lc-rs) v'; then
     echo "ERROR: server-only build of $crate contains forbidden dependencies:"
     printf '%s\n' "$tree" | grep -E '^(reqwest|jsonwebtoken|aws-lc-rs) v'
+    exit 1
+  fi
+done
+for spec in "rust-mcp-axum:server-sse,server-auth" "rust-mcp-actix:server-sse,server-auth" "rust-mcp-warp:server,server-sse,server-auth" "rust-mcp-rocket:server-sse,server-auth" "rust-mcp-poem:server-sse,server-auth"; do
+  crate="${spec%%:*}"
+  features="${spec#*:}"
+  tree="$(cargo tree -p "$crate" --no-default-features --features "$features" -e normal --prefix none)"
+  if printf '%s\n' "$tree" | grep -Eq '^reqwest v'; then
+    echo "ERROR: lean server build of $crate ($features) contains reqwest"
     exit 1
   fi
 done

@@ -28,8 +28,13 @@ hyper-util = { version = "0.1", features = ["server-auto", "server-graceful", "s
 [features]
 default = ["server", "sse", "auth"]
 server = ["warp/server"]
-sse = ["rust-mcp-sdk/server-sse"]
-auth = ["rust-mcp-sdk/server-auth"]
+# Backward-compatible umbrellas (preserve existing 2.x behavior)
+sse = ["rust-mcp-sdk/sse"]
+auth = ["rust-mcp-sdk/auth"]
+# Lean opt-in server features (no reqwest)
+server-sse = ["rust-mcp-sdk/server-sse"]
+server-auth = ["rust-mcp-sdk/server-auth"]
+server-auth-remote = ["server-auth", "rust-mcp-sdk/server-auth-remote"]
 ssl = ["server", "dep:rustls", "dep:tokio-rustls", "dep:hyper-util"]
 
 [dev-dependencies]

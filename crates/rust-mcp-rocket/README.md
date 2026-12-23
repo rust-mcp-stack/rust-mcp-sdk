@@ -26,10 +26,16 @@ rust-mcp-sdk = { version = "2", features = ["server-http"] }
 rocket = "0.5"
 ```
 
-Default features are `sse` and `auth`. Enable `ssl` for Rocket TLS support. Disable defaults when you only need the minimal route builder:
+Default features are `sse` and `auth`. `sse` and `auth` are compatibility umbrellas that preserve the full SDK transport/auth behavior; `server-sse`, `server-auth`, and `server-auth-remote` are lean opt-in features for `reqwest`-free server builds. Enable `ssl` for Rocket TLS support. Disable defaults when you only need the minimal route builder:
 
 ```toml
 rust-mcp-rocket = { version = "0.1", default-features = false }
+```
+
+For a server with legacy SSE and local JWT verification without `reqwest`:
+
+```toml
+rust-mcp-rocket = { version = "0.1", default-features = false, features = ["server-sse", "server-auth"] }
 ```
 
 ## Standalone Rocket MCP server

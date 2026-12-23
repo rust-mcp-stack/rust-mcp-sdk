@@ -1,4 +1,4 @@
-#[cfg(feature = "auth")]
+#[cfg(any(feature = "auth", feature = "server-auth"))]
 use rust_mcp_sdk::auth::AuthProvider;
 use rust_mcp_sdk::id_generator::IdGenerator;
 use rust_mcp_sdk::mcp_http::DnsRebindingOptions;
@@ -56,7 +56,7 @@ pub struct ActixServerOptions {
     /// Custom SSE messages endpoint path (default: `/messages`)
     pub custom_messages_endpoint: Option<String>,
     /// Optional authentication provider
-    #[cfg(feature = "auth")]
+    #[cfg(any(feature = "auth", feature = "server-auth"))]
     pub auth: Option<Arc<dyn AuthProvider>>,
     /// Health check endpoint path (None disables)
     pub health_endpoint: Option<String>,
@@ -184,7 +184,7 @@ impl Default for ActixServerOptions {
             sse_support: true,
             custom_sse_endpoint: None,
             custom_messages_endpoint: None,
-            #[cfg(feature = "auth")]
+            #[cfg(any(feature = "auth", feature = "server-auth"))]
             auth: None,
             health_endpoint: None,
             health_handler: None,

@@ -63,8 +63,9 @@ touch it directly.
 | `rust-mcp-axum` | `ssl` — rustls via `axum-server`; `tls-no-provider` — TLS types without a default crypto provider (you install one, e.g. in a cloud build) |
 | `rust-mcp-actix` | `ssl` — rustls 0.23 for `actix-web` |
 
-All backend crates depend on `rust-mcp-sdk` with `server-http`; their `sse` and `auth` features map to SDK
-`server-sse` and `server-auth`, so default adapter builds no longer pull `reqwest`. Enabling `ssl` and then calling `axum_server::...` without a process-wide crypto provider
+All backend crates depend on `rust-mcp-sdk` with `server-http`. Their default `sse` and `auth` features remain
+backward-compatible umbrellas mapping to SDK `sse`/`auth`; opt into `server-sse`, `server-auth`, and
+`server-auth-remote` with `default-features = false` for `reqwest`-free server builds. Enabling `ssl` and then calling `axum_server::...` without a process-wide crypto provider
 is the classic "no process-level CryptoProvider" panic — setup is on
 [TLS](/docs/http-backends/tls).
 

@@ -51,7 +51,7 @@ pub(crate) fn mcp_configure_with_sse(
             .route(web::delete().to(crate::routes::streamable_http::handle_streamable_http_delete)),
     );
 
-    #[cfg(feature = "sse")]
+    #[cfg(any(feature = "sse", feature = "server-sse"))]
     if include_sse {
         let sse_msg_data = web::Data::new(crate::routes::sse::SseMessageEndpoint(
             opts.sse_messages_endpoint.clone(),
@@ -72,10 +72,10 @@ pub(crate) fn mcp_configure_with_sse(
         );
     }
 
-    #[cfg(not(feature = "sse"))]
+    #[cfg(not(any(feature = "sse", feature = "server-sse")))]
     let _ = include_sse;
 
-    #[cfg(feature = "auth")]
+    #[cfg(any(feature = "auth", feature = "server-auth"))]
     if let Some(auth_endpoints) = http_handler.oauth_endpoints() {
         for endpoint in auth_endpoints {
             let handler = http_handler.clone();
@@ -157,7 +157,7 @@ pub(crate) fn mcp_scope_with_sse(
                 ),
         );
 
-    #[cfg(feature = "sse")]
+    #[cfg(any(feature = "sse", feature = "server-sse"))]
     if include_sse {
         scope = scope
             .app_data(web::Data::new(crate::routes::sse::SseMessageEndpoint(
@@ -173,11 +173,11 @@ pub(crate) fn mcp_scope_with_sse(
             );
     }
 
-    #[cfg(not(feature = "sse"))]
+    #[cfg(not(any(feature = "sse", feature = "server-sse")))]
     let _ = include_sse;
 
     // Mount auth routes
-    #[cfg(feature = "auth")]
+    #[cfg(any(feature = "auth", feature = "server-auth"))]
     let scope = if let Some(auth_scope) = crate::routes::auth::auth_routes(http_handler) {
         scope.service(auth_scope)
     } else {
