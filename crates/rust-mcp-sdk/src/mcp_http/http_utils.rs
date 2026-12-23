@@ -219,6 +219,7 @@ async fn create_sse_stream(
                 &stream_id_clone,
                 ping_interval,
                 payload_string,
+                is_listen,
             )
             .await
         {
@@ -376,7 +377,13 @@ async fn single_shot_stream(
 
     tokio::spawn(async move {
         match runtime_clone
-            .start_stream(transport_arc, &stream_id, ping_interval, payload_string)
+            .start_stream(
+                transport_arc,
+                &stream_id,
+                ping_interval,
+                payload_string,
+                false,
+            )
             .await
         {
             Ok(_) => tracing::info!("stream {} exited gracefully.", &stream_id),
@@ -455,6 +462,7 @@ pub(crate) async fn process_incoming_message_return(
         session_id.to_owned(),
         auth_info,
         state.message_observer.clone(),
+        Some(state.listen_hub.clone()),
     );
     single_shot_stream(
         runtime.clone(),
@@ -480,6 +488,7 @@ pub(crate) async fn process_incoming_message(
         session_id.to_owned(),
         auth_info,
         state.message_observer.clone(),
+        Some(state.listen_hub.clone()),
     );
     create_sse_stream(
         runtime.clone(),
@@ -1056,6 +1065,7 @@ pub(crate) async fn handle_sse_connection(
         session_id.to_owned(),
         auth_info,
         state.message_observer.clone(),
+        None,
     );
 
     tracing::info!("A new client joined : {}", session_id.to_owned());
@@ -1066,7 +1076,13 @@ pub(crate) async fn handle_sse_connection(
     let server_for_stream = server.clone();
     tokio::spawn(async move {
         match server_for_stream
-            .start_stream(Arc::new(transport), DEFAULT_STREAM_ID, ping_interval, None)
+            .start_stream(
+                Arc::new(transport),
+                DEFAULT_STREAM_ID,
+                ping_interval,
+                None,
+                false,
+            )
             .await
         {
             Ok(_) => tracing::info!("server {} exited gracefully.", session_id.to_owned()),
@@ -1187,6 +1203,7 @@ mod tests {
             extensions: Arc::new(tokio::sync::RwLock::new(None)),
             active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
             max_listen_streams: crate::mcp_http::DEFAULT_MAX_LISTEN_STREAMS,
+            listen_hub: Default::default(),
         })
     }
 

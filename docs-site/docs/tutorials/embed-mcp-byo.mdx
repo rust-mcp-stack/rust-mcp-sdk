@@ -150,6 +150,7 @@ async fn main() -> std::io::Result<()> {
         extensions: Arc::new(tokio::sync::RwLock::new(None)),
         active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
         max_listen_streams: DEFAULT_MAX_LISTEN_STREAMS,
+        listen_hub: Default::default(),
     });
 
     // 2. HTTP handler: no auth provider, no SDK middlewares, default health
@@ -238,6 +239,7 @@ async fn main() -> std::io::Result<()> {
         extensions: Arc::new(tokio::sync::RwLock::new(None)),
         active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
         max_listen_streams: DEFAULT_MAX_LISTEN_STREAMS,
+        listen_hub: Default::default(),
     });
 
     // 2. HTTP handler - Actix takes it as an Arc

@@ -14,6 +14,36 @@ use rust_mcp_transport::SessionId;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::RwLockReadGuard;
 
+/// Returns true when `notification` is covered by `filter`.
+pub(crate) fn notification_matches_filter(
+    filter: &SubscriptionFilter,
+    notification: &NotificationFromServer,
+) -> bool {
+    match notification {
+        NotificationFromServer::ResourceUpdatedNotification(p) => {
+            if filter.resource_subscriptions.is_empty() {
+                return false;
+            }
+            // URI-level filtering: the notification URI must match or be
+            // a child of at least one subscribed URI prefix.
+            filter
+                .resource_subscriptions
+                .iter()
+                .any(|sub| p.uri.starts_with(sub.as_str()))
+        }
+        NotificationFromServer::ResourceListChangedNotification(_) => {
+            filter.resources_list_changed == Some(true)
+        }
+        NotificationFromServer::PromptListChangedNotification(_) => {
+            filter.prompts_list_changed == Some(true)
+        }
+        NotificationFromServer::ToolListChangedNotification(_) => {
+            filter.tools_list_changed == Some(true)
+        }
+        _ => true,
+    }
+}
+
 #[async_trait]
 pub trait McpServer: Sync + Send {
     async fn start(self: Arc<Self>) -> SdkResult<()>;
@@ -118,29 +148,7 @@ pub trait McpServer: Sync + Send {
         let Some(filter) = self.subscription_filter() else {
             return true;
         };
-        match notification {
-            NotificationFromServer::ResourceUpdatedNotification(p) => {
-                if filter.resource_subscriptions.is_empty() {
-                    return false;
-                }
-                // URI-level filtering: the notification URI must match or be
-                // a child of at least one subscribed URI prefix.
-                filter
-                    .resource_subscriptions
-                    .iter()
-                    .any(|sub| p.uri.starts_with(sub.as_str()))
-            }
-            NotificationFromServer::ResourceListChangedNotification(_) => {
-                filter.resources_list_changed == Some(true)
-            }
-            NotificationFromServer::PromptListChangedNotification(_) => {
-                filter.prompts_list_changed == Some(true)
-            }
-            NotificationFromServer::ToolListChangedNotification(_) => {
-                filter.tools_list_changed == Some(true)
-            }
-            _ => true,
-        }
+        notification_matches_filter(&filter, notification)
     }
 
     /// Send log message notification from server to client.

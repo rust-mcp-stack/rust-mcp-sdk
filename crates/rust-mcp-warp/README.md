@@ -76,7 +76,7 @@ async fn main() -> std::io::Result<()> {
 }
 ```
 
-Add tools, resources, and prompts by implementing the relevant `ServerHandler` methods with `rust-mcp-sdk` macros. See the task server examples below for a complete implementation.
+Add tools, resources, and prompts by implementing the relevant `ServerHandler` methods with `rust-mcp-sdk` macros. See the notes server examples below for a complete implementation.
 
 ## Add MCP to an existing Warp app (BYO)
 
@@ -182,12 +182,13 @@ Connect an MCP client that supports stateless MCP `2026-07-28` to `http://127.0.
 
 ## Examples
 
-Full task server examples with tools, resources, prompts, shared state, and smoke tests:
+Full notes server examples with tools, resources, subscriptions, prompts, shared state, and smoke tests:
 
 ```sh
-cargo run -p rust-mcp-warp --example mcp-task-server-standalone
-cargo run -p rust-mcp-warp --example mcp-task-server-byo
+cargo run -p rust-mcp-warp --example warp-mcp-hello-world
+cargo run -p rust-mcp-warp --example warp-mcp-standalone
+cargo run -p rust-mcp-warp --example warp-mcp-byo
 ```
 
-- [`examples/mcp-task-server-standalone`](./examples/mcp-task-server-standalone/README.md)
-- [`examples/mcp-task-server-byo`](./examples/mcp-task-server-byo/README.md)
+- [`examples/warp-mcp-standalone`](./examples/warp-mcp-standalone/README.md)
+- [`examples/warp-mcp-byo`](./examples/warp-mcp-byo/README.md)

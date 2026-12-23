@@ -55,6 +55,17 @@ server.run().await?;
 
 Use `run_with_shutdown` for graceful shutdown. Configure `auth` with `PoemServerOptions.auth`, legacy SSE with `sse_support`, and TLS with `enable_ssl`, `ssl_cert_path`, and `ssl_key_path`.
 
+## Examples
+
+```sh
+cargo run -p rust-mcp-poem --example poem-mcp-hello-world
+cargo run -p rust-mcp-poem --example poem-mcp-standalone
+cargo run -p rust-mcp-poem --example poem-mcp-byo
+```
+
+- [`examples/poem-mcp-standalone`](./examples/poem-mcp-standalone/README.md)
+- [`examples/poem-mcp-byo`](./examples/poem-mcp-byo/README.md)
+
 ## Calling the endpoint
 
 MCP `2026-07-28` is stateless. Send `POST /mcp` with `Accept: application/json, text/event-stream`, `Content-Type: application/json`, `Mcp-Method`, and the required `params._meta`. Add `Mcp-Name` for targeted tool, resource, or prompt calls.

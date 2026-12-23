@@ -4,11 +4,11 @@ title: BYO Server (Bring Your Own Server)
 description: Mount MCP routes into existing Axum, Actix-web, Warp, Rocket, or Poem apps with McpMountOptions and shared McpAppState
 ---
 
-You already run a web application and want MCP on the same port and process instead of a second server. The adapters expose route builders you compose into your own app — Warp `mcp_filter`, Rocket `mcp_routes`, Poem `mcp_route`, Axum `mcp_routes`, and Actix `mcp_scope`.
+You already run a web application and want MCP on the same port and process instead of a second server. The adapters expose route builders you compose into your own app — Warp `mcp_filter`, Rocket `mcp_routes`, Poem `mcp_route`, Axum `mcp_routes` / `mcp_routes_without_fallback`, and Actix `mcp_scope` / `mcp_configure`.
 
 Three building blocks:
 
-- **`McpAppState`** — shared state: `server_details`, your `handler`, id generators (`id_generator`, `stream_id_gen`), `ping_interval`, `transport_options`, `enable_json_response`, `message_observer`, `extensions`, and the listen-stream registry (`active_listen_streams`, `max_listen_streams`). It is a plain struct literal — there is **no session store, event store, or task store** to build.
+- **`McpAppState`** — shared state: `server_details`, your `handler`, id generators (`id_generator`, `stream_id_gen`), `ping_interval`, `transport_options`, `enable_json_response`, `message_observer`, `extensions`, and the listen-stream registry (`active_listen_streams`, `listen_hub`, `max_listen_streams`). It is a plain struct literal — there is **no session store, event store, or task store** to build.
 - **`McpHttpHandler`** — owns auth, the SDK middleware chain, and the health handler: `McpHttpHandler::new(auth, middlewares, health_handler)`.
 - **`McpMountOptions`** — the paths to expose.
 
@@ -24,11 +24,11 @@ Three building blocks:
 
 ## Axum — `mcp_routes`
 
-`mcp_routes(state, &mount_options, http_handler)` returns a `Router` you `.merge()` into yours. Because the snippet touches `axum` and `axum_server` types directly, add `axum = "0.8"` and `axum-server = "0.8"` to your `Cargo.toml` as well. From `examples/byo-server.rs`:
+`mcp_routes(state, &mount_options, http_handler)` returns a `Router` you `.merge()` into yours. Because the snippet touches `axum` and `axum_server` types directly, add `axum = "0.8"` and `axum-server = "0.8"` to your `Cargo.toml` as well. Simplified version of `crates/rust-mcp-axum/examples/axum-mcp-byo/main.rs`:
 
 ```rust
 use axum::{routing::get, Router};
-use rust_mcp_axum::{mcp_routes, McpMountOptions};
+use rust_mcp_axum::{mcp_routes_without_fallback, McpMountOptions};
 use rust_mcp_sdk::{
     id_generator::{FastIdGenerator, UuidGenerator},
     mcp_http::{McpAppState, McpHttpHandler},
@@ -77,6 +77,7 @@ async fn main() -> std::io::Result<()> {
         extensions: Arc::new(tokio::sync::RwLock::new(None)),
         active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
         max_listen_streams: rust_mcp_sdk::mcp_http::DEFAULT_MAX_LISTEN_STREAMS,
+        listen_hub: Default::default(),
     });
     let http_handler = McpHttpHandler::new(None, vec![], None);
     let mount_opts = McpMountOptions {
@@ -87,7 +88,8 @@ async fn main() -> std::io::Result<()> {
 
     let app = Router::new()
         .route("/api/hello", get(|| async { "Hello from my custom API!" }))
-        .merge(mcp_routes(state, &mount_opts, http_handler));
+        .fallback(|| async { (axum::http::StatusCode::NOT_FOUND, "not found") })
+        .merge(mcp_routes_without_fallback(state, &mount_opts, http_handler));
 
     axum_server::bind("127.0.0.1:8080".parse::<std::net::SocketAddr>().unwrap())
         .serve(app.into_make_service())
@@ -112,7 +114,7 @@ actix_web::HttpServer::new(move || {
 .await
 ```
 
-The full file is `examples/byo-server.rs` in the `rust-mcp-actix` crate.
+The notes example in `crates/rust-mcp-actix/examples/actix-mcp-byo/main.rs` uses `mcp_configure` alongside host middleware, routes, and the host-owned 404 handler.
 
 ## Combining with your own middleware
 
@@ -155,3 +157,5 @@ Poem:
 let app = poem::Route::new()
     .nest("/", rust_mcp_poem::mcp_route(state, http_handler, &mount_opts));
 ```
+
+Full notes examples with tools, resources, resource subscriptions, prompts, completions, and smoke tests live in each adapter crate under `crates/rust-mcp-<adapter>/examples/<adapter>-mcp-{standalone,byo}/`.

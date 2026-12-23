@@ -33,6 +33,7 @@ ssl = ["actix-web/rustls-0_23", "dep:rustls"]
 
 [dev-dependencies]
 actix-http = "3"
+base64 = { workspace = true }
 futures-util = "0.3"
 reqwest = { workspace = true }
 rust-mcp-schema = { workspace = true }

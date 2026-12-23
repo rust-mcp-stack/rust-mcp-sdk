@@ -82,6 +82,7 @@ pub(crate) fn create_server_instance(
     session_id: SessionId,
     auth_info: Option<AuthInfo>,
     message_observer: Option<Arc<dyn McpObserver<ClientMessage, ServerMessage>>>,
+    subscription_hub: Option<Arc<crate::mcp_http::ListenHub>>,
 ) -> Arc<ServerRuntime> {
     ServerRuntime::new_instance(
         server_details,
@@ -89,6 +90,7 @@ pub(crate) fn create_server_instance(
         session_id,
         auth_info,
         message_observer,
+        subscription_hub,
     )
 }
 

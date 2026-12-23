@@ -3,9 +3,13 @@ use crate::mcp_traits::McpServerHandler;
 use crate::mcp_traits::ServerDetails;
 use crate::McpObserver;
 use crate::{id_generator::FastIdGenerator, mcp_traits::IdGenerator};
+#[cfg(feature = "server")]
+use rust_mcp_schema::schema_utils::NotificationFromServer;
 use rust_mcp_schema::schema_utils::{
     ClientMessage, ClientMessages, MessageFromServer, ServerMessage, ServerMessages,
 };
+#[cfg(feature = "server")]
+use rust_mcp_schema::SubscriptionFilter;
 use rust_mcp_transport::{TransportDispatcher, TransportOptions};
 use std::any::Any;
 use std::{sync::Arc, time::Duration};
@@ -29,6 +33,68 @@ pub type ListenTransport = Arc<
         ServerMessage,
     >,
 >;
+
+/// Active `subscriptions/listen` filters and their delivery transports.
+///
+/// Stateless Streamable HTTP requests each run on a fresh `ServerRuntime`, so
+/// subscription state cannot live on the runtime. This registry is shared by
+/// all requests served by one `McpAppState`.
+#[cfg(feature = "server")]
+#[derive(Default)]
+pub struct ListenHub {
+    listeners: std::sync::RwLock<Vec<ListenSubscription>>,
+}
+
+#[cfg(feature = "server")]
+struct ListenSubscription {
+    transport: ListenTransport,
+    filter: SubscriptionFilter,
+}
+
+#[cfg(feature = "server")]
+impl ListenHub {
+    /// Records the filter registered by a newly opened listen stream.
+    pub(crate) fn register(&self, transport: ListenTransport, filter: SubscriptionFilter) {
+        let mut guard = self
+            .listeners
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.retain(|entry| !Arc::ptr_eq(&entry.transport, &transport));
+        guard.push(ListenSubscription { transport, filter });
+    }
+
+    /// Removes a listen stream once it closes.
+    pub(crate) fn unregister(&self, transport: &ListenTransport) {
+        let mut guard = self
+            .listeners
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.retain(|entry| !Arc::ptr_eq(&entry.transport, transport));
+    }
+
+    /// Transports whose subscription filter accepts `notification`.
+    pub(crate) fn matching(&self, notification: &NotificationFromServer) -> Vec<ListenTransport> {
+        let guard = self
+            .listeners
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .iter()
+            .filter(|entry| {
+                crate::mcp_traits::notification_matches_filter(&entry.filter, notification)
+            })
+            .map(|entry| entry.transport.clone())
+            .collect()
+    }
+
+    pub(crate) fn clear(&self) {
+        let mut guard = self
+            .listeners
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.clear();
+    }
+}
 
 /// Application state struct for the Hyper ser
 ///
@@ -54,6 +120,10 @@ pub struct McpAppState {
     /// Hard ceiling on the number of concurrently-open listen streams.
     #[cfg(feature = "server")]
     pub max_listen_streams: usize,
+    /// Active subscription filters, used to route notifications emitted from
+    /// one stateless request to every matching listen stream.
+    #[cfg(feature = "server")]
+    pub listen_hub: Arc<ListenHub>,
 }
 
 #[cfg(feature = "server")]
@@ -73,6 +143,7 @@ impl McpAppState {
             extensions: Arc::new(tokio::sync::RwLock::new(None)),
             active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
             max_listen_streams: DEFAULT_MAX_LISTEN_STREAMS,
+            listen_hub: Arc::new(ListenHub::default()),
         }
     }
 
@@ -92,6 +163,7 @@ impl McpAppState {
     pub(crate) async fn unregister_listen_stream(&self, transport: &ListenTransport) {
         let mut guard = self.active_listen_streams.lock().await;
         guard.retain(|t| !Arc::ptr_eq(t, transport));
+        self.listen_hub.unregister(transport);
     }
 
     /// Number of currently-open listen streams.
@@ -111,6 +183,7 @@ impl McpAppState {
         for transport in transports {
             let _ = transport.shut_down().await;
         }
+        self.listen_hub.clear();
     }
 }
 
@@ -152,6 +225,7 @@ mod tests {
             extensions: Arc::new(tokio::sync::RwLock::new(None)),
             active_listen_streams: Arc::new(tokio::sync::Mutex::new(Vec::new())),
             max_listen_streams,
+            listen_hub: Arc::new(ListenHub::default()),
         }
     }
 

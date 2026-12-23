@@ -98,6 +98,10 @@ pub struct ServerRuntime {
     /// handler before dispatching so `send_notification` can enforce
     /// per-request log-message gating (SEP-2575).
     active_log_level: tokio::sync::RwLock<Option<crate::schema::LoggingLevel>>,
+    /// Server-wide registry shared by stateless HTTP requests, so a notification
+    /// emitted by one POST reaches the listen streams opened by other POSTs.
+    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    subscription_hub: Option<Arc<crate::mcp_http::ListenHub>>,
 }
 
 pub struct McpServerOptions<T>
@@ -336,7 +340,13 @@ impl McpServer for ServerRuntime {
     fn register_notification_transport(&self) {
         if let Ok(t) = ACTIVE_REQUEST_TRANSPORT.try_with(|t| t.clone()) {
             if let Ok(mut guard) = self.notification_transport.try_write() {
-                *guard = Some(t);
+                *guard = Some(t.clone());
+            }
+            #[cfg(any(feature = "sse", feature = "streamable-http"))]
+            if let Some(hub) = &self.subscription_hub {
+                if let Some(filter) = self.subscription_filter() {
+                    hub.register(t, filter);
+                }
             }
         }
     }
@@ -363,8 +373,21 @@ impl McpServer for ServerRuntime {
         // Subscription-scoped notifications are only meaningful on an active
         // `subscriptions/listen` stream; without one they are dropped. The
         // event-store resumability layer can queue them when enabled.
-        if is_subscription_scoped(&notification) && !self.is_stream_active() {
-            return Ok(());
+        if is_subscription_scoped(&notification) {
+            #[cfg(any(feature = "sse", feature = "streamable-http"))]
+            if let Some(hub) = &self.subscription_hub {
+                // The runtime that owns a listen stream has its own transport
+                // registered (for the acknowledgment it sends back); route
+                // that locally instead of fanning it out to other listeners.
+                if self.notification_transport.read().await.is_none() {
+                    return self
+                        .deliver_subscription_notification(hub, notification)
+                        .await;
+                }
+            }
+            if !self.is_stream_active() {
+                return Ok(());
+            }
         }
         let delivered = self.try_deliver_notification(notification).await?;
         if delivered {
@@ -389,6 +412,9 @@ impl ServerRuntime {
     /// clear it and mark the stream as ended.
     #[cfg(any(feature = "sse", feature = "streamable-http"))]
     async fn end_notification_stream_if_matches(&self, transport: &TransportType) {
+        if let Some(hub) = &self.subscription_hub {
+            hub.unregister(transport);
+        }
         let guard = self.notification_transport.read().await;
         if let Some(stored) = guard.as_ref() {
             if std::sync::Arc::ptr_eq(stored, transport) {
@@ -470,6 +496,38 @@ impl ServerRuntime {
         }
         tracing::debug!("Notification dropped: no active delivery stream for this session");
         Ok(false)
+    }
+
+    /// Fans a subscription-scoped notification out to every listen stream
+    /// whose registered filter accepts it.
+    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    async fn deliver_subscription_notification(
+        &self,
+        hub: &crate::mcp_http::ListenHub,
+        notification: NotificationFromServer,
+    ) -> SdkResult<()> {
+        let transports = hub.matching(&notification);
+        if transports.is_empty() {
+            tracing::debug!("Notification dropped: no matching subscription listener");
+            return Ok(());
+        }
+        let message = MessageFromServer::NotificationFromServer(notification);
+        let outgoing_request_id = self.request_id_gen.request_id_for_message(&message, None);
+        let mcp_message = ServerMessage::from_message(message, outgoing_request_id)?;
+        if let Some(observer) = self.message_observer.as_ref() {
+            observer.on_send(&mcp_message);
+        }
+        for transport in transports {
+            if let Err(error) = transport
+                .send_message(ServerMessages::Single(mcp_message.clone()), None)
+                .await
+            {
+                tracing::warn!("Dropping undeliverable notification: {error}");
+                hub.unregister(&transport);
+            }
+        }
+        self.stream_state.touch();
+        Ok(())
     }
 }
 
@@ -729,6 +787,7 @@ impl ServerRuntime {
         stream_id: &str,
         ping_interval: Duration,
         payload: Option<String>,
+        keep_open: bool,
     ) -> SdkResult<()> {
         let mut stream = transport.start().await?;
 
@@ -807,7 +866,8 @@ impl ServerRuntime {
                     }
 
                     // close the stream after all messages are sent, unless it is a standalone stream
-                    if !stream_id.eq(DEFAULT_STREAM_ID){
+                    // or a long-lived `subscriptions/listen` stream
+                    if !stream_id.eq(DEFAULT_STREAM_ID) && !keep_open {
                         drop(tx);
                         while let Some(result) = rx.recv().await {
                             result?; // Propagate errors
@@ -838,6 +898,7 @@ impl ServerRuntime {
         session_id: SessionId,
         auth_info: Option<AuthInfo>,
         message_observer: Option<Arc<dyn McpObserver<ClientMessage, ServerMessage>>>,
+        subscription_hub: Option<Arc<crate::mcp_http::ListenHub>>,
     ) -> Arc<Self> {
         use tokio::sync::RwLock;
 
@@ -857,6 +918,8 @@ impl ServerRuntime {
             stream_state: subscription_stream::SubscriptionStreamState::new(),
             notification_transport: tokio::sync::RwLock::new(None),
             active_log_level: tokio::sync::RwLock::new(None),
+            #[cfg(any(feature = "sse", feature = "streamable-http"))]
+            subscription_hub,
         })
     }
 
@@ -886,6 +949,8 @@ impl ServerRuntime {
             stream_state: subscription_stream::SubscriptionStreamState::new(),
             notification_transport: tokio::sync::RwLock::new(None),
             active_log_level: tokio::sync::RwLock::new(None),
+            #[cfg(any(feature = "sse", feature = "streamable-http"))]
+            subscription_hub: None,
         })
     }
 }

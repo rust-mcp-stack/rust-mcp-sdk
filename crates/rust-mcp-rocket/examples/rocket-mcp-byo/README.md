@@ -1,0 +1,176 @@
+# MCP Notes Server (BYO / existing Rocket app)
+
+This example shows how an existing Rocket application can mount an MCP endpoint next to its ordinary HTTP routes with [`rust-mcp-rocket`](https://github.com/rust-mcp-stack/rust-mcp-sdk)'s `mcp_routes_with_sse`, instead of handing the server over to an MCP-specific factory. **BYO** ("bring your own") means the MCP layer is added to an application you already run: the host application keeps ownership of the listener, routing, middleware, and 404 handling, and MCP shares the same `Arc<NoteStore>` as `GET /api/notes`.
+
+The server speaks stateless MCP **`2026-07-28`**.
+
+To build a standalone MCP server that owns the listener instead, see the [standalone example](../rocket-mcp-standalone/README.md).
+
+## Prerequisites
+
+- Rust 1.89 or newer ([`rust-mcp-sdk`](https://github.com/rust-mcp-stack/rust-mcp-sdk) 2.x)
+- No external services, database, or credentials are required
+- Optional: Node.js 22+ to run MCP Inspector
+
+## Usage
+
+```sh
+cargo run -p rust-mcp-rocket --example rocket-mcp-byo
+```
+
+`HOST` (default `127.0.0.1`) and `PORT` (default `8080`) configure the listener. `RUST_LOG` controls log filtering (default `info`).
+
+| Endpoint | Owner | Description |
+| --- | --- | --- |
+| `GET /api/notes` | host app | Current notes as JSON from the shared store |
+| `GET /api/notes/{id}` | host app | Single note, or the host's 404 JSON |
+| `POST /mcp` | MCP | Stateless Streamable HTTP MCP endpoint (`GET` and `DELETE` return `405 Method Not Allowed`) |
+| `GET /health` | MCP | JSON health check |
+| any other path | host app | Host-owned `404` with `{"error":"not found"}` |
+
+The host Rocket instance registers its own routes and 404 catcher while MCP routes are mounted alongside them on `/`.
+
+The store is in-memory and resets on restart. It starts with three seeded notes:
+
+| Note | Title | Tag | Pinned |
+| --- | --- | --- | --- |
+| `note-1` | MCP 2026-07-28 release notes | `mcp` | yes |
+| `note-2` | DNS rebinding test plan | `rocket` | no |
+| `note-3` | Publish rust-mcp-rocket 0.1.0 | `release` | no |
+
+New notes are numbered from `note-4`.
+
+## What is the application and what is MCP?
+
+- `web.rs` — the existing application routes (`GET /api/notes`, `GET /api/notes/{id}`) plus the custom JSON 404 catcher.
+- `store.rs` — the framework-independent `NoteStore` shared by both sides.
+- `mcp/` — the MCP presentation of the same notes (tools, resources, prompt, completions).
+- `main.rs` — `build_rocket` mounts `mcp_routes_with_sse` next to `web::routes()` on the host Rocket instance, registers `web::catchers()`, and wires the DNS-rebinding middleware.
+
+`store.rs` and `mcp/` mirror the [standalone example](../rocket-mcp-standalone/README.md) so each example stays self-contained.
+
+`mcp_routes_with_sse(..., false)` adds only the stateless `/mcp` and health routes to the host Rocket instance, so the host routes and `web::catchers()` keep ownership of everything else. The legacy `/sse` and `/messages` routes are not mounted.
+
+## Try it out with MCP Inspector
+
+The quickest way to try the server is [MCP Inspector](https://github.com/modelcontextprotocol/inspector) 2.20.0 or newer. Run the example in one terminal and launch the Inspector in another.
+
+### Web UI
+
+```sh
+npx -y @modelcontextprotocol/inspector@2.20.0 --web \
+  --protocol-era modern \
+  --transport http \
+  --server-url http://127.0.0.1:8080/mcp
+```
+
+Open the URL printed in the terminal (it includes an API token), select `127.0.0.1:8080` in the Servers list, and enable **Connect**. Once connected, the Inspector shows the protocol as `MCP 2026-07-28` and populates the Tools, Prompts, and Resources tabs: try calling `create_note` in Tools, reading `notes://guide` in Resources, or getting `summarize_notes` in Prompts. Because the Inspector calls the same `/mcp` endpoint mounted in the host app, notes created from the Tools tab also appear at `GET /api/notes`.
+
+### CLI
+
+```sh
+# List tools
+npx -y @modelcontextprotocol/inspector@2.20.0 --cli \
+  --protocol-era modern \
+  --server-url http://127.0.0.1:8080/mcp \
+  --method tools/list
+
+# Call a tool
+npx -y @modelcontextprotocol/inspector@2.20.0 --cli \
+  --protocol-era modern \
+  --server-url http://127.0.0.1:8080/mcp \
+  --method tools/call \
+  --tool-name create_note \
+  --tool-arg title=Inspector \
+  --tool-arg tag=mcp
+
+# Read a resource
+npx -y @modelcontextprotocol/inspector@2.20.0 --cli \
+  --protocol-era modern \
+  --server-url http://127.0.0.1:8080/mcp \
+  --method resources/read \
+  --uri notes://guide
+
+# Get the prompt
+npx -y @modelcontextprotocol/inspector@2.20.0 --cli \
+  --protocol-era modern \
+  --server-url http://127.0.0.1:8080/mcp \
+  --method prompts/get \
+  --prompt-name summarize_notes \
+  --prompt-args tag=mcp
+```
+
+Without `--protocol-era modern`, the Inspector defaults to the legacy `initialize` handshake and the server rejects the request with HTTP `400` because stateless MCP `2026-07-28` requires per-request `_meta` (`io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities`).
+
+## Capabilities
+
+This example mirrors the core MCP surface of the [standalone](../rocket-mcp-standalone/README.md) example while focusing on Rocket coexistence.
+
+| Capability | What the sample shows |
+| --- | --- |
+| Discovery and server metadata | `server/discover` with title, description, website URL, instructions, capabilities, and server icons |
+| Tools | `create_note`, `update_note`, `delete_note`, `search_notes` with typed schemas, field descriptions, titles, icons, annotations, `_meta`, structured content plus text, and domain errors |
+| Resources | Markdown guide, JSON snapshot, binary `image/png` blob, and the `notes://notes/{id}` template, with titles, descriptions, icons, annotations, `_meta`, and MIME types |
+| Resource subscriptions | `resources.subscribe: true`; `subscriptions/listen` streams receive `notifications/resources/updated` when a note is created, updated, or deleted |
+| Prompts | `summarize_notes` with an optional `tag` argument and a `ResourceLink` message |
+| Completions | `completion/complete` for the prompt's `tag` argument and the resource template's `id` |
+| Caching | Public `cache_scope` with non-zero `ttl_ms` on lists/guide/badge; private caching on note data |
+| Icons and metadata | Icons built with `mcp_icon!` from a bundled PNG, attached to server info, tools, resources, the template, the prompt, and `create_note`'s `ResourceLink` |
+| Host coexistence | Shared `Arc<NoteStore>`, host routes and 404 handler, MCP mounted at `/mcp` |
+
+### Tools
+
+| Tool | Arguments | Hints |
+| --- | --- | --- |
+| `create_note` | `title` (required), `content?`, `tag?` | not read-only, not idempotent |
+| `update_note` | `id`, `pinned` (boolean) | idempotent |
+| `delete_note` | `id` | destructive |
+| `search_notes` | `query?`, `tag?` | read-only, idempotent |
+
+`create_note` trims titles, rejects blank ones with a tool error (`isError: true`), returns structured JSON plus pretty text, and appends a `ResourceLink` to `notes://notes/{id}`. `update_note` pins or unpins a note and returns a clear tool error for unknown IDs. `delete_note` removes a note and returns a tool error if the ID is unknown. `search_notes` matches the query case-insensitively against titles and content, and filters by tag case-insensitively.
+
+### Resources
+
+| URI | Type | Cache |
+| --- | --- | --- |
+| `notes://guide` | `text/markdown` usage guide | public, 300000 ms |
+| `notes://notes` | `application/json` notes snapshot | private, 5000 ms |
+| `notes://assets/notes-badge.png` | `image/png` blob (base64) | public, 86400000 ms |
+| `notes://notes/{id}` | `application/json` single note | private, 5000 ms |
+
+The badge resource serves the same 241-byte PNG embedded under `assets/notes-badge.png`; an unknown note ID returns a `-32602` error.
+
+Create, update, or delete a note and the server emits `notifications/resources/updated` for `notes://notes` and the affected `notes://notes/{id}`. Clients opt in through `subscriptions/listen` with `resourceSubscriptions` (prefix matching, so `notes://notes` covers every note).
+
+### Prompt and completions
+
+`summarize_notes` accepts an optional `tag` (for example `mcp`), lists matching notes from the current store, and includes a `ResourceLink` to `notes://notes`. `completion/complete` suggests tags for the prompt argument and note IDs for the `{id}` template variable, returning `values`, `total`, and `hasMore`.
+
+## Icons, metadata, and caching
+
+- `assets/notes-badge.png` is a 64x64 PNG (241 bytes) embedded with `include_bytes!`. `mcp_icon!` wraps the same bytes as a `data:image/png;base64,...` icon, so no external URLs are needed at runtime.
+- Tools, resources, the resource template, and the prompt carry icons, titles, descriptions, annotations (`audience`, `priority`, tool hint flags), and `_meta` tags; all of it is asserted in `smoke.rs`, including serialized wire JSON.
+- Lists (`tools/list`, `resources/list`, `resources/templates/list`, `prompts/list`) are marked public with a 60-second TTL. The guide and badge are public; the notes snapshot and single-note reads are private with a 5-second TTL.
+
+## Test
+
+From the repository root:
+
+```sh
+cargo test -p rust-mcp-rocket --example rocket-mcp-byo
+```
+
+`smoke.rs` boots the real Rocket application on an ephemeral port and verifies:
+
+- a note created through MCP is immediately visible from `GET /api/notes`;
+- the host routes and custom catcher keep control of non-MCP responses;
+- unknown routes hit the host-owned `{"error":"not found"}` handler, and `/api/notes/{id}` returns the host 404 body for unknown IDs;
+- the core MCP surface (tools, resources, prompts, completions, subscriptions, icons, metadata, caching) behaves the same as in the standalone example.
+
+`smoke.rs` is loaded via `#[cfg(test)] mod smoke;` in `main.rs`. No external services or network access are needed.
+
+## DNS rebinding, auth, and TLS
+
+- `build_rocket` mirrors `create_rocket_server`: it builds `DnsRebindingOptions::default()` and resolves a `DnsRebindProtector` with `resolve_dns_middleware(&mut dns_opts, host, port)`.
+- Loopback and domain hosts derive `allowed_hosts = ["<host>:<port>"]`; binding to a wildcard address such as `0.0.0.0` requires setting `allowed_hosts` explicitly (or disabling protection for a local-only demo).
+- Authentication providers, OAuth, TLS, and legacy SSE are deliberately out of scope; the example disables the legacy SSE routes when mounting the MCP routes. See the [`rust-mcp-sdk` documentation](https://rust-mcp-stack.github.io/rust-mcp-sdk/) for those features.
