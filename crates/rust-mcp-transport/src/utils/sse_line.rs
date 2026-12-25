@@ -39,7 +39,7 @@ pub(crate) fn find_line_terminator(bytes: &[u8]) -> Option<(usize, usize)> {
 ///
 /// The returned slice still borrows `line`, so callers can parse the field
 /// without an intermediate `String`.
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
 pub(crate) fn strip_line_ending_bytes(line: &[u8]) -> &[u8] {
     let line = line.strip_suffix(b"\n").unwrap_or(line);
     line.strip_suffix(b"\r").unwrap_or(line)
@@ -49,7 +49,7 @@ pub(crate) fn strip_line_ending_bytes(line: &[u8]) -> &[u8] {
 ///
 /// The BOM is only meaningful at the very start of the stream; callers decide
 /// when to apply this. The returned [`Bytes`] is a zero-copy slice.
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
 pub(crate) fn strip_utf8_bom(line: Bytes) -> Bytes {
     if line.starts_with(UTF8_BOM) {
         line.slice(UTF8_BOM.len()..)
@@ -63,7 +63,7 @@ pub(crate) fn strip_utf8_bom(line: Bytes) -> Bytes {
 /// Per the SSE spec, at most one leading space is removed from the value.
 /// A line without a colon is a field with an empty value. Callers are
 /// responsible for skipping comments (lines starting with `:`) first.
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
 pub(crate) fn split_sse_field_bytes(line: &[u8]) -> (&[u8], &[u8]) {
     let (name, value) = match line.iter().position(|&byte| byte == b':') {
         Some(index) => (&line[..index], &line[index + 1..]),
@@ -78,7 +78,7 @@ pub(crate) fn split_sse_field_bytes(line: &[u8]) -> (&[u8], &[u8]) {
 /// `value_start` is the offset of `value` within `line`. For valid UTF-8 the
 /// result is a zero-copy [`Bytes`] slice of `line`; only invalid UTF-8 falls
 /// back to a lossy decode, matching the previous string-based behavior.
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
 pub(crate) fn trim_unicode_slice(line: &Bytes, value_start: usize, value: &[u8]) -> Bytes {
     match std::str::from_utf8(value) {
         Ok(value) => {
@@ -137,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn strips_each_line_ending() {
         assert_eq!(strip_line_ending_bytes(b"abc\n"), b"abc");
         assert_eq!(strip_line_ending_bytes(b"abc\r\n"), b"abc");
@@ -147,13 +147,13 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn strips_only_one_line_ending() {
         assert_eq!(strip_line_ending_bytes(b"abc\r\r\n"), b"abc\r");
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn strips_a_leading_bom() {
         assert_eq!(
             strip_utf8_bom(Bytes::from_static(b"\xEF\xBB\xBFabc")).as_ref(),
@@ -162,7 +162,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn leaves_a_non_leading_bom_alone() {
         assert_eq!(
             strip_utf8_bom(Bytes::from_static(b"a\xEF\xBB\xBFb")).as_ref(),
@@ -171,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn leaves_a_partial_bom_alone() {
         assert_eq!(
             strip_utf8_bom(Bytes::from_static(b"\xEF\xBB")).as_ref(),
@@ -180,7 +180,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn splits_field_with_space() {
         assert_eq!(
             split_sse_field_bytes(b"data: x"),
@@ -189,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn splits_field_without_space() {
         assert_eq!(
             split_sse_field_bytes(b"data:x"),
@@ -198,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn strips_only_one_leading_space() {
         assert_eq!(
             split_sse_field_bytes(b"data:  x"),
@@ -207,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn does_not_strip_tabs() {
         assert_eq!(
             split_sse_field_bytes(b"data:\tx"),
@@ -216,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn empty_values_are_allowed() {
         assert_eq!(
             split_sse_field_bytes(b"data:"),
@@ -229,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn splits_at_first_colon_only() {
         assert_eq!(
             split_sse_field_bytes(b"a:b:c"),
@@ -242,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn comment_is_not_special_here() {
         // Callers check for comments before calling this helper; the raw split
         // still happens at the first colon.
@@ -262,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn trims_ascii_whitespace() {
         assert_eq!(
             trimmed(Bytes::from_static(b"event:  message \n"), b"event").as_ref(),
@@ -271,21 +271,21 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn trims_unicode_whitespace() {
         let line = Bytes::from("event: \u{00A0}message\u{3000}\n");
         assert_eq!(trimmed(line, b"event").as_ref(), b"message");
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn preserves_unicode_event_names() {
         let line = Bytes::from("event: رسالة 🚀\n");
         assert_eq!(trimmed(line, b"event").as_ref(), "رسالة 🚀".as_bytes());
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn unicode_trim_is_zero_copy() {
         // "event: " is 7 bytes, NBSP is 2, so "message" starts at offset 9.
         let line = Bytes::from("event: \u{00A0}message\u{3000}\n");
@@ -298,14 +298,14 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn all_unicode_whitespace_trims_to_empty() {
         let line = Bytes::from("id: \u{00A0}\u{3000}\n");
         assert!(trimmed(line, b"id").is_empty());
     }
 
     #[test]
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     fn invalid_utf8_falls_back_to_lossy_trim() {
         let line = Bytes::from_static(b"id: \xff \n");
         assert_eq!(trimmed(line, b"id").as_ref(), "\u{FFFD}".as_bytes());

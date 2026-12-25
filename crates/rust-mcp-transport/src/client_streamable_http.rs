@@ -13,7 +13,7 @@ use crate::{error::TransportResult, IoStream, McpDispatch, MessageDispatcher, Tr
 use crate::{TransportDispatcher, TransportOptions};
 use async_trait::async_trait;
 use bytes::Bytes;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use http::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::Client;
 use std::collections::HashMap;
 use std::pin::Pin;

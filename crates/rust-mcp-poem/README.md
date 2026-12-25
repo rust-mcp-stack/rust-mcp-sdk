@@ -20,7 +20,7 @@ Requires `poem 3.x`, `http 1.x`, Tokio, and `rust-mcp-sdk 2.x`. Default features
 ```toml
 [dependencies]
 rust-mcp-poem = "0.1"
-rust-mcp-sdk = { version = "2", features = ["server", "streamable-http"] }
+rust-mcp-sdk = { version = "2", features = ["server-http"] }
 poem = "3"
 ```
 

@@ -1,5 +1,5 @@
 use bytes::Bytes;
-use reqwest::header::{HeaderMap, HeaderValue, ACCEPT};
+use http::header::{HeaderMap, HeaderValue, ACCEPT};
 use reqwest::Client;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -348,7 +348,7 @@ impl SseStream {
 mod tests {
     use super::*;
     use crate::utils::CancellationTokenSource;
-    use reqwest::header::{HeaderMap, HeaderValue};
+    use http::header::{HeaderMap, HeaderValue};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio::time::Duration;

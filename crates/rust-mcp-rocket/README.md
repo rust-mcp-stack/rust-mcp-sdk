@@ -22,7 +22,7 @@ Requires `rocket 0.5.x`, `http 1.x`, Tokio, and `rust-mcp-sdk 2.x`.
 ```toml
 [dependencies]
 rust-mcp-rocket = "0.1"
-rust-mcp-sdk = { version = "2", features = ["server", "streamable-http"] }
+rust-mcp-sdk = { version = "2", features = ["server-http"] }
 rocket = "0.5"
 ```
 

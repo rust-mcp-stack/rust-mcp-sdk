@@ -12,27 +12,49 @@ TLS stack you actually deploy. All versions below refer to the `2.x` release lin
 Defaults — everything is on: `client`, `server`, `auth`, `macros`, `stdio`, `sse`,
 `streamable-http`.
 
+Role features:
+
 | Feature | Enables | Notes |
 |---------|---------|-------|
 | `server` | `mcp_server` module: runtimes, `ServerHandler`, `McpServerOptions` | required for servers |
 | `client` | `mcp_client` module: runtimes, `ClientHandler` | required for clients |
 | `macros` | re-exports `rust-mcp-macros` as `rust_mcp_sdk::macros` | pulls `rust-mcp-macros/sdk`; `tool_box!`/`mcp_icon!` do **not** need it |
+| `server-http` | server HTTP core (`mcp_http`): Streamable HTTP + shared header/body validation | pulls `http-body*`, `tokio-stream`; **no `reqwest`** |
+| `server-sse` | legacy server-side SSE routes (`/sse`, `/messages`) | implies `server-http`; no `reqwest` |
+| `transport-streamable-http-client` | client Streamable HTTP transport | currently reqwest-backed (via `rust-mcp-transport`) |
+| `transport-sse-client` | client SSE transport | currently reqwest-backed |
 | `stdio` | `StdioTransport` (via `rust-mcp-transport/stdio`) | the local-process transport |
-| `streamable-http` | streamable HTTP client/server transport | pulls `reqwest`, `tokio-stream`, `http-body*` |
-| `sse` | legacy SSE transport | pull `tokio-stream`, `http-body*`; keep only if you must serve old clients |
-| `auth` | OAuth client/server support (`jsonwebtoken`, `url`, `reqwest`) | HTTP servers behind OAuth need it |
+| `server-auth` | server OAuth/JWT verification and auth endpoints | pulls `jsonwebtoken`/`aws-lc-rs`; **no `reqwest`** |
+| `server-auth-remote` | server auth helpers that fetch remote metadata/JWKS over HTTP | implies `server-auth`; adds `reqwest` |
+| `auth-client` | client OAuth discovery, DCR, PKCE, and token flows | adds `url`, `reqwest` |
+
+Compatibility umbrellas keep existing 2.x setups working:
+
+- `streamable-http` = `server-http` + `transport-streamable-http-client-reqwest`
+- `sse` = `server-sse` + `transport-sse-client-reqwest`
+- `auth` = `server-auth` + `server-auth-remote` + `auth-client`
+
+`reqwest` is opt-in through the client transport/auth features or `server-auth-remote`; a
+minimal server build does not pull it. When enabled it uses the workspace `reqwest` feature set
+(`rustls-tls`). Reqwest-typed helpers (`shared_http_client`, `ClientError::Http`,
+`TransportError::HttpConnection`, `error_message_from_response`) are only available under the
+features that enable `reqwest`.
 
 Sensible starting points:
 
 ```toml
 # stdio server only
 rust-mcp-sdk = { version = "2.0.0", default-features = false, features = ["server", "macros", "stdio"] }
+# HTTP server (no reqwest)
+rust-mcp-sdk = { version = "2.0.0", default-features = false, features = ["server-http", "macros"] }
 # HTTP client only
-rust-mcp-sdk = { version = "2.0.0", default-features = false, features = ["client", "streamable-http"] }
+rust-mcp-sdk = { version = "2.0.0", default-features = false, features = ["client", "transport-streamable-http-client"] }
 ```
 
-`rust-mcp-transport` mirrors the three transports (`stdio`, `sse`, `streamable-http`; all on by
-default) — you normally select through `rust-mcp-sdk` and never touch it directly.
+`rust-mcp-transport` mirrors the transports with directional features (`stdio`, `sse-server`,
+`sse-client`, `streamable-http-client`) and the compatibility umbrellas `sse` and
+`streamable-http` (all on by default) — you normally select through `rust-mcp-sdk` and never
+touch it directly.
 
 ## Backend crates
 
@@ -41,8 +63,8 @@ default) — you normally select through `rust-mcp-sdk` and never touch it direc
 | `rust-mcp-axum` | `ssl` — rustls via `axum-server`; `tls-no-provider` — TLS types without a default crypto provider (you install one, e.g. in a cloud build) |
 | `rust-mcp-actix` | `ssl` — rustls 0.23 for `actix-web` |
 
-Both depend on `rust-mcp-sdk` with `server`, `streamable-http`, `sse`, and `auth` already enabled
-for you. Enabling `ssl` and then calling `axum_server::...` without a process-wide crypto provider
+All backend crates depend on `rust-mcp-sdk` with `server-http`; their `sse` and `auth` features map to SDK
+`server-sse` and `server-auth`, so default adapter builds no longer pull `reqwest`. Enabling `ssl` and then calling `axum_server::...` without a process-wide crypto provider
 is the classic "no process-level CryptoProvider" panic — setup is on
 [TLS](/docs/http-backends/tls).
 
@@ -55,7 +77,7 @@ proc-macros is not a supported configuration.
 
 ## rust-mcp-extra
 
-Defaults: `auth` (Keycloak/WorkOS/Scalekit-style provider helpers, which enable `rust-mcp-sdk/auth`)
+Defaults: `auth` (Keycloak/WorkOS/Scalekit-style provider helpers, which enable `rust-mcp-sdk/server-auth-remote`)
 plus the id generators `nano_id`, `snowflake_id`, `random_62_id`, `time_64_id`.
 
 ## MSRV and dependency policy

@@ -61,6 +61,7 @@ impl RemoteAuthProvider {
         }
     }
 
+    #[cfg(feature = "server-auth-remote")]
     pub async fn with_remote_metadata_url(
         authorization_server_metadata_url: &str,
         protected_resource_meta: OauthProtectedResourceMetadata,

@@ -22,7 +22,7 @@ pub use mcp_client::*;
 pub use mcp_handler::*;
 #[cfg(feature = "server")]
 pub use mcp_http_server::*;
-#[cfg(feature = "server")]
+#[cfg(feature = "server-http")]
 pub(crate) use mcp_server::notification_matches_filter;
 #[cfg(feature = "server")]
 pub use mcp_server::*;

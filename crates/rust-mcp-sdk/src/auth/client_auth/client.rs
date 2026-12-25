@@ -810,10 +810,10 @@ fn base64_encode(input: &str) -> String {
 
 /// Parse a parameter value from a WWW-Authenticate header string.
 ///
-/// Thin wrapper around [`super::www_authenticate::parse_www_authenticate_param`]
+/// Thin wrapper around [`crate::auth::parse_www_authenticate_param`]
 /// kept for internal call sites; new code should use that function directly.
 fn parse_www_auth_param(www_auth: &str, param_name: &str) -> Option<String> {
-    super::www_authenticate::parse_www_authenticate_param(www_auth, param_name)
+    crate::auth::parse_www_authenticate_param(www_auth, param_name)
 }
 
 #[cfg(test)]

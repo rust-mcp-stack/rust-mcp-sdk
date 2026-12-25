@@ -12,7 +12,7 @@ edition = "2021"
 rust-version = { workspace = true }
 
 [dependencies]
-rust-mcp-sdk = { workspace = true, features = ["server", "streamable-http"] }
+rust-mcp-sdk = { workspace = true, features = ["server", "server-http"] }
 actix-web = "4"
 actix-rt = "2"
 async-trait = { workspace = true }
@@ -27,8 +27,8 @@ rustls = { version = "0.23", optional = true, default-features = false, features
 
 [features]
 default = ["sse", "auth"]
-sse = ["rust-mcp-sdk/sse"]
-auth = ["rust-mcp-sdk/auth"]
+sse = ["rust-mcp-sdk/server-sse"]
+auth = ["rust-mcp-sdk/server-auth"]
 ssl = ["actix-web/rustls-0_23", "dep:rustls"]
 
 [dev-dependencies]

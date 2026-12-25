@@ -12,7 +12,7 @@ edition = "2021"
 rust-version = { workspace = true }
 
 [dependencies]
-rust-mcp-sdk = { workspace = true, features = ["server", "streamable-http"] }
+rust-mcp-sdk = { workspace = true, features = ["server", "server-http"] }
 warp = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync"] }
 futures = { workspace = true }
@@ -28,8 +28,8 @@ hyper-util = { version = "0.1", features = ["server-auto", "server-graceful", "s
 [features]
 default = ["server", "sse", "auth"]
 server = ["warp/server"]
-sse = ["rust-mcp-sdk/sse"]
-auth = ["rust-mcp-sdk/auth"]
+sse = ["rust-mcp-sdk/server-sse"]
+auth = ["rust-mcp-sdk/server-auth"]
 ssl = ["server", "dep:rustls", "dep:tokio-rustls", "dep:hyper-util"]
 
 [dev-dependencies]

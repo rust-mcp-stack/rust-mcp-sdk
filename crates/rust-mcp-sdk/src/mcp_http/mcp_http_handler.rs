@@ -1,5 +1,5 @@
 use super::http_utils::error_response;
-#[cfg(all(feature = "sse", feature = "server"))]
+#[cfg(feature = "server-sse")]
 use super::http_utils::handle_sse_connection;
 #[cfg(feature = "server")]
 use super::http_utils::validate_custom_headers;
@@ -10,15 +10,15 @@ use super::http_utils::{
 };
 use super::types::GenericBody;
 use crate::auth::AuthInfo;
-#[cfg(feature = "auth")]
+#[cfg(feature = "server-auth")]
 use crate::auth::AuthProvider;
-#[cfg(all(feature = "server", any(feature = "sse", feature = "streamable-http")))]
+#[cfg(all(feature = "server", feature = "server-http"))]
 use crate::mcp_http::http_utils::{process_incoming_message, process_incoming_message_return};
-#[cfg(any(feature = "auth", feature = "sse"))]
+#[cfg(any(feature = "server-auth", feature = "server-sse"))]
 use crate::mcp_http::middleware::compose;
-#[cfg(feature = "auth")]
+#[cfg(feature = "server-auth")]
 use crate::mcp_http::McpHttpError;
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(feature = "server-http")]
 use crate::mcp_http::{
     http_utils::{acceptable_content_type, valid_streaming_http_accept_header},
     McpAppState, McpHttpResult,
@@ -73,14 +73,14 @@ macro_rules! with_middlewares {
 
 #[derive(Clone)]
 pub struct McpHttpHandler {
-    #[cfg(feature = "auth")]
+    #[cfg(feature = "server-auth")]
     auth: Option<Arc<dyn AuthProvider>>,
     middlewares: Vec<Arc<dyn Middleware>>,
     health_handler: Option<Arc<dyn HealthHandler>>,
 }
 
 impl McpHttpHandler {
-    #[cfg(feature = "auth")]
+    #[cfg(feature = "server-auth")]
     pub fn new(
         auth: Option<Arc<dyn AuthProvider>>,
         middlewares: Vec<Arc<dyn Middleware>>,
@@ -93,7 +93,7 @@ impl McpHttpHandler {
         }
     }
 
-    #[cfg(not(feature = "auth"))]
+    #[cfg(not(feature = "server-auth"))]
     pub fn new(
         middlewares: Vec<Arc<dyn Middleware>>,
         health_handler: Option<Arc<dyn HealthHandler>>,
@@ -111,7 +111,7 @@ impl McpHttpHandler {
         middlewares: Vec<Arc<dyn Middleware>>,
         health_handler: Option<Arc<dyn HealthHandler>>,
     ) -> Self {
-        #[cfg(feature = "auth")]
+        #[cfg(feature = "server-auth")]
         {
             McpHttpHandler {
                 auth: None,
@@ -119,7 +119,7 @@ impl McpHttpHandler {
                 health_handler,
             }
         }
-        #[cfg(not(feature = "auth"))]
+        #[cfg(not(feature = "server-auth"))]
         {
             McpHttpHandler {
                 middlewares,
@@ -157,7 +157,7 @@ impl McpHttpHandler {
 }
 
 // auth related methods
-#[cfg(feature = "auth")]
+#[cfg(feature = "server-auth")]
 impl McpHttpHandler {
     pub fn oauth_endpoints(&self) -> Option<Vec<&String>> {
         self.auth
@@ -205,7 +205,7 @@ impl McpHttpHandler {
     ///
     /// # Features
     /// This function is only available when the `sse` feature is enabled.
-    #[cfg(all(feature = "server", feature = "sse"))]
+    #[cfg(feature = "server-sse")]
     pub async fn handle_sse_connection(
         &self,
         request: http::Request<&str>,
@@ -247,7 +247,7 @@ impl McpHttpHandler {
     /// - `SessionIdInvalid`: if the session ID does not map to a valid session in the session store.
     /// - `StreamIoError`: if an error occurs while writing to the stream.
     /// - `HttpError`: if constructing the HTTP response fails.
-    #[cfg(all(feature = "server", feature = "sse"))]
+    #[cfg(feature = "server-sse")]
     pub async fn handle_sse_message(
         &self,
         request: http::Request<&str>,
@@ -304,7 +304,7 @@ impl McpHttpHandler {
         handle(request, state).await
     }
 
-    #[cfg(all(feature = "server", feature = "sse"))]
+    #[cfg(feature = "server-sse")]
     async fn internal_handle_sse_message(
         _request: http::Request<&str>,
         _state: Arc<McpAppState>,

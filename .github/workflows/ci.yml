@@ -99,6 +99,10 @@ jobs:
         if: ${{ (github.event_name != 'pull_request' || inputs.run_code_checks != false) && matrix.os == 'ubuntu-latest' }}
         run: cargo make build-all-features
 
+      - name: Check server-only dependency graph
+        if: ${{ (github.event_name != 'pull_request' || inputs.run_code_checks != false) && matrix.os == 'ubuntu-latest' }}
+        run: cargo make check-server-deps
+
       - name: Check public API doc-hidden
         if: ${{ (github.event_name != 'pull_request' || inputs.run_code_checks != false) && matrix.os == 'ubuntu-latest' }}
         run: cargo make doc-hidden-check

@@ -248,8 +248,8 @@ server.start().await?;
 
 | Feature | Description |
 |---|---|
-| `sse` *(default)* | Mounts legacy SSE endpoints and enables the SDK `sse` feature. Disable for stateless-only integration. |
-| `auth` *(default)* | Enables OAuth authentication support and the SDK `auth` feature. |
+| `sse` *(default)* | Mounts legacy SSE endpoints and enables the SDK `server-sse` feature (no `reqwest`). Disable for stateless-only integration. |
+| `auth` *(default)* | Enables server-side OAuth authentication support via the SDK `server-auth` feature (no `reqwest`). Enable `rust-mcp-sdk/server-auth-remote` directly if you use remote metadata/JWKS fetching helpers. |
 | `ssl` | Enables TLS/SSL via `axum-server` + `rustls`. Requires `ssl_cert_path` and `ssl_key_path` in options. |
 | `tls-no-provider` | TLS support without installing a crypto provider (use if you already have one). |
 

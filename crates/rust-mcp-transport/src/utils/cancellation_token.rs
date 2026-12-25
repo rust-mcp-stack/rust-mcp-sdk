@@ -1,4 +1,28 @@
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 use std::sync::Arc;
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 use tokio::sync::watch;
 
 /// Error type for cancellation operations
@@ -14,6 +38,12 @@ pub enum CancellationError {
 ///
 /// Holds a receiver for a watch channel to monitor cancellation status.
 /// The struct is cloneable to allow multiple tasks to share the same token.
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 #[derive(Clone)]
 pub struct CancellationToken {
     receiver: watch::Receiver<bool>,
@@ -22,10 +52,22 @@ pub struct CancellationToken {
 /// Source that controls cancellation
 ///
 /// Manages the sender side of a watch channel to signal cancellation to associated tokens.
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 pub struct CancellationTokenSource {
     sender: Arc<watch::Sender<bool>>,
 }
 
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 impl CancellationTokenSource {
     /// Creates a new CancellationTokenSource and its associated CancellationToken
     ///
@@ -69,12 +111,18 @@ impl CancellationTokenSource {
     }
 }
 
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 impl CancellationToken {
     /// Checks if cancellation is requested (non-blocking)
     ///
     /// # Returns
     /// * `bool` - True if cancellation is requested, false otherwise
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
     pub fn is_cancelled(&self) -> bool {
         *self.receiver.borrow()
     }
