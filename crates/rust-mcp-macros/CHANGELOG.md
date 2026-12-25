@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.0.2](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-macros-v2.0.1...rust-mcp-macros-v2.0.2) (2026-12-25)
+
+
+### 🐛 Bug Fixes
+
+* Macros option schema anyof ([#336](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/336)) ([14fc030](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/14fc0309c05e7652654f1e0c464679fe62d1e219))
+
+
+### 🚜 Code Refactoring
+
+* **macros:** Use schema crate nullable schema conversion ([#338](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/338)) ([4118029](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/41180295ce0c2f76e283f697e9d03c578a57923b))
+
 ## [2.0.1](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-macros-v2.0.0...rust-mcp-macros-v2.0.1) (2026-12-18)
 
 

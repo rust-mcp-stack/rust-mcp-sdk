@@ -1,6 +1,6 @@
 [package]
 name = "rust-mcp-rocket"
-version = "0.1.0"
+version = "0.2.0"
 authors = ["Ali Hashemi"]
 categories = ["web-programming", "asynchronous", "network-programming"]
 description = "Rocket integration for building MCP servers with rust-mcp-sdk"

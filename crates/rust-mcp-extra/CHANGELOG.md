@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-extra-v2.2.0...rust-mcp-extra-v2.3.0) (2026-12-25)
+
+
+### 🚀 Features
+
+* **sdk:** Split server-only features from reqwest client stack ([#340](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/340)) ([ce079a1](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/ce079a1ca7141818741101e79bf3d70b6a91f1ea))
+
 ## [2.2.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-extra-v2.1.2...rust-mcp-extra-v2.2.0) (2026-12-20)
 
 
