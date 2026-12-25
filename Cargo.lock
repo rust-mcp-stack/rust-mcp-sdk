@@ -604,7 +604,7 @@ dependencies = [
 
 [[package]]
 name = "conformance-client"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "async-trait",
  "reqwest",
@@ -617,7 +617,7 @@ dependencies = [
 
 [[package]]
 name = "conformance-server"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "async-trait",
  "axum",
@@ -2791,7 +2791,7 @@ dependencies = [
 
 [[package]]
 name = "rust-mcp-actix"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "actix-http",
  "actix-rt",
@@ -2816,7 +2816,7 @@ dependencies = [
 
 [[package]]
 name = "rust-mcp-axum"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -2840,7 +2840,7 @@ dependencies = [
 
 [[package]]
 name = "rust-mcp-extra"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "async-lock",
  "async-trait",
@@ -2866,7 +2866,7 @@ dependencies = [
 
 [[package]]
 name = "rust-mcp-macros"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2880,7 +2880,7 @@ dependencies = [
 
 [[package]]
 name = "rust-mcp-poem"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2901,7 +2901,7 @@ dependencies = [
 
 [[package]]
 name = "rust-mcp-rocket"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2932,7 +2932,7 @@ dependencies = [
 
 [[package]]
 name = "rust-mcp-sdk"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2966,7 +2966,7 @@ dependencies = [
 
 [[package]]
 name = "rust-mcp-transport"
-version = "2.0.3"
+version = "2.1.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2986,7 +2986,7 @@ dependencies = [
 
 [[package]]
 name = "rust-mcp-warp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",

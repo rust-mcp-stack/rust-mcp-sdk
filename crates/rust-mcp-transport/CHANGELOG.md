@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.1.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-transport-v2.0.3...rust-mcp-transport-v2.1.0) (2026-12-25)
+
+
+### 🚀 Features
+
+* **sdk:** Add injectable HTTP client abstraction ([#341](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/341)) ([0ba2b89](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/0ba2b8904acb7996cd359aa1e5bfc9d62c71ed80))
+* **sdk:** Split server-only features from reqwest client stack ([#340](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/340)) ([ce079a1](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/ce079a1ca7141818741101e79bf3d70b6a91f1ea))
+
 ## [2.0.3](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-transport-v2.0.2...rust-mcp-transport-v2.0.3) (2026-12-18)
 
 
