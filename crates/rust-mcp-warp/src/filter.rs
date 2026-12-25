@@ -118,11 +118,11 @@ pub(crate) fn build_mcp_filter(
         .map(|path| endpoint_path(path).to_owned());
     let sse_path = endpoint_path(&mount_options.sse_endpoint).to_owned();
     let sse_message_path = endpoint_path(&mount_options.sse_messages_endpoint).to_owned();
-    #[cfg(feature = "sse")]
+    #[cfg(any(feature = "sse", feature = "server-sse"))]
     let sse_message_endpoint = mount_options.sse_messages_endpoint.clone();
     let max_body_size = mount_options.max_request_body_size;
     let auth_endpoints: Vec<String> = {
-        #[cfg(feature = "auth")]
+        #[cfg(any(feature = "auth", feature = "server-auth"))]
         {
             http_handler
                 .oauth_endpoints()
@@ -131,7 +131,7 @@ pub(crate) fn build_mcp_filter(
                 .map(|endpoint| endpoint_path(endpoint).to_owned())
                 .collect()
         }
-        #[cfg(not(feature = "auth"))]
+        #[cfg(not(any(feature = "auth", feature = "server-auth")))]
         {
             Vec::new()
         }
@@ -154,25 +154,25 @@ pub(crate) fn build_mcp_filter(
                 async move {
                     let path = full.as_str();
                     let is_auth = {
-                        #[cfg(feature = "auth")]
+                        #[cfg(any(feature = "auth", feature = "server-auth"))]
                         {
                             auth_endpoints.iter().any(|endpoint| endpoint == path)
                         }
-                        #[cfg(not(feature = "auth"))]
+                        #[cfg(not(any(feature = "auth", feature = "server-auth")))]
                         {
                             let _ = &auth_endpoints;
                             false
                         }
                     };
                     let (is_sse, is_sse_message) = {
-                        #[cfg(feature = "sse")]
+                        #[cfg(any(feature = "sse", feature = "server-sse"))]
                         {
                             (
                                 include_sse && method == Method::GET && path == sse_path,
                                 include_sse && method == Method::POST && path == sse_message_path,
                             )
                         }
-                        #[cfg(not(feature = "sse"))]
+                        #[cfg(not(any(feature = "sse", feature = "server-sse")))]
                         {
                             let _ = (&sse_path, &sse_message_path, include_sse);
                             (false, false)
@@ -236,7 +236,7 @@ pub(crate) fn build_mcp_filter(
         .and_then(move |matched: Matched, payload: Result<Bytes, BodyError>| {
             let http_handler = handler_clone.clone();
             let state = state_clone.clone();
-            #[cfg(feature = "sse")]
+            #[cfg(any(feature = "sse", feature = "server-sse"))]
             let sse_message_endpoint = sse_message_endpoint.clone();
             async move {
                 let payload = match payload {
@@ -258,11 +258,11 @@ pub(crate) fn build_mcp_filter(
                 #[allow(unused_mut)]
                 let mut requires_utf8 =
                     matches!(matched.route, Route::Mcp) && matched.method == Method::POST;
-                #[cfg(feature = "auth")]
+                #[cfg(any(feature = "auth", feature = "server-auth"))]
                 {
                     requires_utf8 |= matches!(matched.route, Route::Auth);
                 }
-                #[cfg(feature = "sse")]
+                #[cfg(any(feature = "sse", feature = "server-sse"))]
                 {
                     requires_utf8 |= matches!(matched.route, Route::SseMessage);
                 }
@@ -291,11 +291,11 @@ pub(crate) fn build_mcp_filter(
                     Route::Health => http_handler.handle_health(request).await,
                     Route::Mcp => http_handler.handle_streamable_http(request, state).await,
                     Route::Auth => {
-                        #[cfg(feature = "auth")]
+                        #[cfg(any(feature = "auth", feature = "server-auth"))]
                         {
                             http_handler.handle_auth_requests(request, state).await
                         }
-                        #[cfg(not(feature = "auth"))]
+                        #[cfg(not(any(feature = "auth", feature = "server-auth")))]
                         {
                             return Ok::<_, Rejection>(plain_reply(
                                 http::StatusCode::NOT_FOUND,
@@ -304,13 +304,13 @@ pub(crate) fn build_mcp_filter(
                         }
                     }
                     Route::Sse => {
-                        #[cfg(feature = "sse")]
+                        #[cfg(any(feature = "sse", feature = "server-sse"))]
                         {
                             http_handler
                                 .handle_sse_connection(request, state, Some(&sse_message_endpoint))
                                 .await
                         }
-                        #[cfg(not(feature = "sse"))]
+                        #[cfg(not(any(feature = "sse", feature = "server-sse")))]
                         {
                             return Ok::<_, Rejection>(plain_reply(
                                 http::StatusCode::NOT_FOUND,
@@ -319,11 +319,11 @@ pub(crate) fn build_mcp_filter(
                         }
                     }
                     Route::SseMessage => {
-                        #[cfg(feature = "sse")]
+                        #[cfg(any(feature = "sse", feature = "server-sse"))]
                         {
                             http_handler.handle_sse_message(request, state).await
                         }
-                        #[cfg(not(feature = "sse"))]
+                        #[cfg(not(any(feature = "sse", feature = "server-sse")))]
                         {
                             return Ok::<_, Rejection>(plain_reply(
                                 http::StatusCode::NOT_FOUND,

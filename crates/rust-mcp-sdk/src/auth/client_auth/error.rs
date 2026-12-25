@@ -38,6 +38,7 @@ pub enum ClientError {
     #[error("authorization response is missing the required `iss` parameter")]
     MissingIssuerParameter,
 
+    #[cfg(feature = "auth-client-reqwest")]
     #[error("HTTP transport error: {0}")]
     Http(#[from] reqwest::Error),
 
@@ -49,6 +50,18 @@ pub enum ClientError {
 
     #[error("{0}")]
     Other(String),
+}
+
+impl From<rust_mcp_transport::error::TransportError> for ClientError {
+    fn from(err: rust_mcp_transport::error::TransportError) -> Self {
+        match err {
+            #[cfg(feature = "auth-client-reqwest")]
+            rust_mcp_transport::error::TransportError::HttpConnection(err) => {
+                ClientError::Http(err)
+            }
+            other => ClientError::Other(format!("HTTP transport error: {other}")),
+        }
+    }
 }
 
 pub type ClientResult<T> = core::result::Result<T, ClientError>;

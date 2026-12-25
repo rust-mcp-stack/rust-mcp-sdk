@@ -55,11 +55,74 @@ cargo build --lib -p rust-mcp-sdk --no-default-features --features "client,stdio
 cargo build --lib -p rust-mcp-sdk --no-default-features --features "server,stdio"
 cargo build --lib -p rust-mcp-sdk --no-default-features --features "server,streamable-http"
 cargo build --lib -p rust-mcp-sdk --no-default-features --features "server,sse"
+cargo build --lib -p rust-mcp-sdk --no-default-features --features "server-http"
+cargo build --lib -p rust-mcp-sdk --no-default-features --features "server-http,server-sse"
+cargo build --lib -p rust-mcp-sdk --no-default-features --features "server-http,server-auth"
+cargo build --lib -p rust-mcp-sdk --no-default-features --features "client,transport-streamable-http-client"
+cargo build --lib -p rust-mcp-sdk --no-default-features --features "client,transport-streamable-http-client-reqwest"
+cargo build --lib -p rust-mcp-sdk --no-default-features --features "client,transport-sse-client"
+cargo build --lib -p rust-mcp-sdk --no-default-features --features "client,transport-sse-client-reqwest"
+cargo build --lib -p rust-mcp-sdk --no-default-features --features "client,auth-client"
+cargo build --lib -p rust-mcp-sdk --no-default-features --features "client,auth-client-reqwest"
+cargo check -p rust-mcp-axum --no-default-features
+cargo check -p rust-mcp-actix --no-default-features
+cargo check -p rust-mcp-warp --no-default-features
+cargo check -p rust-mcp-rocket --no-default-features
+cargo check -p rust-mcp-poem --no-default-features
+cargo check -p rust-mcp-axum --no-default-features --features "server-sse,server-auth"
+cargo check -p rust-mcp-actix --no-default-features --features "server-sse,server-auth"
+cargo check -p rust-mcp-warp --no-default-features --features "server,server-sse,server-auth"
+cargo check -p rust-mcp-rocket --no-default-features --features "server-sse,server-auth"
+cargo check -p rust-mcp-poem --no-default-features --features "server-sse,server-auth"
+'''
+
+
+[tasks.check-server-deps]
+script = '''
+set -e
+# Server-only adapter builds must not pull client HTTP/auth stacks.
+for crate in rust-mcp-axum rust-mcp-actix rust-mcp-warp rust-mcp-rocket rust-mcp-poem; do
+  tree="$(cargo tree -p "$crate" --no-default-features -e normal --prefix none)"
+  if printf '%s\n' "$tree" | grep -Eq '^(reqwest|jsonwebtoken|aws-lc-rs) v'; then
+    echo "ERROR: server-only build of $crate contains forbidden dependencies:"
+    printf '%s\n' "$tree" | grep -E '^(reqwest|jsonwebtoken|aws-lc-rs) v'
+    exit 1
+  fi
+done
+for spec in "rust-mcp-axum:server-sse,server-auth" "rust-mcp-actix:server-sse,server-auth" "rust-mcp-warp:server,server-sse,server-auth" "rust-mcp-rocket:server-sse,server-auth" "rust-mcp-poem:server-sse,server-auth"; do
+  crate="${spec%%:*}"
+  features="${spec#*:}"
+  tree="$(cargo tree -p "$crate" --no-default-features --features "$features" -e normal --prefix none)"
+  if printf '%s\n' "$tree" | grep -Eq '^reqwest v'; then
+    echo "ERROR: lean server build of $crate ($features) contains reqwest"
+    exit 1
+  fi
+done
+tree="$(cargo tree -p rust-mcp-sdk --no-default-features --features "server-http" -e normal --prefix none)"
+if printf '%s\n' "$tree" | grep -Eq '^(reqwest|jsonwebtoken|aws-lc-rs) v'; then
+  echo "ERROR: rust-mcp-sdk (server-http) contains forbidden dependencies:"
+  printf '%s\n' "$tree" | grep -E '^(reqwest|jsonwebtoken|aws-lc-rs) v'
+  exit 1
+fi
+tree="$(cargo tree -p rust-mcp-sdk --no-default-features --features "server-http,server-auth" -e normal --prefix none)"
+if printf '%s\n' "$tree" | grep -Eq '^reqwest v'; then
+  echo "ERROR: rust-mcp-sdk (server-http,server-auth) contains reqwest"
+  exit 1
+fi
+for features in "client,transport-streamable-http-client" "client,transport-sse-client" "client,auth-client"; do
+  tree="$(cargo tree -p rust-mcp-sdk --no-default-features --features "$features" -e normal --prefix none)"
+  if printf '%s\n' "$tree" | grep -Eq '^(reqwest|rustls|jsonwebtoken|aws-lc-rs) v'; then
+    echo "ERROR: rust-mcp-sdk ($features) contains forbidden dependencies:"
+    printf '%s\n' "$tree" | grep -E '^(reqwest|rustls|jsonwebtoken|aws-lc-rs) v'
+    exit 1
+  fi
+done
+echo "Server-only dependency graph is clean"
 '''
 
 
 [tasks.check]
-dependencies = ["fmt", "clippy", "build-all-features", "test", "doc-strict", "doc-hidden-check", "doc-test"]
+dependencies = ["fmt", "clippy", "build-all-features", "check-server-deps", "test", "doc-strict", "doc-hidden-check", "doc-test"]
 
 
 [tasks.doc-hidden-check]

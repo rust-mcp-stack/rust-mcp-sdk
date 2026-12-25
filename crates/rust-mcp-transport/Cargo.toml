@@ -25,9 +25,10 @@ tokio-stream = { workspace = true }
 bytes = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }
+http = { workspace = true }
+url = { workspace = true, optional = true }
 reqwest = { workspace = true, default-features = false, features = [
     "stream",
-    "rustls-tls",
     "json",
     "cookies",
     "multipart",
@@ -46,5 +47,25 @@ workspace = true
 default = ["stdio", "sse", "streamable-http"] # Default features
 
 stdio = []
-sse = ["reqwest"]
-streamable-http = ["reqwest"]
+# Shared server-side SSE transport; no reqwest/client code.
+sse-server = []
+# Client transport APIs; pair with a backend feature below (or inject a custom HttpClient).
+sse-client = ["url"]
+streamable-http-client = []
+
+# Reqwest backend + explicit TLS provider selection.
+__reqwest = ["dep:reqwest"]
+reqwest-rustls = ["__reqwest", "reqwest?/rustls-tls"]
+reqwest-native-tls = ["__reqwest", "reqwest?/native-tls"]
+reqwest-tls-no-provider = ["__reqwest", "reqwest?/rustls-tls-no-provider"]
+
+sse-client-reqwest = ["sse-client", "reqwest-rustls"]
+sse-client-reqwest-native-tls = ["sse-client", "reqwest-native-tls"]
+sse-client-reqwest-tls-no-provider = ["sse-client", "reqwest-tls-no-provider"]
+streamable-http-client-reqwest = ["streamable-http-client", "reqwest-rustls"]
+streamable-http-client-reqwest-native-tls = ["streamable-http-client", "reqwest-native-tls"]
+streamable-http-client-reqwest-tls-no-provider = ["streamable-http-client", "reqwest-tls-no-provider"]
+
+# Backward-compatible umbrellas for existing consumers.
+sse = ["sse-server", "sse-client-reqwest"]
+streamable-http = ["sse-server", "streamable-http-client-reqwest"]

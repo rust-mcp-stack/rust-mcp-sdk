@@ -61,6 +61,7 @@ impl RemoteAuthProvider {
         }
     }
 
+    #[cfg(feature = "server-auth-remote")]
     pub async fn with_remote_metadata_url(
         authorization_server_metadata_url: &str,
         protected_resource_meta: OauthProtectedResourceMetadata,
@@ -75,6 +76,31 @@ impl RemoteAuthProvider {
             .await?
             .json::<AuthorizationServerMetadata>()
             .await?;
+
+        Ok(Self::new(
+            auth_server_meta,
+            protected_resource_meta,
+            token_verifier,
+            required_scopes,
+        ))
+    }
+
+    /// Like [`Self::with_remote_metadata_url`], but fetches metadata through an injected [`rust_mcp_transport::HttpClient`].
+    pub async fn with_remote_metadata_url_with_client(
+        authorization_server_metadata_url: &str,
+        protected_resource_meta: OauthProtectedResourceMetadata,
+        token_verifier: Box<dyn OauthTokenVerifier>,
+        required_scopes: Option<Vec<String>>,
+        http_client: &dyn rust_mcp_transport::HttpClient,
+    ) -> Result<Self, crate::error::McpSdkError> {
+        let auth_server_meta = crate::auth::http::get_json::<AuthorizationServerMetadata>(
+            http_client,
+            authorization_server_metadata_url,
+        )
+        .await
+        .map_err(|err| crate::error::McpSdkError::Internal {
+            description: err.to_string(),
+        })?;
 
         Ok(Self::new(
             auth_server_meta,

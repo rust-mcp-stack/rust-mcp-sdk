@@ -6,6 +6,7 @@
 //! can reproduce the same discovery chain in custom flows.
 
 use crate::auth::{AuthorizationServerMetadata, OauthProtectedResourceMetadata};
+use rust_mcp_transport::{HttpClient, HttpRequest};
 
 /// Result of a full [`discover_oauth_server_info`] call.
 ///
@@ -29,14 +30,15 @@ pub struct OauthServerInfo {
 /// Try to fetch RFC 8414 / OpenID Connect authorization server metadata from
 /// a single URL. Returns `None` on network, HTTP, or JSON errors.
 pub(crate) async fn try_fetch_metadata(
-    http_client: &reqwest::Client,
+    http_client: &dyn HttpClient,
     url: &str,
 ) -> Option<AuthorizationServerMetadata> {
-    let resp = http_client.get(url).send().await.ok()?;
+    let resp = http_client.send(HttpRequest::get(url)).await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
-    resp.json().await.ok()
+    let bytes = resp.collect_bytes().await.ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// Fetch RFC 9728 Protected Resource Metadata from a URL.
@@ -45,14 +47,15 @@ pub(crate) async fn try_fetch_metadata(
 /// parses successfully; otherwise `None` (network errors, 4xx/5xx, malformed
 /// JSON, etc.).
 pub async fn fetch_protected_resource_metadata(
-    http_client: &reqwest::Client,
+    http_client: &dyn HttpClient,
     prm_url: &str,
 ) -> Option<OauthProtectedResourceMetadata> {
-    let resp = http_client.get(prm_url).send().await.ok()?;
+    let resp = http_client.send(HttpRequest::get(prm_url)).await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
-    resp.json::<OauthProtectedResourceMetadata>().await.ok()
+    let bytes = resp.collect_bytes().await.ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// Resolve the Protected Resource Metadata for an MCP server using the
@@ -69,7 +72,7 @@ pub async fn fetch_protected_resource_metadata(
 /// Returns `None` if no PRM is discoverable. Use [`discover_oauth_server_info`]
 /// for a higher-level call that also fetches the authorization server metadata.
 pub async fn discover_protected_resource_metadata(
-    http_client: &reqwest::Client,
+    http_client: &dyn HttpClient,
     mcp_server_url: &str,
     explicit_prm_url: Option<&str>,
 ) -> Option<OauthProtectedResourceMetadata> {
@@ -91,7 +94,7 @@ pub async fn discover_protected_resource_metadata(
 ///
 /// This mirrors `discoverOAuthServerInfo` in the official TypeScript SDK.
 pub async fn discover_oauth_server_info(
-    http_client: &reqwest::Client,
+    http_client: &dyn HttpClient,
     mcp_server_url: &str,
     explicit_prm_url: Option<&str>,
 ) -> Option<OauthServerInfo> {

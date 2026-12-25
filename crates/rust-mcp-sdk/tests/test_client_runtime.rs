@@ -84,3 +84,44 @@ async fn tets_client_launch_uvx_server() {
     assert!(!discover.supported_versions.is_empty());
     assert!(discover.capabilities.tools.is_some());
 }
+
+#[cfg(feature = "transport-streamable-http-client")]
+#[test]
+fn streamable_http_builder_accepts_http_client_and_cache() {
+    use bytes::Bytes;
+    use http::{HeaderMap, StatusCode};
+    use rust_mcp_sdk::mcp_client::{
+        client_runtime::StreamableHttpClientBuilder, ResponseCacheConfig,
+    };
+    use rust_mcp_sdk::{
+        HttpClient, HttpRequest, HttpResponse, RequestOptions, StreamableTransportOptions,
+        TransportResult,
+    };
+    use std::sync::Arc;
+
+    struct DummyHttpClient;
+
+    #[async_trait::async_trait]
+    impl HttpClient for DummyHttpClient {
+        async fn send(&self, _request: HttpRequest) -> TransportResult<HttpResponse> {
+            Ok(HttpResponse::from_bytes(
+                StatusCode::OK,
+                HeaderMap::new(),
+                Bytes::new(),
+            ))
+        }
+    }
+
+    let client = StreamableHttpClientBuilder::new(
+        test_client_info(),
+        StreamableTransportOptions {
+            mcp_url: "http://127.0.0.1:1/mcp".into(),
+            request_options: RequestOptions::default(),
+        },
+        TestClientHandler,
+    )
+    .with_http_client(Arc::new(DummyHttpClient))
+    .with_response_cache(ResponseCacheConfig::default())
+    .build();
+    let _ = client;
+}

@@ -1,10 +1,10 @@
 use super::ServerRuntime;
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(feature = "server-http")]
 use crate::auth::AuthInfo;
 use crate::mcp_traits::RequestContext;
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(feature = "server-http")]
 use crate::mcp_traits::ServerDetails;
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(feature = "server-http")]
 use crate::McpObserver;
 use crate::{
     error::SdkResult,
@@ -24,7 +24,7 @@ use crate::{
 use async_trait::async_trait;
 use rust_mcp_schema::schema_utils::{ClientJsonrpcNotification, ClientJsonrpcRequest};
 use rust_mcp_schema::ClientRequest;
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(feature = "server-http")]
 use rust_mcp_transport::SessionId;
 use rust_mcp_transport::TransportDispatcher;
 use std::sync::Arc;
@@ -75,7 +75,7 @@ where
     ServerRuntime::new(options)
 }
 
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(feature = "server-http")]
 pub(crate) fn create_server_instance(
     server_details: Arc<ServerDetails>,
     handler: Arc<dyn McpServerHandler>,

@@ -1,7 +1,9 @@
 use crate::{
-    auth::{OauthEndpoint, OAUTH_PROTECTED_RESOURCE_BASE, WELL_KNOWN_OAUTH_AUTHORIZATION_SERVER},
+    auth::{
+        url_base, OauthEndpoint, OAUTH_PROTECTED_RESOURCE_BASE,
+        WELL_KNOWN_OAUTH_AUTHORIZATION_SERVER,
+    },
     error::McpSdkError,
-    mcp_http::url_base,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
@@ -199,21 +201,23 @@ impl AuthorizationServerMetadata {
     /// `AuthorizationServerMetadata`. The endpoint must return a JSON document conforming
     /// to RFC 8414 (OAuth 2.0 Authorization Server Metadata) or OpenID Connect Discovery 1.0.
     ///
+    /// Fetch authorization-server metadata through an injected HTTP client.
+    #[cfg(any(feature = "server-auth", feature = "auth-client"))]
+    pub async fn from_discovery_url_with_client(
+        discovery_url: &str,
+        http_client: &dyn rust_mcp_transport::HttpClient,
+    ) -> Result<Self, McpSdkError> {
+        crate::auth::http::get_json::<AuthorizationServerMetadata>(http_client, discovery_url)
+            .await
+            .map_err(|err| McpSdkError::Internal {
+                description: err.to_string(),
+            })
+    }
+
+    #[cfg(any(feature = "server-auth-remote", feature = "auth-client-reqwest"))]
     pub async fn from_discovery_url(discovery_url: &str) -> Result<Self, McpSdkError> {
         let client = crate::auth::shared_http_client();
-        let metadata = client
-            .get(discovery_url)
-            .send()
-            .await
-            .map_err(|err| McpSdkError::Internal {
-                description: err.to_string(),
-            })?
-            .json::<AuthorizationServerMetadata>()
-            .await
-            .map_err(|err| McpSdkError::Internal {
-                description: err.to_string(),
-            })?;
-        Ok(metadata)
+        Self::from_discovery_url_with_client(discovery_url, &client).await
     }
 }
 

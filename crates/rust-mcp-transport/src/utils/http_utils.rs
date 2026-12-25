@@ -1,10 +1,12 @@
 use crate::error::{TransportError, TransportResult};
+use crate::http_client::{HttpClient, HttpRequest, HttpResponse};
 use crate::{SessionId, MCP_SESSION_ID_HEADER};
 
-use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE};
-use reqwest::{Client, Response};
+use bytes::Bytes;
+use http::header::{HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE};
+use http::Method;
 
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "streamable-http-client")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResponseType {
     EventStream,
@@ -12,9 +14,9 @@ pub enum ResponseType {
 }
 
 /// Determines the response type based on the `Content-Type` header.
-#[cfg(feature = "streamable-http")]
-pub async fn validate_response_type(response: &Response) -> TransportResult<ResponseType> {
-    match response.headers().get(reqwest::header::CONTENT_TYPE) {
+#[cfg(feature = "streamable-http-client")]
+pub fn validate_response_type(response: &HttpResponse) -> TransportResult<ResponseType> {
+    match response.headers().get(CONTENT_TYPE) {
         Some(content_type) => {
             let content_type_str = content_type.to_str().map_err(|_| {
                 TransportError::UnexpectedContentType("<invalid UTF-8>".to_string())
@@ -39,41 +41,47 @@ pub async fn validate_response_type(response: &Response) -> TransportResult<Resp
     }
 }
 
-/// Sends an HTTP POST request with the given body and headers
-///
-/// # Arguments
-/// * `client` - The HTTP client to use
-/// * `post_url` - The URL to send the POST request to
-/// * `body` - The JSON body as a string
-/// * `headers` - Optional custom headers
-///
-/// # Returns
-/// * `TransportResult<()>` - Ok if the request is successful, Err otherwise
+fn insert_session_header(
+    headers: &mut HeaderMap,
+    session_id: Option<&SessionId>,
+) -> TransportResult<()> {
+    if let Some(session_id) = session_id {
+        let value =
+            HeaderValue::from_str(session_id).map_err(|err| TransportError::Configuration {
+                message: format!("Invalid session id header value: {err}"),
+            })?;
+        headers.insert(MCP_SESSION_ID_HEADER, value);
+    }
+    Ok(())
+}
+
+/// Sends an HTTP POST request with the given body and headers.
 pub async fn http_post(
-    client: &Client,
+    client: &dyn HttpClient,
     post_url: &str,
     body: String,
     session_id: Option<&SessionId>,
     headers: Option<&HeaderMap>,
-) -> TransportResult<Response> {
-    let mut request = client
-        .post(post_url)
-        .header(CONTENT_TYPE, "application/json")
-        .header(ACCEPT, "application/json, text/event-stream")
-        .body(body);
-
+) -> TransportResult<HttpResponse> {
+    let mut req_headers = HeaderMap::new();
+    req_headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    req_headers.insert(
+        ACCEPT,
+        HeaderValue::from_static("application/json, text/event-stream"),
+    );
     if let Some(map) = headers {
-        request = request.headers(map.clone());
+        req_headers.extend(map.clone());
     }
+    insert_session_header(&mut req_headers, session_id)?;
 
-    if let Some(session_id) = session_id {
-        request = request.header(
-            MCP_SESSION_ID_HEADER,
-            HeaderValue::from_str(session_id).unwrap(),
-        );
-    }
-
-    let response = request.send().await?;
+    let request = HttpRequest {
+        method: Method::POST,
+        url: post_url.to_owned(),
+        headers: req_headers,
+        body: Some(Bytes::from(body)),
+        timeout: None,
+    };
+    let response = client.send(request).await?;
     if !response.status().is_success() {
         let status = response.status();
         // On the stateless wire (2026-07-28), protocol errors (e.g. version
@@ -81,7 +89,7 @@ pub async fn http_post(
         // as a JSON-RPC error body with a non-2xx HTTP status. Surface the
         // JSON-RPC error (code + data) so callers can react — e.g. retry with
         // one of the server's advertised `supported` versions.
-        if let Ok(body) = response.bytes().await {
+        if let Ok(body) = response.collect_bytes().await {
             if let Ok(error_response) =
                 serde_json::from_slice::<crate::schema::JsonrpcErrorResponse>(&body)
             {
@@ -93,37 +101,39 @@ pub async fn http_post(
     Ok(response)
 }
 
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "streamable-http-client")]
 pub async fn http_get(
-    client: &Client,
+    client: &dyn HttpClient,
     url: &str,
     session_id: Option<&SessionId>,
     headers: Option<&HeaderMap>,
-) -> TransportResult<Response> {
-    let mut request = client
-        .get(url)
-        .header(CONTENT_TYPE, "application/json")
-        .header(ACCEPT, "application/json, text/event-stream");
-
+) -> TransportResult<HttpResponse> {
+    let mut req_headers = HeaderMap::new();
+    req_headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    req_headers.insert(
+        ACCEPT,
+        HeaderValue::from_static("application/json, text/event-stream"),
+    );
     if let Some(map) = headers {
-        request = request.headers(map.clone());
+        req_headers.extend(map.clone());
     }
+    insert_session_header(&mut req_headers, session_id)?;
 
-    if let Some(session_id) = session_id {
-        request = request.header(
-            MCP_SESSION_ID_HEADER,
-            HeaderValue::from_str(session_id).unwrap(),
-        );
-    }
-
-    let response = request.send().await?;
+    let request = HttpRequest {
+        method: Method::GET,
+        url: url.to_owned(),
+        headers: req_headers,
+        body: None,
+        timeout: None,
+    };
+    let response = client.send(request).await?;
     if !response.status().is_success() {
         return Err(TransportError::Http(response.status()));
     }
     Ok(response)
 }
 
-#[cfg(feature = "sse")]
+#[cfg(feature = "sse-client")]
 pub fn extract_origin(url: &str) -> Option<String> {
     // Remove the fragment first (everything after '#')
     let url = url.split('#').next()?; // Keep only part before `#`
@@ -139,10 +149,11 @@ pub fn extract_origin(url: &str) -> Option<String> {
     Some(format!("{scheme}://{host_port}"))
 }
 
-#[cfg(all(test, feature = "sse"))]
+#[cfg(all(test, feature = "sse-client-reqwest"))]
 mod tests {
     use super::*;
-    use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+    use http::header::{HeaderMap, HeaderName, HeaderValue};
+    use reqwest::Client;
     use wiremock::{
         matchers::{body_json_string, header, method, path},
         Mock, MockServer, ResponseTemplate,
@@ -302,5 +313,60 @@ mod tests {
     #[test]
     fn test_extract_origin_empty_string() {
         assert_eq!(extract_origin(""), None);
+    }
+}
+
+#[cfg(test)]
+mod custom_client_tests {
+    use super::*;
+    use crate::error::TransportResult;
+    use crate::http_client::{HttpClient, HttpRequest, HttpResponse};
+    use bytes::Bytes;
+    use http::{HeaderMap, StatusCode};
+    use std::sync::{Arc, Mutex};
+
+    struct CaptureClient {
+        last_request: Arc<Mutex<Option<HttpRequest>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl HttpClient for CaptureClient {
+        async fn send(&self, request: HttpRequest) -> TransportResult<HttpResponse> {
+            *self.last_request.lock().unwrap() = Some(request);
+            Ok(HttpResponse::from_bytes(
+                StatusCode::OK,
+                HeaderMap::new(),
+                Bytes::from_static(br#"{"ok":true}"#),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn http_post_uses_injected_client() {
+        let last_request = Arc::new(Mutex::new(None));
+        let client = CaptureClient {
+            last_request: last_request.clone(),
+        };
+        let response = http_post(
+            &client,
+            "https://example.test/mcp",
+            "{}".to_string(),
+            Some(&"session-1".to_string()),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = response.collect_bytes().await.unwrap();
+        assert_eq!(bytes, Bytes::from_static(br#"{"ok":true}"#));
+
+        let captured = last_request.lock().unwrap().take().unwrap();
+        assert_eq!(captured.url, "https://example.test/mcp");
+        assert_eq!(captured.method, Method::POST);
+        assert_eq!(
+            captured.headers.get(MCP_SESSION_ID_HEADER).unwrap(),
+            "session-1"
+        );
+        assert_eq!(captured.body.as_deref(), Some(b"{}".as_slice()));
     }
 }

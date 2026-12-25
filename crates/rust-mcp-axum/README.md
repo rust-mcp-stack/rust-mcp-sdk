@@ -248,8 +248,11 @@ server.start().await?;
 
 | Feature | Description |
 |---|---|
-| `sse` *(default)* | Mounts legacy SSE endpoints and enables the SDK `sse` feature. Disable for stateless-only integration. |
-| `auth` *(default)* | Enables OAuth authentication support and the SDK `auth` feature. |
+| `sse` *(default)* | Backward-compatible umbrella: mounts legacy SSE endpoints and enables SDK `sse` (includes client SSE/reqwest). |
+| `auth` *(default)* | Backward-compatible umbrella: enables SDK `auth` (server + client OAuth, includes `reqwest`). |
+| `server-sse` | Lean server-only SSE routes via SDK `server-sse` (no `reqwest`). |
+| `server-auth` | Server-side OAuth/JWT support via SDK `server-auth` (no `reqwest`). |
+| `server-auth-remote` | `server-auth` plus SDK remote metadata/JWKS fetch helpers (adds `reqwest`). |
 | `ssl` | Enables TLS/SSL via `axum-server` + `rustls`. Requires `ssl_cert_path` and `ssl_key_path` in options. |
 | `tls-no-provider` | TLS support without installing a crypto provider (use if you already have one). |
 
@@ -263,7 +266,13 @@ rust-mcp-axum = { version = "2.1.0", features = ["ssl"] }
 For a lightweight stateless-only server without OAuth/SSE dependencies, disable defaults and build `McpHttpHandler` with `without_auth`:
 
 ```toml
-rust-mcp-axum = { version = "2.0.4", default-features = false }
+rust-mcp-axum = { version = "2.1.0", default-features = false }
+```
+
+For an HTTP server with legacy SSE and local JWT verification but no `reqwest`:
+
+```toml
+rust-mcp-axum = { version = "2.1.0", default-features = false, features = ["server-sse", "server-auth"] }
 ```
 
 ---

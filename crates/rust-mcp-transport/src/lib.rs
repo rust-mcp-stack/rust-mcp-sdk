@@ -2,35 +2,45 @@
 // Licensed under the MIT License. See LICENSE file for details.
 // Modifications to this file must be documented with a description of the changes made.
 
-#[cfg(feature = "sse")]
+#[cfg(feature = "sse-client")]
 mod client_sse;
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "streamable-http-client")]
 mod client_streamable_http;
 mod constants;
 pub mod error;
+pub mod http_client;
 mod mcp_stream;
 mod message_dispatcher;
+#[cfg(feature = "__reqwest")]
+mod reqwest_client;
 mod schema;
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(feature = "sse-server")]
 mod sse;
 #[cfg(feature = "stdio")]
 mod stdio;
 mod transport;
 mod utils;
 
-#[cfg(feature = "sse")]
+#[cfg(feature = "sse-client")]
 pub use client_sse::*;
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "streamable-http-client")]
 pub use client_streamable_http::*;
 pub use constants::*;
+pub use http_client::*;
 pub use message_dispatcher::*;
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(feature = "__reqwest")]
+pub use reqwest_client::ReqwestHttpClient;
+#[cfg(feature = "sse-server")]
 pub use sse::*;
 #[cfg(feature = "stdio")]
 pub use stdio::*;
 pub use transport::*;
 
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(any(
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 pub use utils::SseEvent;
 
 // Type alias for session identifier, represented as a String

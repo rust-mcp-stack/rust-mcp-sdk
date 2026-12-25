@@ -22,15 +22,21 @@ Requires `warp 0.4.x`, `http 1.x`, Tokio, and `rust-mcp-sdk 2.x`.
 ```toml
 [dependencies]
 rust-mcp-warp = "0.1"
-rust-mcp-sdk = { version = "2", features = ["server", "streamable-http"] }
+rust-mcp-sdk = { version = "2", features = ["server-http"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
 async-trait = "0.1"
 ```
 
-Default features are `server`, `sse`, and `auth`. Enable `ssl` for TLS termination in the standalone server. Disable default features when you only need the minimal filter:
+Default features are `server`, `sse`, and `auth`. `sse` and `auth` are compatibility umbrellas that preserve the full SDK transport/auth behavior; `server-sse`, `server-auth`, and `server-auth-remote` are lean opt-in features for `reqwest`-free server builds. Enable `ssl` for TLS termination in the standalone server. Disable default features when you only need the minimal filter:
 
 ```toml
 rust-mcp-warp = { version = "0.1", default-features = false }
+```
+
+For a standalone server with legacy SSE and local JWT verification without `reqwest`:
+
+```toml
+rust-mcp-warp = { version = "0.1", default-features = false, features = ["server", "server-sse", "server-auth"] }
 ```
 
 ## Standalone Warp MCP server

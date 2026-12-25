@@ -1,12 +1,42 @@
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 use crate::schema::RequestId;
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 use crate::{
     error::{GenericSendError, TransportError},
     message_dispatcher::MessageDispatcher,
     utils::CancellationToken,
     IoStream,
 };
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 use std::{collections::HashMap, pin::Pin, sync::Arc, time::Duration};
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 use tokio::task::JoinHandle;
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     sync::Mutex,
@@ -16,8 +46,20 @@ use tokio::{
 /// override it (see [`crate::TransportOptions::channel_capacity`]).
 pub(crate) const DEFAULT_MESSAGE_CHANNEL_CAPACITY: usize = 36;
 
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 pub struct MCPStream {}
 
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 impl MCPStream {
     /// Creates a new asynchronous stream and associated components for handling I/O operations.
     /// This function takes in a readable stream, a writable stream wrapped in a `Mutex`, and an `IoStream`
@@ -28,6 +70,7 @@ impl MCPStream {
     /// - A `MessageDispatcher<R>`: A sender that can be used to send messages of type `R`.
     /// - An `IoStream`: An error handling stream for managing error I/O (stderr).
     #[allow(clippy::too_many_arguments)]
+    #[cfg(any(feature = "stdio", feature = "sse-server", feature = "sse-client"))]
     pub fn create<X, R>(
         readable: Pin<Box<dyn tokio::io::AsyncRead + Send + Sync>>,
         writable: Mutex<Pin<Box<dyn tokio::io::AsyncWrite + Send + Sync>>>,
@@ -60,7 +103,7 @@ impl MCPStream {
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[cfg(feature = "streamable-http")]
+    #[cfg(feature = "streamable-http-client")]
     pub fn create_with_ack<X, R>(
         readable: Pin<Box<dyn tokio::io::AsyncRead + Send + Sync>>,
         writable: tokio::sync::mpsc::Sender<(
@@ -165,6 +208,12 @@ impl MCPStream {
 }
 
 /// Outcome of reading a single newline-delimited line with a size cap.
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 enum LineRead {
     /// A complete line (newline stripped) within the size cap.
     Line(String),
@@ -179,6 +228,12 @@ enum LineRead {
 /// Unlike `AsyncBufReadExt::lines`, a peer cannot force unbounded buffering: a
 /// line longer than `max` is discarded (consumed up to the next newline) and
 /// reported as [`LineRead::TooLong`] so the caller can drop it and continue.
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 async fn read_capped_line<R>(reader: &mut R, max: usize) -> std::io::Result<LineRead>
 where
     R: tokio::io::AsyncBufRead + Unpin,
@@ -219,6 +274,12 @@ where
 }
 
 /// Consumes bytes until (and including) the next newline, or EOF.
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 async fn discard_to_newline<R>(reader: &mut R) -> std::io::Result<()>
 where
     R: tokio::io::AsyncBufRead + Unpin,
@@ -238,6 +299,12 @@ where
 }
 
 /// Converts line bytes to a `String`, stripping a trailing carriage return.
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 fn line_to_string(mut buf: Vec<u8>) -> String {
     if buf.last() == Some(&b'\r') {
         buf.pop();
@@ -245,6 +312,12 @@ fn line_to_string(mut buf: Vec<u8>) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
+#[cfg(any(
+    feature = "stdio",
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 #[cfg(test)]
 mod tests {
     use super::*;

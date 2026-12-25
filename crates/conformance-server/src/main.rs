@@ -84,7 +84,7 @@ async fn main() -> std::io::Result<()> {
     if let Some(dns) = resolve_dns_middleware(&mut dns_rebinding, host, port) {
         middlewares.push(Arc::new(dns));
     }
-    let http_handler = McpHttpHandler::new(None, middlewares, None);
+    let http_handler = McpHttpHandler::without_auth(middlewares, None);
 
     let mount_opts = McpMountOptions {
         streamable_http_endpoint: "/mcp".into(),

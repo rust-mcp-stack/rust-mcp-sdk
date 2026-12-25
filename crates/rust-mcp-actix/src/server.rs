@@ -1,6 +1,6 @@
 use crate::options::ActixServerOptions;
 use crate::ActixRuntime;
-#[cfg(feature = "auth")]
+#[cfg(any(feature = "auth", feature = "server-auth"))]
 use rust_mcp_sdk::mcp_http::middleware::AuthMiddleware;
 use rust_mcp_sdk::mcp_http::{resolve_dns_middleware, Middleware};
 use rust_mcp_sdk::{
@@ -59,7 +59,7 @@ impl ActixServer {
         }
 
         let http_handler = Arc::new({
-            #[cfg(feature = "auth")]
+            #[cfg(any(feature = "auth", feature = "server-auth"))]
             {
                 let auth_provider = server_options.auth.take();
                 if let Some(auth_provider) = auth_provider.as_ref() {
@@ -71,7 +71,7 @@ impl ActixServer {
                     server_options.health_handler.clone(),
                 )
             }
-            #[cfg(not(feature = "auth"))]
+            #[cfg(not(any(feature = "auth", feature = "server-auth")))]
             {
                 McpHttpHandler::without_auth(middlewares, server_options.health_handler.clone())
             }

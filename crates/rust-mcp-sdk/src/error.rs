@@ -1,4 +1,4 @@
-#[cfg(feature = "auth")]
+#[cfg(feature = "server-auth")]
 use crate::auth::AuthenticationError;
 use crate::schema::{ParseProtocolVersionError, RpcError};
 use rust_mcp_transport::error::TransportError;
@@ -21,7 +21,7 @@ pub enum McpSdkError {
     #[error("{0}")]
     Join(#[from] JoinError),
 
-    #[cfg(feature = "auth")]
+    #[cfg(feature = "server-auth")]
     #[error("{0}")]
     AuthenticationError(#[from] AuthenticationError),
 

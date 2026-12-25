@@ -1,76 +1,84 @@
 mod cancellation_token;
 
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
 mod http_utils;
 
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
 mod readable_channel;
 
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(any(
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 mod sse_event;
 
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
 mod sse_data;
 
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
 mod sse_framer;
 
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
 mod sse_line;
 
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "streamable-http-client")]
 mod sse_parser;
 
-#[cfg(feature = "sse")]
+#[cfg(feature = "sse-client")]
 mod sse_stream;
 
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "streamable-http-client")]
 mod streamable_http_stream;
 
 mod time_utils;
 
-#[cfg(feature = "sse")]
+#[cfg(feature = "sse-client")]
 mod writable_channel;
 
 use crate::error::{TransportError, TransportResult};
 use crate::schema::schema_utils::SdkError;
 pub(crate) use cancellation_token::*;
 
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(feature = "sse-server")]
 use crate::SessionId;
 
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
 pub(crate) use http_utils::*;
 
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
 pub(crate) use readable_channel::*;
 
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(any(
+    feature = "sse-server",
+    feature = "sse-client",
+    feature = "streamable-http-client"
+))]
 pub use sse_event::*;
 
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
 pub(crate) use sse_data::*;
 
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
 pub(crate) use sse_framer::*;
 
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
 pub(crate) use sse_line::*;
 
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "streamable-http-client")]
 pub(crate) use sse_parser::*;
 
-#[cfg(feature = "sse")]
+#[cfg(feature = "sse-client")]
 pub(crate) use sse_stream::*;
 
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "streamable-http-client")]
 pub(crate) use streamable_http_stream::*;
 
 // Re-exported for upcoming request-signing work; currently unused within the crate.
 #[allow(unused_imports)]
 pub use time_utils::*;
 use tokio::time::{timeout, Duration};
-#[cfg(feature = "sse")]
+#[cfg(feature = "sse-client")]
 pub(crate) use writable_channel::*;
 
 pub async fn await_timeout<F, T, E>(operation: F, timeout_duration: Duration) -> TransportResult<T>
@@ -93,7 +101,7 @@ where
 /// # Returns
 /// A String containing the endpoint with the session ID added as a query parameter
 ///
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(feature = "sse-server")]
 pub(crate) fn endpoint_with_session_id(endpoint: &str, session_id: &SessionId) -> String {
     // Handle empty endpoint
     let base = if endpoint.is_empty() { "/" } else { endpoint };
@@ -125,8 +133,7 @@ pub(crate) fn endpoint_with_session_id(endpoint: &str, session_id: &SessionId) -
     }
 }
 
-#[cfg(feature = "sse")]
-#[cfg(test)]
+#[cfg(all(test, feature = "sse-server"))]
 mod tests {
     use super::*;
     #[test]

@@ -1,6 +1,7 @@
+use crate::http_client::{HttpClient, HttpRequest};
 use bytes::Bytes;
-use reqwest::header::{HeaderMap, HeaderValue, ACCEPT};
-use reqwest::Client;
+use http::header::{HeaderMap, HeaderValue, ACCEPT};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time;
@@ -115,7 +116,7 @@ impl LegacyEventState {
 /// Manages an SSE connection, handling reconnection logic and streaming data to a channel.
 pub(crate) struct SseStream {
     /// HTTP client for making SSE requests
-    pub sse_client: Client,
+    pub sse_client: Arc<dyn HttpClient>,
     /// URL of the SSE endpoint
     pub sse_url: String,
     /// Maximum number of retry attempts for failed connections
@@ -159,13 +160,14 @@ impl SseStream {
             }
 
             // Send GET request to the SSE endpoint
-            let response = match self
-                .sse_client
-                .get(&self.sse_url)
-                .headers(request_headers.clone())
-                .send()
-                .await
-            {
+            let request = HttpRequest {
+                method: http::Method::GET,
+                url: self.sse_url.clone(),
+                headers: request_headers.clone(),
+                body: None,
+                timeout: None,
+            };
+            let response = match self.sse_client.send(request).await {
                 Ok(resp) => resp,
                 Err(e) => {
                     tracing::error!("Failed to connect to SSE: {e}");
@@ -189,7 +191,7 @@ impl SseStream {
             let mut at_stream_start = true;
 
             // Create a stream from the response bytes
-            let mut stream = response.bytes_stream();
+            let mut stream = response.into_body().into_stream();
 
             // Inner loop for processing stream chunks
             loop {
@@ -344,11 +346,11 @@ impl SseStream {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "sse-client-reqwest"))]
 mod tests {
     use super::*;
     use crate::utils::CancellationTokenSource;
-    use reqwest::header::{HeaderMap, HeaderValue};
+    use http::header::{HeaderMap, HeaderValue};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio::time::Duration;
@@ -382,7 +384,7 @@ mod tests {
         // Create channel and SseStream
         let (read_tx, _read_rx) = mpsc::channel::<Bytes>(64);
         let sse = SseStream {
-            sse_client: reqwest::Client::new(),
+            sse_client: Arc::new(reqwest::Client::new()),
             sse_url: format!("{}/sse", mock_server.uri()),
             max_retries: 0, // to receive one request only
             retry_delay: Duration::from_millis(100),
@@ -445,7 +447,7 @@ mod tests {
 
         let (read_tx, mut read_rx) = mpsc::channel::<Bytes>(8);
         let sse = SseStream {
-            sse_client: reqwest::Client::new(),
+            sse_client: Arc::new(reqwest::Client::new()),
             sse_url: format!("{}/sse", mock_server.uri()),
             max_retries: 0,
             retry_delay: Duration::from_millis(100),
@@ -492,7 +494,7 @@ mod tests {
 
     fn sse_stream(mock_server: &MockServer, read_tx: mpsc::Sender<Bytes>) -> SseStream {
         SseStream {
-            sse_client: reqwest::Client::new(),
+            sse_client: Arc::new(reqwest::Client::new()),
             sse_url: format!("{}/sse", mock_server.uri()),
             max_retries: 0,
             retry_delay: Duration::from_millis(100),
@@ -894,7 +896,7 @@ mod tests {
     fn start_sse(url: String, with_endpoint: bool) -> RunningSse {
         let (read_tx, read_rx) = mpsc::channel::<Bytes>(8);
         let sse = SseStream {
-            sse_client: reqwest::Client::new(),
+            sse_client: Arc::new(reqwest::Client::new()),
             sse_url: url,
             max_retries: 0,
             retry_delay: Duration::from_millis(10),

@@ -2,7 +2,7 @@ pub mod mcp_client_runtime;
 pub mod mcp_client_runtime_core;
 pub(crate) mod response_cache;
 use crate::error::{McpSdkError, SdkResult};
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "transport-streamable-http-client")]
 use crate::id_generator::FastIdGenerator;
 use crate::mcp_traits::ClientDetails;
 use crate::mcp_traits::{McpClient, McpClientHandler};
@@ -21,10 +21,10 @@ use crate::{
 };
 use async_trait::async_trait;
 use futures::StreamExt;
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "transport-streamable-http-client")]
 use rust_mcp_transport::StreamId;
-#[cfg(feature = "streamable-http")]
-use rust_mcp_transport::{ClientStreamableTransport, StreamableTransportOptions};
+#[cfg(feature = "transport-streamable-http-client")]
+use rust_mcp_transport::{ClientStreamableTransport, HttpClient, StreamableTransportOptions};
 use rust_mcp_transport::{IoStream, SessionId, TransportDispatcher};
 use std::collections::HashSet;
 use std::{sync::Arc, time::Duration};
@@ -33,7 +33,7 @@ use tokio::sync::Mutex;
 
 use response_cache::ResponseCache;
 
-#[cfg(feature = "streamable-http")]
+#[cfg(feature = "transport-streamable-http-client")]
 pub const DEFAULT_STREAM_ID: &str = "STANDALONE-STREAM";
 
 /// Per-round timeout for MRTR (mid-request turn-around) retries.
@@ -116,6 +116,69 @@ where
     }
 }
 
+#[cfg(feature = "transport-streamable-http-client")]
+pub(super) struct StreamableHttpClientBuilderBase {
+    client_details: ClientDetails,
+    transport_options: StreamableTransportOptions,
+    handler: Box<dyn McpClientHandler>,
+    http_client: Option<Arc<dyn HttpClient>>,
+    message_observer: Option<Arc<dyn McpObserver<ServerMessage, ClientMessage>>>,
+    response_cache_config: Option<response_cache::ResponseCacheConfig>,
+}
+
+#[cfg(feature = "transport-streamable-http-client")]
+impl StreamableHttpClientBuilderBase {
+    pub(super) fn new(
+        client_details: ClientDetails,
+        transport_options: StreamableTransportOptions,
+        handler: Box<dyn McpClientHandler>,
+    ) -> Self {
+        Self {
+            client_details,
+            transport_options,
+            handler,
+            http_client: None,
+            message_observer: None,
+            response_cache_config: None,
+        }
+    }
+
+    pub(super) fn with_http_client(mut self, client: Arc<dyn HttpClient>) -> Self {
+        self.http_client = Some(client);
+        self
+    }
+
+    pub(super) fn with_response_cache(
+        mut self,
+        config: response_cache::ResponseCacheConfig,
+    ) -> Self {
+        self.response_cache_config = Some(config);
+        self
+    }
+
+    pub(super) fn with_message_observer(
+        mut self,
+        observer: Arc<dyn McpObserver<ServerMessage, ClientMessage>>,
+    ) -> Self {
+        self.message_observer = Some(observer);
+        self
+    }
+
+    pub(super) fn build(self) -> Arc<ClientRuntime> {
+        let runtime = Arc::new(ClientRuntime::new_instance(
+            self.client_details,
+            self.transport_options,
+            self.handler,
+            self.message_observer,
+            self.http_client,
+        ));
+        if let Some(config) = self.response_cache_config {
+            runtime.init_response_cache(config);
+        }
+        runtime
+    }
+}
+
 pub struct ClientRuntime {
     // A thread-safe map storing transport types
     transport_map: tokio::sync::RwLock<Option<TransportType>>,
@@ -127,11 +190,13 @@ pub struct ClientRuntime {
     // Generator for unique request IDs
     request_id_gen: Box<dyn RequestIdGen>,
     // Generator for stream IDs
-    #[cfg(feature = "streamable-http")]
+    #[cfg(feature = "transport-streamable-http-client")]
     stream_id_gen: FastIdGenerator,
-    #[cfg(feature = "streamable-http")]
+    #[cfg(feature = "transport-streamable-http-client")]
     // Optional configuration for streamable transport
     transport_options: Option<StreamableTransportOptions>,
+    #[cfg(feature = "transport-streamable-http-client")]
+    http_client: Option<Arc<dyn HttpClient>>,
     // Flag indicating whether the client has been shut down
     is_shut_down: Mutex<bool>,
     message_observer: Option<Arc<dyn McpObserver<ServerMessage, ClientMessage>>>,
@@ -155,10 +220,12 @@ impl ClientRuntime {
             client_details,
             handlers: Mutex::new(vec![]),
             request_id_gen: Box::new(RequestIdGenNumeric::new(None)),
-            #[cfg(feature = "streamable-http")]
+            #[cfg(feature = "transport-streamable-http-client")]
             transport_options: None,
+            #[cfg(feature = "transport-streamable-http-client")]
+            http_client: None,
             is_shut_down: Mutex::new(false),
-            #[cfg(feature = "streamable-http")]
+            #[cfg(feature = "transport-streamable-http-client")]
             stream_id_gen: FastIdGenerator::new(Some("s_")),
             message_observer,
             tool_header_registry: crate::tool_param_headers::new_tool_header_registry(),
@@ -166,12 +233,13 @@ impl ClientRuntime {
         }
     }
 
-    #[cfg(feature = "streamable-http")]
+    #[cfg(feature = "transport-streamable-http-client")]
     pub(crate) fn new_instance(
         client_details: ClientDetails,
         mut transport_options: StreamableTransportOptions,
         handler: Box<dyn McpClientHandler>,
         message_observer: Option<Arc<dyn McpObserver<ServerMessage, ClientMessage>>>,
+        http_client: Option<Arc<dyn HttpClient>>,
     ) -> Self {
         // 2026-07-28 stateless protocol: every request must declare the
         // negotiated protocol version via the `mcp-protocol-version` header
@@ -210,13 +278,13 @@ impl ClientRuntime {
                         crate::tool_param_headers::request_header_provider(payload, &registry)
                     {
                         headers
-                            .get_or_insert_with(reqwest::header::HeaderMap::new)
+                            .get_or_insert_with(http::HeaderMap::new)
                             .extend(mcp_param_headers);
                     }
                     if let Some(user_provider) = &user_provider {
                         if let Some(user_headers) = user_provider(payload) {
                             headers
-                                .get_or_insert_with(reqwest::header::HeaderMap::new)
+                                .get_or_insert_with(http::HeaderMap::new)
                                 .extend(user_headers);
                         }
                     }
@@ -229,9 +297,10 @@ impl ClientRuntime {
             client_details,
             handlers: Mutex::new(vec![]),
             transport_options: Some(transport_options),
+            http_client,
             is_shut_down: Mutex::new(false),
             request_id_gen: Box::new(RequestIdGenNumeric::new(None)),
-            #[cfg(feature = "streamable-http")]
+            #[cfg(feature = "transport-streamable-http-client")]
             stream_id_gen: FastIdGenerator::new(Some("s_")),
             message_observer,
             tool_header_registry,
@@ -425,7 +494,7 @@ impl ClientRuntime {
         Ok(())
     }
 
-    #[cfg(feature = "streamable-http")]
+    #[cfg(feature = "transport-streamable-http-client")]
     pub(crate) async fn new_transport(
         &self,
     ) -> SdkResult<
@@ -443,7 +512,22 @@ impl ClientRuntime {
             .transport_options
             .as_ref()
             .ok_or(SdkError::connection_closed())?;
-        let transport = ClientStreamableTransport::new(options)?;
+        let transport = if let Some(client) = &self.http_client {
+            ClientStreamableTransport::with_http_client(options, client.clone())?
+        } else {
+            #[cfg(feature = "transport-streamable-http-client-reqwest")]
+            {
+                ClientStreamableTransport::new(options)?
+            }
+            #[cfg(not(feature = "transport-streamable-http-client-reqwest"))]
+            {
+                return Err(SdkError::internal_error()
+                    .with_message(
+                        "No HTTP client configured; enable transport-streamable-http-client-reqwest or pass a custom HttpClient",
+                    )
+                    .into());
+            }
+        };
 
         Ok(transport)
     }
@@ -856,7 +940,7 @@ impl ClientRuntime {
 }
 
 impl ClientRuntime {
-    #[cfg(feature = "streamable-http")]
+    #[cfg(feature = "transport-streamable-http-client")]
     pub(crate) async fn start_stream(
         &self,
         messages: ClientMessages,
@@ -1248,7 +1332,7 @@ impl McpClient for ClientRuntime {
         request_id: Option<RequestId>,
         request_timeout: Option<Duration>,
     ) -> SdkResult<Option<ServerMessage>> {
-        #[cfg(feature = "streamable-http")]
+        #[cfg(feature = "transport-streamable-http-client")]
         {
             if self.transport_options.is_some() {
                 let outgoing_request_id = self
@@ -1302,7 +1386,7 @@ impl McpClient for ClientRuntime {
         None
     }
     async fn start(self: Arc<Self>) -> SdkResult<()> {
-        #[cfg(feature = "streamable-http")]
+        #[cfg(feature = "transport-streamable-http-client")]
         {
             if self.transport_options.is_some() {
                 return Ok(());

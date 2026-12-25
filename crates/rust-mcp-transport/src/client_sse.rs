@@ -1,15 +1,17 @@
 use crate::error::{TransportError, TransportResult};
+use crate::http_client::HttpClient;
 use crate::mcp_stream::MCPStream;
 use crate::message_dispatcher::MessageDispatcher;
 use crate::transport::Transport;
 use crate::utils::{
     extract_origin, http_post, CancellationTokenSource, ReadableChannel, SseStream, WritableChannel,
 };
+#[cfg(feature = "sse-client-reqwest")]
+use crate::ReqwestHttpClient;
 use crate::{IoStream, McpDispatch, TransportDispatcher, TransportOptions};
 use async_trait::async_trait;
 use bytes::Bytes;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
-use reqwest::Client;
+use http::header::{HeaderMap, HeaderName, HeaderValue};
 use tokio::sync::oneshot::Sender;
 use tokio::task::JoinHandle;
 
@@ -76,7 +78,7 @@ where
     /// Capacity of the incoming-message channel buffer
     channel_capacity: usize,
     /// HTTP client for making requests
-    client: Client,
+    client: Arc<dyn HttpClient>,
     /// URL for the SSE endpoint
     sse_url: String,
     /// Base URL extracted from the server URL
@@ -108,9 +110,17 @@ where
     ///
     /// # Returns
     /// * `TransportResult<Self>` - The initialized transport or an error
+    #[cfg(feature = "sse-client-reqwest")]
     pub fn new(server_url: &str, options: ClientSseTransportOptions) -> TransportResult<Self> {
-        let client = Client::new();
+        Self::with_http_client(server_url, options, Arc::new(ReqwestHttpClient::new()))
+    }
 
+    /// Creates a transport using a custom [`HttpClient`] implementation.
+    pub fn with_http_client(
+        server_url: &str,
+        options: ClientSseTransportOptions,
+        client: Arc<dyn HttpClient>,
+    ) -> TransportResult<Self> {
         let base_url = match extract_origin(server_url) {
             Some(url) => url,
             None => {
@@ -184,7 +194,7 @@ where
     /// * `TransportResult<String>` - The validated endpoint URL or an error
     pub fn validate_message_endpoint(&self, endpoint: String) -> TransportResult<String> {
         let base =
-            reqwest::Url::parse(&self.base_url).map_err(|err| TransportError::Configuration {
+            url::Url::parse(&self.base_url).map_err(|err| TransportError::Configuration {
                 message: format!("Invalid base origin '{}': {err}", self.base_url),
             })?;
         let resolved = base
@@ -309,7 +319,7 @@ where
                       Some(data) => {
                         // trim the trailing \n before making a request
                         let body = String::from_utf8_lossy(&data).trim().to_string();
-                          if let Err(e) = http_post(&client_clone, &post_url, body,None, custom_headers.as_ref()).await {
+                          if let Err(e) = http_post(client_clone.as_ref(), &post_url, body, None, custom_headers.as_ref()).await {
                             tracing::error!("Failed to POST message: {e}");
                       }
                     },
@@ -483,7 +493,7 @@ impl
 {
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "sse-client-reqwest"))]
 mod tests {
     use super::*;
 

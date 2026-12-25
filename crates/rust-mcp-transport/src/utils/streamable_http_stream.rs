@@ -1,12 +1,13 @@
 use super::CancellationToken;
 use crate::error::{TransportError, TransportResult};
+use crate::http_client::{HttpClient, HttpResponse};
 use crate::utils::SseParser;
 use crate::utils::{http_get, validate_response_type, ResponseType};
 use crate::{utils::http_post, MCP_SESSION_ID_HEADER};
 use crate::{EventId, MCP_LAST_EVENT_ID_HEADER};
 use bytes::Bytes;
-use reqwest::header::{HeaderMap, HeaderValue};
-use reqwest::{Client, Response, StatusCode};
+use http::header::{HeaderMap, HeaderValue};
+use http::StatusCode;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, RwLock};
@@ -36,7 +37,7 @@ fn apply_event_id(last: &mut Option<EventId>, id: Option<String>) -> bool {
 
 pub(crate) struct StreamableHttpStream {
     /// HTTP client for making SSE requests
-    pub client: Client,
+    pub client: Arc<dyn HttpClient>,
     /// URL of the SSE endpoint
     pub mcp_url: String,
     /// Maximum number of retry attempts for failed connections
@@ -75,7 +76,7 @@ impl StreamableHttpStream {
         }
 
         let response = match http_post(
-            &self.client,
+            self.client.as_ref(),
             &self.mcp_url,
             payload.to_string(),
             session_id.as_ref(),
@@ -107,11 +108,11 @@ impl StreamableHttpStream {
             return Ok(());
         }
 
-        let response_type = validate_response_type(&response).await?;
+        let response_type = validate_response_type(&response)?;
 
         // Handle non-streaming JSON response
         if response_type == ResponseType::Json {
-            return match response.bytes().await {
+            return match response.collect_bytes().await {
                 Ok(bytes) => {
                     // Send the message
                     self.read_tx.send(bytes).await.map_err(|_| {
@@ -136,12 +137,12 @@ impl StreamableHttpStream {
 
                     Ok(())
                 }
-                Err(error) => Err(error.into()),
+                Err(error) => Err(error),
             };
         }
 
         // Create a stream from the response bytes
-        let mut stream = response.bytes_stream();
+        let mut stream = response.into_body().into_stream();
         // SEP-1699: track priming events. If the server closes the POST→SSE
         // gracefully without sending a JSON-RPC response but did send a priming
         // event (id+retry), the response will arrive on the standalone GET
@@ -178,7 +179,7 @@ impl StreamableHttpStream {
                                     )
                                     .await?;
                                 stream_parser.reset();
-                                stream = reconnect_response.bytes_stream();
+                                stream = reconnect_response.into_body().into_stream();
                                 continue;
                             }
                             return Err(TransportError::Internal("Stream has ended.".to_string()));
@@ -224,7 +225,7 @@ impl StreamableHttpStream {
                 }
                 Err(error) => {
                     tracing::error!("Error reading stream: {error}");
-                    return Err(error.into());
+                    return Err(error);
                 }
             }
         }
@@ -235,7 +236,7 @@ impl StreamableHttpStream {
         cancellation_token: &CancellationToken,
         custom_headers: &Option<HeaderMap>,
         last_event_id: Option<EventId>,
-    ) -> TransportResult<reqwest::Response> {
+    ) -> TransportResult<HttpResponse> {
         let mut retry_count = 0;
         let session_id = self.session_id.read().await.clone();
 
@@ -262,7 +263,7 @@ impl StreamableHttpStream {
             }
 
             match http_get(
-                &self.client,
+                self.client.as_ref(),
                 &self.mcp_url,
                 session_id.as_ref(),
                 headers.as_ref(),
@@ -271,7 +272,6 @@ impl StreamableHttpStream {
             {
                 Ok(response) => {
                     let is_event_stream = validate_response_type(&response)
-                        .await
                         .is_ok_and(|response_type| response_type == ResponseType::EventStream);
 
                     if !is_event_stream {
@@ -286,9 +286,11 @@ impl StreamableHttpStream {
 
                 Err(error) => {
                     match error {
-                        crate::error::TransportError::HttpConnection(_) => {
-                            // A reqwest::Error happened, we do not return ans instead retry the operation
-                        }
+                        #[cfg(any(
+                            feature = "sse-client-reqwest",
+                            feature = "streamable-http-client-reqwest"
+                        ))]
+                        crate::error::TransportError::HttpConnection(_) => {}
                         crate::error::TransportError::Http(status_code) => match status_code {
                             StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
                                 return Err(crate::error::TransportError::FailedToOpenSSEStream(
@@ -323,7 +325,7 @@ impl StreamableHttpStream {
         &mut self,
         cancellation_token: &CancellationToken,
         custom_headers: &Option<HeaderMap>,
-        response: Response,
+        response: HttpResponse,
     ) -> TransportResult<()> {
         let mut retry_count = 0;
         let mut stream_parser = SseParser::new(self.max_line_length);
@@ -364,7 +366,7 @@ impl StreamableHttpStream {
             stream_parser.reset();
 
             // Create a stream from the response bytes
-            let mut stream = response.bytes_stream();
+            let mut stream = response.into_body().into_stream();
 
             // Inner loop for processing stream chunks
             loop {
@@ -429,7 +431,7 @@ impl StreamableHttpStream {
                         if retry_count >= self.max_retries {
                             tracing::error!("Error reading stream: {error}");
                             tracing::warn!("Max retries ({}) reached, giving up", self.max_retries);
-                            return Err(error.into());
+                            return Err(error);
                         }
 
                         tracing::debug!(
@@ -448,7 +450,7 @@ impl StreamableHttpStream {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "streamable-http-client-reqwest"))]
 mod tests {
     use super::*;
     use crate::utils::CancellationTokenSource;
@@ -473,7 +475,7 @@ mod tests {
 
         let (read_tx, mut read_rx) = mpsc::channel::<Bytes>(8);
         let mut stream = StreamableHttpStream {
-            client: Client::new(),
+            client: Arc::new(reqwest::Client::new()),
             mcp_url: format!("{}/mcp", mock_server.uri()),
             max_retries: 0,
             retry_delay: Duration::from_millis(10),
@@ -518,7 +520,7 @@ mod tests {
 
         let (read_tx, mut read_rx) = mpsc::channel::<Bytes>(8);
         let mut stream = StreamableHttpStream {
-            client: Client::new(),
+            client: Arc::new(reqwest::Client::new()),
             mcp_url: format!("{}/mcp", mock_server.uri()),
             max_retries: 0,
             retry_delay: Duration::from_millis(10),

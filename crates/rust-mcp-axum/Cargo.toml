@@ -12,7 +12,7 @@ edition = "2021"
 rust-version = { workspace = true }
 
 [dependencies]
-rust-mcp-sdk = { workspace = true, features = ["server", "streamable-http"] }
+rust-mcp-sdk = { workspace = true, features = ["server", "server-http"] }
 thiserror = { workspace = true }
 async-trait = { workspace = true }
 axum = { workspace = true }
@@ -25,7 +25,7 @@ http = { workspace = true }
 
 [dev-dependencies]
 base64 = { workspace = true }
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["rustls-tls"] }
 tempfile = "3.23.0"
 tower = "0.5"
 serde_json = { workspace = true }
@@ -38,8 +38,13 @@ axum-server = { workspace = true }
 
 [features]
 default = ["sse", "auth"]
+# Backward-compatible umbrellas (preserve existing 2.x behavior)
 sse = ["rust-mcp-sdk/sse"]
 auth = ["rust-mcp-sdk/auth"]
+# Lean opt-in server features (no reqwest)
+server-sse = ["rust-mcp-sdk/server-sse"]
+server-auth = ["rust-mcp-sdk/server-auth"]
+server-auth-remote = ["server-auth", "rust-mcp-sdk/server-auth-remote"]
 ssl = ["axum-server/tls-rustls", "dep:rustls"]
 tls-no-provider = ["axum-server/tls-rustls-no-provider"]
 

@@ -1,8 +1,8 @@
 use crate::error::{McpSdkError, ProtocolErrorKind, SdkResult};
 use crate::schema::ProtocolVersion;
-#[cfg(feature = "auth")]
+#[cfg(feature = "server-auth")]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-#[cfg(feature = "auth")]
+#[cfg(any(feature = "server-auth", feature = "auth-client"))]
 use url::Url;
 
 /// A guard type that automatically aborts a Tokio task when dropped.
@@ -10,13 +10,13 @@ use url::Url;
 /// This ensures that the associated task does not outlive the scope
 /// of this struct, preventing runaway or leaked background tasks.
 ///
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(feature = "server-http")]
 pub struct AbortTaskOnDrop {
     /// The handle used to abort the spawned Tokio task.
     pub handle: tokio::task::AbortHandle,
 }
 
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(feature = "server-http")]
 impl Drop for AbortTaskOnDrop {
     fn drop(&mut self) {
         // Automatically abort the associated task when this guard is dropped.
@@ -25,7 +25,7 @@ impl Drop for AbortTaskOnDrop {
 }
 
 // Function to convert Unix timestamp to SystemTime
-#[cfg(feature = "auth")]
+#[cfg(feature = "server-auth")]
 pub fn unix_timestamp_to_systemtime(timestamp: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(timestamp)
 }
@@ -207,7 +207,7 @@ pub(crate) fn remove_query_and_hash(endpoint: &str) -> String {
     }
 }
 
-#[cfg(feature = "auth")]
+#[cfg(any(feature = "server-auth", feature = "auth-client"))]
 pub fn join_url(base: &Url, segment: &str) -> Result<Url, url::ParseError> {
     // Fast early check - Url must be absolute
     if base.cannot_be_a_base() {
@@ -263,6 +263,7 @@ mod tests {
         assert_eq!(remove_query_and_hash("/"), "/");
     }
 
+    #[cfg(any(feature = "server-auth", feature = "auth-client"))]
     #[test]
     fn test_join_url() {
         let expect = "http://example.com/api/user/userinfo";
@@ -317,12 +318,14 @@ mod tests {
     #[test]
     fn compat_dash_and_underscore_both_parse() {
         assert!(enforce_compatible_protocol_version("2026-07-28", "2026_07_28").is_ok());
+        #[cfg(feature = "client")]
         assert!(ensure_server_protocol_compatibility("2026-07-28", "2026_07_28").is_ok());
     }
 
     #[test]
     fn compat_rejects_unknown_versions() {
         assert!(enforce_compatible_protocol_version("2026_13_99", "2026-07-28").is_err());
+        #[cfg(feature = "client")]
         assert!(ensure_server_protocol_compatibility("2026-07-28", "garbage").is_err());
     }
 

@@ -13,14 +13,14 @@ Poem also provides the native `poem-mcpserver` crate. `rust-mcp-poem` is an alte
 - Health endpoint, DNS-rebinding protection, streaming body limits, UTF-8 validation
 - Graceful shutdown closing active MCP listen streams
 
-Requires `poem 3.x`, `http 1.x`, Tokio, and `rust-mcp-sdk 2.x`. Default features are `sse` and `auth`; enable `ssl` for TLS.
+Requires `poem 3.x`, `http 1.x`, Tokio, and `rust-mcp-sdk 2.x`. Default features are `sse` and `auth` (compatibility umbrellas); `server-sse`, `server-auth`, and `server-auth-remote` are lean opt-in features for `reqwest`-free server builds. Enable `ssl` for TLS.
 
 ## Install
 
 ```toml
 [dependencies]
 rust-mcp-poem = "0.1"
-rust-mcp-sdk = { version = "2", features = ["server", "streamable-http"] }
+rust-mcp-sdk = { version = "2", features = ["server-http"] }
 poem = "3"
 ```
 

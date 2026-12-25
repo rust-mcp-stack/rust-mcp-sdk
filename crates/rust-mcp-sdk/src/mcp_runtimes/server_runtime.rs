@@ -7,7 +7,7 @@ use crate::mcp_traits::ServerDetails;
 use crate::mcp_traits::{
     McpObserver, McpServer, McpServerHandler, RequestIdGen, RequestIdGenNumeric,
 };
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(feature = "server-http")]
 use crate::schema::schema_utils::SdkError;
 use crate::schema::{
     schema_utils::{
@@ -16,7 +16,7 @@ use crate::schema::{
     },
     RequestId, RpcError, SubscriptionFilter,
 };
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(feature = "server-http")]
 use crate::utils::AbortTaskOnDrop;
 use async_trait::async_trait;
 use futures::{StreamExt, TryFutureExt};
@@ -25,13 +25,13 @@ use rust_mcp_transport::{IoStream, TransportDispatcher};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(feature = "server-http")]
 use tokio::sync::oneshot;
-#[cfg(feature = "sse")]
+#[cfg(feature = "server-sse")]
 use tokio::sync::Notify;
 use tokio::sync::{mpsc, RwLock, RwLockReadGuard};
 
-#[cfg(any(feature = "sse", feature = "streamable-http"))]
+#[cfg(feature = "server-http")]
 pub const DEFAULT_STREAM_ID: &str = "STANDALONE-STREAM";
 const TASK_CHANNEL_CAPACITY: usize = 500;
 /// Maximum concurrent subscription filters per session.
@@ -81,7 +81,7 @@ pub struct ServerRuntime {
     /// to block until a live transport is available, preventing the race where
     /// a request that needs a registered transport is processed before the
     /// spawned `start_stream` task has called `store_transport`.
-    #[cfg(feature = "sse")]
+    #[cfg(feature = "server-sse")]
     transport_ready: Notify,
     request_id_gen: Box<dyn RequestIdGen>,
     auth_info: tokio::sync::RwLock<Option<AuthInfo>>,
@@ -100,7 +100,7 @@ pub struct ServerRuntime {
     active_log_level: tokio::sync::RwLock<Option<crate::schema::LoggingLevel>>,
     /// Server-wide registry shared by stateless HTTP requests, so a notification
     /// emitted by one POST reaches the listen streams opened by other POSTs.
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(feature = "server-http")]
     subscription_hub: Option<Arc<crate::mcp_http::ListenHub>>,
 }
 
@@ -342,7 +342,7 @@ impl McpServer for ServerRuntime {
             if let Ok(mut guard) = self.notification_transport.try_write() {
                 *guard = Some(t.clone());
             }
-            #[cfg(any(feature = "sse", feature = "streamable-http"))]
+            #[cfg(feature = "server-http")]
             if let Some(hub) = &self.subscription_hub {
                 if let Some(filter) = self.subscription_filter() {
                     hub.register(t, filter);
@@ -374,7 +374,7 @@ impl McpServer for ServerRuntime {
         // `subscriptions/listen` stream; without one they are dropped. The
         // event-store resumability layer can queue them when enabled.
         if is_subscription_scoped(&notification) {
-            #[cfg(any(feature = "sse", feature = "streamable-http"))]
+            #[cfg(feature = "server-http")]
             if let Some(hub) = &self.subscription_hub {
                 // The runtime that owns a listen stream has its own transport
                 // registered (for the acknowledgment it sends back); route
@@ -410,7 +410,7 @@ impl ServerRuntime {
 
     /// If `transport` is the currently-registered notification channel,
     /// clear it and mark the stream as ended.
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(feature = "server-http")]
     async fn end_notification_stream_if_matches(&self, transport: &TransportType) {
         if let Some(hub) = &self.subscription_hub {
             hub.unregister(transport);
@@ -426,7 +426,7 @@ impl ServerRuntime {
 
     /// Clear the notification channel and mark the stream as ended (called
     /// when the listen stream closes).
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(feature = "server-http")]
     async fn clear_notification_transport(&self) {
         let mut guard = self.notification_transport.write().await;
         if guard.take().is_some() {
@@ -500,7 +500,7 @@ impl ServerRuntime {
 
     /// Fans a subscription-scoped notification out to every listen stream
     /// whose registered filter accepts it.
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(feature = "server-http")]
     async fn deliver_subscription_notification(
         &self,
         hub: &crate::mcp_http::ListenHub,
@@ -667,7 +667,7 @@ impl ServerRuntime {
         Ok(response)
     }
 
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(feature = "server-http")]
     pub(crate) async fn store_transport(
         &self,
         stream_id: &str,
@@ -691,7 +691,7 @@ impl ServerRuntime {
         } // release write lock before notifying
           // ensure wait_for_transport_ready won't miss this wakeup regardless of
           // scheduling order.
-        #[cfg(feature = "sse")]
+        #[cfg(feature = "server-sse")]
         self.transport_ready.notify_waiters();
         Ok(())
     }
@@ -706,7 +706,7 @@ impl ServerRuntime {
     ///
     /// Returns `Err` if the timeout elapses, which indicates the spawned
     /// `start_stream` task failed or hung before calling `store_transport`.
-    #[cfg(feature = "sse")]
+    #[cfg(feature = "server-sse")]
     pub(crate) async fn wait_for_transport_ready(
         &self,
         timeout: std::time::Duration,
@@ -726,7 +726,7 @@ impl ServerRuntime {
         Ok(())
     }
 
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(feature = "server-http")]
     pub(crate) async fn remove_transport(
         &self,
         stream_id: &str,
@@ -772,7 +772,7 @@ impl ServerRuntime {
         live_transport
     }
 
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(feature = "server-http")]
     pub(crate) async fn start_stream(
         self: Arc<Self>,
         transport: Arc<
@@ -891,7 +891,7 @@ impl ServerRuntime {
         }
     }
 
-    #[cfg(any(feature = "sse", feature = "streamable-http"))]
+    #[cfg(feature = "server-http")]
     pub(crate) fn new_instance(
         server_details: Arc<ServerDetails>,
         handler: Arc<dyn McpServerHandler>,
@@ -907,7 +907,7 @@ impl ServerRuntime {
             handler,
             session_id: Some(session_id),
             transport_map: tokio::sync::RwLock::new(None),
-            #[cfg(feature = "sse")]
+            #[cfg(feature = "server-sse")]
             transport_ready: Notify::new(),
             request_id_gen: Box::new(RequestIdGenNumeric::new(None)),
             auth_info: RwLock::new(auth_info),
@@ -918,7 +918,7 @@ impl ServerRuntime {
             stream_state: subscription_stream::SubscriptionStreamState::new(),
             notification_transport: tokio::sync::RwLock::new(None),
             active_log_level: tokio::sync::RwLock::new(None),
-            #[cfg(any(feature = "sse", feature = "streamable-http"))]
+            #[cfg(feature = "server-http")]
             subscription_hub,
         })
     }
@@ -938,7 +938,7 @@ impl ServerRuntime {
             handler: options.handler,
             session_id: None,
             transport_map: tokio::sync::RwLock::new(Some(Arc::new(options.transport))),
-            #[cfg(feature = "sse")]
+            #[cfg(feature = "server-sse")]
             transport_ready: Notify::new(),
             request_id_gen: Box::new(RequestIdGenNumeric::new(None)),
             auth_info: RwLock::new(None),
@@ -949,7 +949,7 @@ impl ServerRuntime {
             stream_state: subscription_stream::SubscriptionStreamState::new(),
             notification_transport: tokio::sync::RwLock::new(None),
             active_log_level: tokio::sync::RwLock::new(None),
-            #[cfg(any(feature = "sse", feature = "streamable-http"))]
+            #[cfg(feature = "server-http")]
             subscription_hub: None,
         })
     }

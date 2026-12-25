@@ -1,9 +1,9 @@
 use crate::auth::Audience;
-#[cfg(feature = "auth")]
+#[cfg(feature = "server-auth")]
 use crate::auth::{AuthClaims, AuthenticationError, IntrospectionResponse};
-#[cfg(feature = "auth")]
+#[cfg(feature = "server-auth")]
 use crate::utils::unix_timestamp_to_systemtime;
-#[cfg(feature = "auth")]
+#[cfg(feature = "server-auth")]
 use jsonwebtoken::TokenData;
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
@@ -65,12 +65,12 @@ impl AuthInfo {
     }
 }
 
-#[cfg(feature = "auth")]
+#[cfg(feature = "server-auth")]
 fn parse_scopes(raw: Option<String>) -> Option<Vec<String>> {
     raw.map(|scopes| scopes.split_whitespace().map(str::to_owned).collect())
 }
 
-#[cfg(feature = "auth")]
+#[cfg(feature = "server-auth")]
 impl AuthInfo {
     pub fn from_token_data(
         token: String,
@@ -127,7 +127,7 @@ impl AuthInfo {
     }
 }
 
-#[cfg(all(test, feature = "auth"))]
+#[cfg(all(test, feature = "server-auth"))]
 mod tests {
     use super::*;
     use jsonwebtoken::TokenData;
