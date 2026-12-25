@@ -1,10 +1,10 @@
-#[cfg(feature = "auth")]
+#[cfg(any(feature = "auth", feature = "server-auth"))]
 pub mod auth_routes;
 pub mod fallback_routes;
 pub mod health_check_route;
-#[cfg(feature = "sse")]
+#[cfg(any(feature = "sse", feature = "server-sse"))]
 pub mod messages_routes;
-#[cfg(feature = "sse")]
+#[cfg(any(feature = "sse", feature = "server-sse"))]
 pub mod sse_routes;
 pub mod streamable_http_routes;
 
@@ -24,7 +24,7 @@ fn build_mcp_routes(
     let http_handler = Arc::new(http_handler);
     let mut router = Router::new();
 
-    #[cfg(feature = "auth")]
+    #[cfg(any(feature = "auth", feature = "server-auth"))]
     {
         router = router.merge(auth_routes::routes(http_handler.clone()));
     }
@@ -37,7 +37,7 @@ fn build_mcp_routes(
         router = router.merge(health_check_route::routes(health_check_endpoint));
     }
 
-    #[cfg(feature = "sse")]
+    #[cfg(any(feature = "sse", feature = "server-sse"))]
     if include_sse {
         router = router
             .merge(sse_routes::routes(
@@ -48,7 +48,7 @@ fn build_mcp_routes(
                 &mount_options.sse_messages_endpoint,
             ));
     }
-    #[cfg(not(feature = "sse"))]
+    #[cfg(not(any(feature = "sse", feature = "server-sse")))]
     let _ = include_sse;
 
     let router = router

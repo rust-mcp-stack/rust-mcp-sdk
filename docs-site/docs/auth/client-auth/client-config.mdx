@@ -20,6 +20,7 @@ description: Every field of McpAuthConfig — static credentials, scopes, redire
 | `.client_metadata_url(u)` | optional | CIMD: an HTTPS Client ID Metadata Document URL used as the `client_id` when the AS advertises support |
 | `.application_type(t)` | optional | `application_type` sent during DCR; defaults to `"native"`, set `"web"` for server-side apps (SEP-837) |
 | `.token_store(store)` | optional | Any `Arc<dyn TokenStore>`; defaults to `InMemoryTokenStore` |
+| `.http_client(client)` | optional | Any `Arc<dyn HttpClient>` for OAuth HTTP calls; required when the `auth-client-reqwest` feature is disabled |
 
 ## Static credentials (machine-to-machine)
 
@@ -72,6 +73,9 @@ let auth = McpAuthConfig::builder()
 ```
 
 You can also fetch it once from a discovery URL with `AuthorizationServerMetadata::from_discovery_url("...")`.
+With `default-features = false` and `auth-client` (no reqwest provider), pass your own HTTP
+implementation via `.http_client(Arc::new(my_client))`; discovery helpers also accept
+`&dyn HttpClient` and remote metadata helpers have `*_with_client` variants.
 
 ## Scope precedence
 

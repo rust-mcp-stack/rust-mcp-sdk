@@ -27,15 +27,20 @@ rustls = { version = "0.23", optional = true, default-features = false, features
 
 [features]
 default = ["sse", "auth"]
-sse = ["rust-mcp-sdk/server-sse"]
-auth = ["rust-mcp-sdk/server-auth"]
+# Backward-compatible umbrellas (preserve existing 2.x behavior)
+sse = ["rust-mcp-sdk/sse"]
+auth = ["rust-mcp-sdk/auth"]
+# Lean opt-in server features (no reqwest)
+server-sse = ["rust-mcp-sdk/server-sse"]
+server-auth = ["rust-mcp-sdk/server-auth"]
+server-auth-remote = ["server-auth", "rust-mcp-sdk/server-auth-remote"]
 ssl = ["actix-web/rustls-0_23", "dep:rustls"]
 
 [dev-dependencies]
 actix-http = "3"
 base64 = { workspace = true }
 futures-util = "0.3"
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["rustls-tls"] }
 rust-mcp-schema = { workspace = true }
 rust-mcp-sdk = { workspace = true, features = ["client", "macros", "server", "streamable-http"] }
 serde = { workspace = true }

@@ -7,9 +7,9 @@ use axum::Router;
 #[cfg(feature = "ssl")]
 use axum_server::tls_rustls::RustlsConfig;
 use axum_server::Handle;
-#[cfg(feature = "auth")]
+#[cfg(any(feature = "auth", feature = "server-auth"))]
 use rust_mcp_sdk::auth::AuthProvider;
-#[cfg(feature = "auth")]
+#[cfg(any(feature = "auth", feature = "server-auth"))]
 use rust_mcp_sdk::mcp_http::middleware::AuthMiddleware;
 use rust_mcp_sdk::mcp_http::{
     Middleware, DEFAULT_MESSAGES_ENDPOINT, DEFAULT_SSE_ENDPOINT, DEFAULT_STREAMABLE_HTTP_ENDPOINT,
@@ -134,7 +134,7 @@ pub struct AxumServerOptions {
     pub custom_messages_endpoint: Option<String>,
 
     /// Optional authentication provider for protecting MCP server.
-    #[cfg(feature = "auth")]
+    #[cfg(any(feature = "auth", feature = "server-auth"))]
     pub auth: Option<Arc<dyn AuthProvider>>,
 
     /// Path for the optional health-check endpoint.
@@ -305,7 +305,7 @@ impl Default for AxumServerOptions {
             enable_json_response: None,
             sse_support: true,
             dns_rebinding: DnsRebindingOptions::default(),
-            #[cfg(feature = "auth")]
+            #[cfg(any(feature = "auth", feature = "server-auth"))]
             auth: None,
             health_endpoint: None,
             health_handler: None,
@@ -370,7 +370,7 @@ impl AxumServer {
         }
 
         let http_handler = {
-            #[cfg(feature = "auth")]
+            #[cfg(any(feature = "auth", feature = "server-auth"))]
             {
                 let auth_provider = server_options.auth.take();
                 if let Some(auth_provider) = auth_provider.as_ref() {
@@ -382,7 +382,7 @@ impl AxumServer {
                     server_options.health_handler.clone(),
                 )
             }
-            #[cfg(not(feature = "auth"))]
+            #[cfg(not(any(feature = "auth", feature = "server-auth")))]
             {
                 McpHttpHandler::without_auth(middlewares, server_options.health_handler.clone())
             }

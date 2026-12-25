@@ -2,7 +2,7 @@ use crate::schema::{schema_utils::SdkError, RpcError};
 use crate::utils::CancellationError;
 use core::fmt;
 use http::StatusCode;
-#[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
+#[cfg(feature = "__reqwest")]
 use reqwest::Error as ReqwestError;
 use std::any::Any;
 use std::io::Error as IoError;
@@ -97,7 +97,7 @@ pub enum TransportError {
     #[error("I/O error: {0}")]
     Io(#[from] IoError),
 
-    #[cfg(any(feature = "sse-client", feature = "streamable-http-client"))]
+    #[cfg(feature = "__reqwest")]
     #[error("HTTP connection error: {0}")]
     HttpConnection(#[from] ReqwestError),
 

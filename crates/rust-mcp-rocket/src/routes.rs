@@ -24,7 +24,7 @@ struct McpRoute {
     state: Arc<McpAppState>,
     handler: Arc<McpHttpHandler>,
     max_body_size: usize,
-    #[cfg_attr(not(feature = "sse"), allow(dead_code))]
+    #[cfg_attr(not(any(feature = "sse", feature = "server-sse")), allow(dead_code))]
     sse_message_endpoint: Option<String>,
 }
 
@@ -104,19 +104,19 @@ impl Handler for McpRoute {
             }
             RouteKind::Health => self.handler.handle_health(sdk_request).await,
             RouteKind::Auth => {
-                #[cfg(feature = "auth")]
+                #[cfg(any(feature = "auth", feature = "server-auth"))]
                 {
                     self.handler
                         .handle_auth_requests(sdk_request, Arc::clone(&self.state))
                         .await
                 }
-                #[cfg(not(feature = "auth"))]
+                #[cfg(not(any(feature = "auth", feature = "server-auth")))]
                 {
                     return Outcome::Success(plain_reply(http::StatusCode::NOT_FOUND, "Not found"));
                 }
             }
             RouteKind::Sse => {
-                #[cfg(feature = "sse")]
+                #[cfg(any(feature = "sse", feature = "server-sse"))]
                 {
                     self.handler
                         .handle_sse_connection(
@@ -126,19 +126,19 @@ impl Handler for McpRoute {
                         )
                         .await
                 }
-                #[cfg(not(feature = "sse"))]
+                #[cfg(not(any(feature = "sse", feature = "server-sse")))]
                 {
                     return Outcome::Success(plain_reply(http::StatusCode::NOT_FOUND, "Not found"));
                 }
             }
             RouteKind::SseMessage => {
-                #[cfg(feature = "sse")]
+                #[cfg(any(feature = "sse", feature = "server-sse"))]
                 {
                     self.handler
                         .handle_sse_message(sdk_request, Arc::clone(&self.state))
                         .await
                 }
-                #[cfg(not(feature = "sse"))]
+                #[cfg(not(any(feature = "sse", feature = "server-sse")))]
                 {
                     return Outcome::Success(plain_reply(http::StatusCode::NOT_FOUND, "Not found"));
                 }
@@ -224,7 +224,7 @@ pub fn mcp_routes_with_sse(
         ));
     }
 
-    #[cfg(feature = "auth")]
+    #[cfg(any(feature = "auth", feature = "server-auth"))]
     if let Some(endpoints) = handler.oauth_endpoints() {
         for endpoint in endpoints {
             for method in ALL_METHODS {
@@ -240,7 +240,7 @@ pub fn mcp_routes_with_sse(
         }
     }
 
-    #[cfg(feature = "sse")]
+    #[cfg(any(feature = "sse", feature = "server-sse"))]
     if include_sse {
         routes.push(route(
             RocketMethod::Get,
@@ -259,7 +259,7 @@ pub fn mcp_routes_with_sse(
             mount,
         ));
     }
-    #[cfg(not(feature = "sse"))]
+    #[cfg(not(any(feature = "sse", feature = "server-sse")))]
     let _ = include_sse;
 
     routes

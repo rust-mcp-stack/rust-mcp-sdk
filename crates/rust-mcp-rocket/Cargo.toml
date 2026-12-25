@@ -24,14 +24,19 @@ thiserror = { workspace = true }
 
 [features]
 default = ["sse", "auth"]
-sse = ["rust-mcp-sdk/server-sse"]
-auth = ["rust-mcp-sdk/server-auth"]
+# Backward-compatible umbrellas (preserve existing 2.x behavior)
+sse = ["rust-mcp-sdk/sse"]
+auth = ["rust-mcp-sdk/auth"]
+# Lean opt-in server features (no reqwest)
+server-sse = ["rust-mcp-sdk/server-sse"]
+server-auth = ["rust-mcp-sdk/server-auth"]
+server-auth-remote = ["server-auth", "rust-mcp-sdk/server-auth-remote"]
 ssl = ["rocket/tls"]
 
 [dev-dependencies]
 async-trait = { workspace = true }
 base64 = { workspace = true }
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["rustls-tls"] }
 rust-mcp-sdk = { workspace = true, features = ["client", "macros", "server", "streamable-http"] }
 serde = { workspace = true }
 tracing = { workspace = true }

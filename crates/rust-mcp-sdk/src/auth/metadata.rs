@@ -1,12 +1,14 @@
 use std::borrow::Cow;
 
+use crate::auth::http::get_json;
 use crate::{
     auth::{AuthorizationServerMetadata, OauthProtectedResourceMetadata},
     error::McpSdkError,
     utils::join_url,
 };
+use rust_mcp_transport::HttpClient;
 use serde::{Deserialize, Serialize};
-#[cfg(any(feature = "server-auth-remote", feature = "auth-client"))]
+#[cfg(any(feature = "server-auth", feature = "auth-client"))]
 use serde_json::Value;
 use thiserror::Error;
 use url::Url;
@@ -130,7 +132,27 @@ impl<'a> AuthMetadataBuilder<'a> {
         Self::with_defaults(protected_resource_url)
     }
 
-    #[cfg(any(feature = "server-auth-remote", feature = "auth-client"))]
+    /// Fetch discovery metadata through an injected HTTP client.
+    #[cfg(any(feature = "server-auth", feature = "auth-client"))]
+    pub async fn from_discovery_url_with_client<S>(
+        discovery_url: &str,
+        protected_resource: S,
+        required_scopes: Vec<S>,
+        http_client: &dyn HttpClient,
+    ) -> Result<Self, McpSdkError>
+    where
+        S: Into<Cow<'a, str>>,
+    {
+        let json: Value =
+            get_json(http_client, discovery_url)
+                .await
+                .map_err(|e| McpSdkError::Internal {
+                    description: format!("Failed to fetch discovery document: {e}"),
+                })?;
+        Self::from_discovery_json(json, protected_resource, required_scopes)
+    }
+
+    #[cfg(any(feature = "server-auth-remote", feature = "auth-client-reqwest"))]
     pub async fn from_discovery_url<S>(
         discovery_url: &str,
         protected_resource: S,
@@ -140,25 +162,23 @@ impl<'a> AuthMetadataBuilder<'a> {
         S: Into<Cow<'a, str>>,
     {
         let client = crate::auth::shared_http_client();
-        let json: Value = client
-            .get(discovery_url)
-            .send()
-            .await
-            .map_err(|e| McpSdkError::Internal {
-                description: format!(
-                    "Failed to fetch discovery document : \"{discovery_url}\": {e}"
-                ),
-            })?
-            .error_for_status()
-            .map_err(|e| McpSdkError::Internal {
-                description: format!("Discovery endpoint returned error: {e}"),
-            })?
-            .json()
-            .await
-            .map_err(|e| McpSdkError::Internal {
-                description: format!("Failed to parse JSON from discovery document: {e}"),
-            })?;
+        Self::from_discovery_url_with_client(
+            discovery_url,
+            protected_resource,
+            required_scopes,
+            &client,
+        )
+        .await
+    }
 
+    fn from_discovery_json<S>(
+        json: Value,
+        protected_resource: S,
+        required_scopes: Vec<S>,
+    ) -> Result<Self, McpSdkError>
+    where
+        S: Into<Cow<'a, str>>,
+    {
         // Helper to extract string field safely
         let get_str = |key: &str| {
             json.get(key)

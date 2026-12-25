@@ -8,8 +8,11 @@ mod client_sse;
 mod client_streamable_http;
 mod constants;
 pub mod error;
+pub mod http_client;
 mod mcp_stream;
 mod message_dispatcher;
+#[cfg(feature = "__reqwest")]
+mod reqwest_client;
 mod schema;
 #[cfg(feature = "sse-server")]
 mod sse;
@@ -23,7 +26,10 @@ pub use client_sse::*;
 #[cfg(feature = "streamable-http-client")]
 pub use client_streamable_http::*;
 pub use constants::*;
+pub use http_client::*;
 pub use message_dispatcher::*;
+#[cfg(feature = "__reqwest")]
+pub use reqwest_client::ReqwestHttpClient;
 #[cfg(feature = "sse-server")]
 pub use sse::*;
 #[cfg(feature = "stdio")]

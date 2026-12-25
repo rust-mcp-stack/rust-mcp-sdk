@@ -76,6 +76,26 @@ async fn main() -> SdkResult<()> {
 }
 ```
 
+For optional settings, use the builder instead of the positional helper:
+
+```rust
+use rust_mcp_sdk::mcp_client::{client_runtime::StreamableHttpClientBuilder, ResponseCacheConfig};
+
+let client = StreamableHttpClientBuilder::new(
+    client_details,
+    transport_options,
+    MyClientHandler,
+)
+.with_http_client(std::sync::Arc::new(my_http_client))
+.with_response_cache(ResponseCacheConfig::default())
+.with_message_observer(observer)
+.build();
+```
+
+`with_http_client` accepts any `Arc<dyn HttpClient>`; without it, the reqwest backend is used when
+a reqwest feature is enabled. The core runtime exposes the same builder in
+`client_runtime_core`.
+
 `RequestOptions` fields and what happens when you leave them at `None`:
 
 | Field | Default | Notes |

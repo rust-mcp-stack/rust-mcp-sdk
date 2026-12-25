@@ -570,21 +570,22 @@ Role features:
 - `macros`: Procedural macros for Tool, Elicit, Resource structures
 - `server-http`: Server-side HTTP support (`mcp_http`), including Streamable HTTP and the shared HTTP validation pipeline. No `reqwest`, no client transports.
 - `server-sse`: Legacy server-side SSE routes (`/sse`, `/messages`); implies `server-http`
-- `transport-streamable-http-client`: Client Streamable HTTP transport (currently reqwest-backed)
-- `transport-sse-client`: Client SSE transport (currently reqwest-backed)
+- `transport-streamable-http-client`: Client Streamable HTTP transport APIs (inject a custom `HttpClient` or select a reqwest provider feature)
+- `transport-sse-client`: Client SSE transport APIs (inject a custom `HttpClient` or select a reqwest provider feature)
 - `stdio`: Standard input/output (stdio) transport
 - `server-auth`: Server-side OAuth/JWT token verification and auth endpoints (`jsonwebtoken`); no `reqwest`
-- `server-auth-remote`: Server auth helpers that fetch remote metadata/JWKS over HTTP (adds `reqwest`)
-- `auth-client`: Client-side OAuth discovery, DCR, PKCE, and token flows (adds `reqwest`)
+- `server-auth-remote`: Server auth helpers that fetch remote metadata/JWKS over HTTP (adds `reqwest` with rustls)
+- `auth-client`: Client-side OAuth discovery, DCR, PKCE, and token flows (inject a custom `HttpClient`, or enable a reqwest provider feature)
+- `auth-client-reqwest`: `auth-client` + reqwest backend with rustls TLS
+- `reqwest-rustls` / `reqwest-native-tls` / `reqwest-tls-no-provider`: explicit TLS provider selection for reqwest-backed features (`transport-*-reqwest-*` and `auth-client-reqwest-*` variants mirror these)
 
 Compatibility umbrellas (preserve existing 2.x behavior):
 
 - `streamable-http`: `server-http` + `transport-streamable-http-client-reqwest`
 - `sse`: `server-sse` + `transport-sse-client-reqwest`
-- `auth`: `server-auth` + `server-auth-remote` + `auth-client`
+- `auth`: `server-auth` + `server-auth-remote` + `auth-client-reqwest`
 
-`reqwest` is only enabled by client transport/auth features and `server-auth-remote`; server-only
-builds with `server-http` (and `server-auth` when local JWT verification is needed) do not pull it.
+`reqwest` is only enabled by the reqwest-backed transport/auth features and `server-auth-remote`; server-only builds with `server-http` (and `server-auth` when local JWT verification is needed) do not pull it. Custom `HttpClient` implementations can be passed to `McpAuthConfigBuilder::http_client(...)` and `StreamableHttpClientBuilder::with_http_client(...)`.
 
 ### Default Features
 
@@ -624,10 +625,10 @@ rust-mcp-sdk = { version = "2.2.0", default-features = false, features = ["clien
 ```
 <!-- x-release-please-end -->
 
-For a Streamable HTTP client with OAuth support:
+For a Streamable HTTP client with OAuth support (default rustls backend):
 
 ```toml
-rust-mcp-sdk = { version = "2.2.0", default-features = false, features = ["client", "transport-streamable-http-client", "auth-client"] }
+rust-mcp-sdk = { version = "2.2.0", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "auth-client-reqwest"] }
 ```
 
 ## Handler Traits

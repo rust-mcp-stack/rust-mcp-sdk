@@ -7,6 +7,8 @@ mod client_auth;
 #[cfg(feature = "server-auth")]
 mod error;
 #[cfg(any(feature = "server-auth", feature = "auth-client"))]
+pub(crate) mod http;
+#[cfg(any(feature = "server-auth", feature = "auth-client"))]
 mod metadata;
 mod spec;
 #[cfg(feature = "server-auth")]
@@ -51,7 +53,7 @@ pub fn url_base(url: &url::Url) -> String {
     }
 }
 
-#[cfg(any(feature = "server-auth-remote", feature = "auth-client"))]
+#[cfg(any(feature = "server-auth-remote", feature = "auth-client-reqwest"))]
 use std::sync::LazyLock;
 
 /// Process-wide shared `reqwest::Client` used for OAuth discovery, metadata, and
@@ -64,7 +66,7 @@ use std::sync::LazyLock;
 ///
 /// Configured with a `connect_timeout` of 10 seconds and a total `timeout` of
 /// 30 seconds to prevent hanging on unresponsive OAuth endpoints.
-#[cfg(any(feature = "server-auth-remote", feature = "auth-client"))]
+#[cfg(any(feature = "server-auth-remote", feature = "auth-client-reqwest"))]
 static SHARED_HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
@@ -85,12 +87,15 @@ static SHARED_HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
 /// The returned client reuses the same connection pool and TLS sessions.
 /// Two consecutive calls return independent clones of the same underlying
 /// client.
-#[cfg(any(feature = "server-auth-remote", feature = "auth-client"))]
+#[cfg(any(feature = "server-auth-remote", feature = "auth-client-reqwest"))]
 pub fn shared_http_client() -> reqwest::Client {
     SHARED_HTTP_CLIENT.clone()
 }
 
-#[cfg(all(test, any(feature = "server-auth-remote", feature = "auth-client")))]
+#[cfg(all(
+    test,
+    any(feature = "server-auth-remote", feature = "auth-client-reqwest")
+))]
 mod shared_client_tests {
     use super::*;
 
