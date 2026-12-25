@@ -40,7 +40,7 @@ ssl = ["actix-web/rustls-0_23", "dep:rustls"]
 actix-http = "3"
 base64 = { workspace = true }
 futures-util = "0.3"
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["rustls-tls"] }
 rust-mcp-schema = { workspace = true }
 rust-mcp-sdk = { workspace = true, features = ["client", "macros", "server", "streamable-http"] }
 serde = { workspace = true }

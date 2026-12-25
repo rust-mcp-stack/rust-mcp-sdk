@@ -25,7 +25,7 @@ http = { workspace = true }
 
 [dev-dependencies]
 base64 = { workspace = true }
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["rustls-tls"] }
 tempfile = "3.23.0"
 tower = "0.5"
 serde_json = { workspace = true }

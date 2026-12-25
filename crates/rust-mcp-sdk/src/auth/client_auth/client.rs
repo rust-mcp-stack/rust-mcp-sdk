@@ -5,8 +5,9 @@ use crate::auth::client_auth::pkce::PkceParams;
 use crate::auth::client_auth::registration::RegistrationResponse;
 use crate::auth::client_auth::store::TokenStore;
 use crate::auth::client_auth::token::{GrantType, TokenResponse};
-use crate::auth::shared_http_client;
+use crate::auth::http::{json_payload, post_form_request, post_json_request};
 use crate::auth::AuthorizationServerMetadata;
+use rust_mcp_transport::HttpClient;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -84,6 +85,7 @@ pub struct McpAuthConfigBuilder {
     resource: Option<String>,
     client_metadata_url: Option<String>,
     application_type: Option<String>,
+    http_client: Option<Arc<dyn HttpClient>>,
 }
 
 impl McpAuthConfigBuilder {
@@ -152,6 +154,12 @@ impl McpAuthConfigBuilder {
         self
     }
 
+    /// Provide a custom [`HttpClient`] implementation for OAuth HTTP calls.
+    pub fn http_client(mut self, client: Arc<dyn HttpClient>) -> Self {
+        self.http_client = Some(client);
+        self
+    }
+
     /// Provide a custom [`TokenStore`] backend.
     ///
     /// Defaults to [`InMemoryTokenStore`](crate::auth::InMemoryTokenStore) if not set.
@@ -180,7 +188,17 @@ impl McpAuthConfigBuilder {
                 client_metadata_url: self.client_metadata_url,
                 application_type: self.application_type,
             }),
-            http_client: shared_http_client(),
+            http_client: match self.http_client {
+                Some(client) => client,
+                #[cfg(feature = "auth-client-reqwest")]
+                None => Arc::new(crate::auth::shared_http_client()),
+                #[cfg(not(feature = "auth-client-reqwest"))]
+                None => {
+                    return Err(ClientError::Other(
+                        "No HTTP client configured; enable auth-client-reqwest or provide one with McpAuthConfigBuilder::http_client".into(),
+                    ))
+                }
+            },
             token_store: self
                 .token_store
                 .unwrap_or_else(|| Arc::new(InMemoryTokenStore::new())),
@@ -223,7 +241,7 @@ impl McpAuthConfigBuilder {
 /// ```
 pub struct McpAuthClient {
     config: Arc<McpAuthConfig>,
-    http_client: reqwest::Client,
+    http_client: Arc<dyn HttpClient>,
     token_store: Arc<dyn TokenStore>,
     discovered_metadata: RwLock<Option<AuthorizationServerMetadata>>,
     discovered_resource_metadata: RwLock<Option<crate::auth::OauthProtectedResourceMetadata>>,
@@ -267,7 +285,8 @@ impl McpAuthClient {
 
         // Phase 1: try RFC 8414 / OIDC well-known URLs on the configured server URL
         for url in discovery::metadata_url_fallbacks(&self.config.server_url) {
-            if let Some(meta) = discovery::try_fetch_metadata(&self.http_client, &url).await {
+            if let Some(meta) = discovery::try_fetch_metadata(self.http_client.as_ref(), &url).await
+            {
                 // SEP-2468 / RFC 8414 §3.3: the metadata's `issuer` MUST match
                 // the authorization server URL used to construct the well-known
                 // URL; a mismatch means the document must be discarded.
@@ -289,7 +308,7 @@ impl McpAuthClient {
         // the client so callers can reach it via `resource_metadata()`.
         let explicit_prm = self.probe_for_resource_metadata().await;
         let prm = discovery::discover_protected_resource_metadata(
-            &self.http_client,
+            self.http_client.as_ref(),
             &self.config.server_url,
             explicit_prm.as_deref(),
         )
@@ -305,7 +324,8 @@ impl McpAuthClient {
             for auth_server in &prm.authorization_servers {
                 let auth_url = auth_server.as_str().trim_end_matches('/').to_string();
                 for url in discovery::metadata_url_fallbacks(&auth_url) {
-                    if let Some(meta) = discovery::try_fetch_metadata(&self.http_client, &url).await
+                    if let Some(meta) =
+                        discovery::try_fetch_metadata(self.http_client.as_ref(), &url).await
                     {
                         // SEP-2468 / RFC 8414 §3.3: discard metadata whose
                         // `issuer` does not match the authorization server URL.
@@ -345,15 +365,8 @@ impl McpAuthClient {
             }
         });
 
-        let resp = self
-            .http_client
-            .post(&self.config.server_url)
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json, text/event-stream")
-            .json(&body)
-            .send()
-            .await
-            .ok()?;
+        let request = post_json_request(&self.config.server_url, json_payload(&body).ok()?);
+        let resp = self.http_client.send(request).await.ok()?;
 
         let www_auth = resp
             .headers()
@@ -484,11 +497,13 @@ impl McpAuthClient {
             serde_json::json!(["client_credentials"]),
         );
 
+        let body_bytes = json_payload(&body)?;
         let response = self
             .http_client
-            .post(registration_endpoint.clone())
-            .json(&body)
-            .send()
+            .send(post_json_request(
+                registration_endpoint.as_str(),
+                body_bytes,
+            ))
             .await?;
 
         if !response.status().is_success() {
@@ -500,7 +515,8 @@ impl McpAuthClient {
             )));
         }
 
-        let reg: RegistrationResponse = response.json().await?;
+        let reg_bytes = response.collect_bytes().await?;
+        let reg: RegistrationResponse = serde_json::from_slice(&reg_bytes)?;
         let mut lock = self.registration.write().await;
         *lock = Some(reg.clone());
         Ok(reg)
@@ -564,8 +580,7 @@ impl McpAuthClient {
             form.push(("resource", resource));
         }
 
-        let mut request = self.http_client.post(token_endpoint.clone()).form(&form);
-
+        let mut authorization_header = None;
         if let Some(ref secret) = client_secret {
             let uses_post = metadata
                 .token_endpoint_auth_methods_supported
@@ -575,19 +590,24 @@ impl McpAuthClient {
 
             if uses_post {
                 form.push(("client_secret", secret));
-                request = self.http_client.post(token_endpoint.clone()).form(&form);
             } else {
-                request = request.header(
-                    "Authorization",
-                    &format!(
-                        "Basic {}",
-                        base64_encode(&format!("{}:{}", client_id, secret))
-                    ),
-                );
+                authorization_header = Some(format!(
+                    "Basic {}",
+                    base64_encode(&format!("{}:{}", client_id, secret))
+                ));
             }
         }
 
-        let response = request.send().await?;
+        let mut request = post_form_request(token_endpoint.as_str(), &form);
+        if let Some(auth) = authorization_header {
+            request.headers.insert(
+                http::header::AUTHORIZATION,
+                http::HeaderValue::from_str(&auth).map_err(|e| {
+                    ClientError::Other(format!("invalid authorization header: {e}"))
+                })?,
+            );
+        }
+        let response = self.http_client.send(request).await?;
 
         if !response.status().is_success() {
             let status = response.status().as_u16();
@@ -598,7 +618,8 @@ impl McpAuthClient {
             )));
         }
 
-        let token: TokenResponse = response.json().await?;
+        let token_bytes = response.collect_bytes().await?;
+        let token: TokenResponse = serde_json::from_slice(&token_bytes)?;
         let _ = self
             .token_store
             .set_tokens(&metadata.issuer, token.clone())
@@ -852,5 +873,44 @@ mod tests {
             Some("pre-reg-secret")
         );
         assert_eq!(client.config.scope.as_deref(), Some("mcp"));
+    }
+
+    #[tokio::test]
+    async fn custom_http_client_is_used_for_discovery() {
+        use bytes::Bytes;
+        use http::header::{HeaderValue, CONTENT_TYPE};
+        use http::{HeaderMap, StatusCode};
+        use rust_mcp_transport::error::TransportResult;
+        use rust_mcp_transport::{HttpClient, HttpRequest, HttpResponse};
+
+        struct StaticMetadataClient;
+
+        #[async_trait::async_trait]
+        impl HttpClient for StaticMetadataClient {
+            async fn send(&self, _request: HttpRequest) -> TransportResult<HttpResponse> {
+                let body = serde_json::json!({
+                    "issuer": "https://mcp.example.com",
+                    "authorization_endpoint": "https://mcp.example.com/authorize",
+                    "token_endpoint": "https://mcp.example.com/token",
+                    "response_types_supported": ["code"],
+                    "grant_types_supported": ["client_credentials"]
+                });
+                let mut headers = HeaderMap::new();
+                headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+                Ok(HttpResponse::from_bytes(
+                    StatusCode::OK,
+                    headers,
+                    Bytes::from(body.to_string()),
+                ))
+            }
+        }
+
+        let client = McpAuthConfig::builder()
+            .server_url("https://mcp.example.com")
+            .http_client(Arc::new(StaticMetadataClient))
+            .build()
+            .unwrap();
+        let metadata = client.discover_metadata().await.unwrap();
+        assert_eq!(metadata.issuer, "https://mcp.example.com");
     }
 }

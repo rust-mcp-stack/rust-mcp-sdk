@@ -41,7 +41,6 @@ sha2 = { version = "0.11", optional = true }
 hmac = { version = "0.13", optional = true }
 reqwest = { workspace = true, default-features = false, features = [
     "stream",
-    "rustls-tls",
     "json",
     "cookies",
     "multipart",
@@ -51,7 +50,7 @@ reqwest = { workspace = true, default-features = false, features = [
 wiremock = "0.6"
 tempfile = "3.23.0"
 colored = "3.0.0"
-reqwest = {workspace = true, features = [ "json"]}
+reqwest = {workspace = true, features = ["json", "rustls-tls"]}
 tokio = { workspace=true, features = ["full", "test-util"] }
 mcp-extra={path="../rust-mcp-extra", package = "rust-mcp-extra"}
 mcp-axum={path="../rust-mcp-axum", package = "rust-mcp-axum"}
@@ -88,24 +87,55 @@ server-http = [
 # Legacy server-side SSE routes (/sse, /messages)
 server-sse = ["server-http"]
 
-# Directional client transports (reqwest-backed in 2.x; the -reqwest aliases
-# are kept for forward-compatible feature selection)
+# Directional client transports (client APIs; pair with a reqwest provider feature or inject a custom HttpClient)
 transport-streamable-http-client = ["client", "rust-mcp-transport/streamable-http-client"]
-transport-streamable-http-client-reqwest = ["transport-streamable-http-client"]
+transport-streamable-http-client-reqwest = [
+    "transport-streamable-http-client",
+    "rust-mcp-transport/streamable-http-client-reqwest",
+]
+transport-streamable-http-client-reqwest-native-tls = [
+    "transport-streamable-http-client",
+    "rust-mcp-transport/streamable-http-client-reqwest-native-tls",
+]
+transport-streamable-http-client-reqwest-tls-no-provider = [
+    "transport-streamable-http-client",
+    "rust-mcp-transport/streamable-http-client-reqwest-tls-no-provider",
+]
 transport-sse-client = ["client", "rust-mcp-transport/sse-client"]
-transport-sse-client-reqwest = ["transport-sse-client"]
+transport-sse-client-reqwest = [
+    "transport-sse-client",
+    "rust-mcp-transport/sse-client-reqwest",
+]
+transport-sse-client-reqwest-native-tls = [
+    "transport-sse-client",
+    "rust-mcp-transport/sse-client-reqwest-native-tls",
+]
+transport-sse-client-reqwest-tls-no-provider = [
+    "transport-sse-client",
+    "rust-mcp-transport/sse-client-reqwest-tls-no-provider",
+]
 
 # Auth roles
 # Server auth: local token verification and auth endpoints; no reqwest.
 server-auth = ["server-http", "url", "jsonwebtoken/aws_lc_rs"]
 # Server auth helpers that fetch remote metadata/JWKS over HTTP.
-server-auth-remote = ["server-auth", "__reqwest"]
-# Client-side OAuth discovery, DCR, and token flows.
-auth-client = ["client", "url", "sha2", "__reqwest"]
-# Internal optional dependency helper.
+server-auth-remote = ["server-auth", "reqwest-rustls"]
+# Client-side OAuth discovery, DCR, and token flows (bring your own HttpClient)
+auth-client = ["client", "url", "sha2"]
+auth-client-reqwest = ["auth-client", "reqwest-rustls"]
+auth-client-reqwest-native-tls = ["auth-client", "reqwest-native-tls"]
+auth-client-reqwest-tls-no-provider = ["auth-client", "reqwest-tls-no-provider"]
+# Internal optional dependency helper and explicit TLS provider selection.
 __reqwest = ["dep:reqwest"]
+reqwest-rustls = ["__reqwest", "reqwest?/rustls-tls", "rust-mcp-transport/reqwest-rustls"]
+reqwest-native-tls = ["__reqwest", "reqwest?/native-tls", "rust-mcp-transport/reqwest-native-tls"]
+reqwest-tls-no-provider = [
+    "__reqwest",
+    "reqwest?/rustls-tls-no-provider",
+    "rust-mcp-transport/reqwest-tls-no-provider",
+]
 # Backward-compatible combined auth umbrella.
-auth = ["server-auth", "server-auth-remote", "auth-client"]
+auth = ["server-auth", "server-auth-remote", "auth-client-reqwest"]
 
 # Other transports
 stdio = ["rust-mcp-transport/stdio"]

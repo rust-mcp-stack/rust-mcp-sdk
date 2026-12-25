@@ -1,5 +1,8 @@
 use crate::error::TransportError;
+use crate::http_client::HttpClient;
 use crate::mcp_stream::MCPStream;
+#[cfg(feature = "streamable-http-client-reqwest")]
+use crate::ReqwestHttpClient;
 
 use crate::schema::{
     schema_utils::{
@@ -14,7 +17,6 @@ use crate::{TransportDispatcher, TransportOptions};
 use async_trait::async_trait;
 use bytes::Bytes;
 use http::header::{HeaderMap, HeaderName, HeaderValue};
-use reqwest::Client;
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::{sync::Arc, time::Duration};
@@ -83,7 +85,7 @@ where
     /// Capacity of the incoming-message channel buffer
     channel_capacity: usize,
     /// HTTP client for making requests
-    client: Client,
+    client: Arc<dyn HttpClient>,
     /// URL for the SSE endpoint
     mcp_server_url: String,
     /// Delay between retry attempts
@@ -121,9 +123,17 @@ impl<R> ClientStreamableTransport<R>
 where
     R: Clone + Send + Sync + serde::de::DeserializeOwned + 'static,
 {
+    /// Creates a transport using the default reqwest-backed HTTP client.
+    #[cfg(feature = "streamable-http-client-reqwest")]
     pub fn new(options: &StreamableTransportOptions) -> TransportResult<Self> {
-        let client = Client::new();
+        Self::with_http_client(options, Arc::new(ReqwestHttpClient::new()))
+    }
 
+    /// Creates a transport using a custom [`HttpClient`] implementation.
+    pub fn with_http_client(
+        options: &StreamableTransportOptions,
+        client: Arc<dyn HttpClient>,
+    ) -> TransportResult<Self> {
         let headers = match &options.request_options.custom_headers {
             Some(h) => Some(Self::validate_headers(h)?),
             None => None,

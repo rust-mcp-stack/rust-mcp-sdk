@@ -36,7 +36,7 @@ ssl = ["poem/rustls"]
 [dev-dependencies]
 async-trait = { workspace = true }
 base64 = { workspace = true }
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["rustls-tls"] }
 poem = { workspace = true, features = ["test"] }
 rust-mcp-sdk = { workspace = true, features = ["client", "macros", "server", "streamable-http"] }
 serde = { workspace = true }

@@ -40,7 +40,7 @@ ssl = ["server", "dep:rustls", "dep:tokio-rustls", "dep:hyper-util"]
 [dev-dependencies]
 async-trait = { workspace = true }
 base64 = { workspace = true }
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["rustls-tls"] }
 rust-mcp-sdk = { workspace = true, features = ["client", "macros", "server", "streamable-http"] }
 serde = { workspace = true }
 tracing = { workspace = true }

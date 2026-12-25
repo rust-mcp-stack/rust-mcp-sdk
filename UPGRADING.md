@@ -14,7 +14,7 @@ If you are upgrading between major/breaking versions or need to review a notable
 
 ## Notable behavior changes
 
-- **Cargo feature roles (2.x, backward compatible)**: new granular features (`server-http`, `server-sse`, `server-auth`, `server-auth-remote`, `auth-client`, `transport-streamable-http-client`, `transport-sse-client`) let server builds avoid `reqwest` and client OAuth dependencies. Existing `streamable-http`, `sse`, and `auth` remain compatibility umbrellas. Adapter `sse`/`auth` features remain backward-compatible umbrellas; opt into the new lean `server-sse`, `server-auth`, and `server-auth-remote` adapter features with `default-features = false` for `reqwest`-free server builds. See [Cargo Features](README.md#cargo-features).
+- **Cargo feature roles (2.x, backward compatible)**: new granular features (`server-http`, `server-sse`, `server-auth`, `server-auth-remote`, `auth-client`, `transport-streamable-http-client`, `transport-sse-client`) let server builds avoid `reqwest` and client OAuth dependencies. Existing `streamable-http`, `sse`, and `auth` remain compatibility umbrellas. Adapter `sse`/`auth` features remain backward-compatible umbrellas; opt into the new lean `server-sse`, `server-auth`, and `server-auth-remote` adapter features with `default-features = false` for `reqwest`-free server builds. Client transports and OAuth accept a custom `HttpClient` via `with_transport_options_with_client` / `McpAuthConfigBuilder::http_client`; reqwest-backed features default to rustls with `-native-tls` / `-tls-no-provider` variants. See [Cargo Features](README.md#cargo-features).
 - **[v2.0.x to v2.1.0](doc/migration/v2.0.x-to-v2.1.0.md)** (Required scopes fail closed; Entra ID `scp` migration)
 
 ---

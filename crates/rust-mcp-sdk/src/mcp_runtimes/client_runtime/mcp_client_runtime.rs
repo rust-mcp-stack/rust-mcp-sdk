@@ -14,9 +14,9 @@ use crate::McpObserver;
 use crate::{error::SdkResult, mcp_client::ClientHandler, mcp_traits::McpClientHandler, McpClient};
 use async_trait::async_trait;
 use rust_mcp_schema::schema_utils::ServerJsonrpcRequest;
-#[cfg(feature = "transport-streamable-http-client")]
-use rust_mcp_transport::StreamableTransportOptions;
 use rust_mcp_transport::TransportDispatcher;
+#[cfg(feature = "transport-streamable-http-client")]
+use rust_mcp_transport::{HttpClient, StreamableTransportOptions};
 use std::sync::Arc;
 
 /// Creates a new MCP client runtime with the specified configuration.
@@ -62,7 +62,7 @@ where
     runtime
 }
 
-#[cfg(feature = "transport-streamable-http-client")]
+#[cfg(feature = "transport-streamable-http-client-reqwest")]
 pub fn with_transport_options(
     client_details: ClientDetails,
     transport_options: StreamableTransportOptions,
@@ -74,10 +74,11 @@ pub fn with_transport_options(
         transport_options,
         Box::new(ClientInternalHandler::new(Box::new(handler))),
         message_observer,
+        None,
     ))
 }
 
-#[cfg(feature = "transport-streamable-http-client")]
+#[cfg(feature = "transport-streamable-http-client-reqwest")]
 pub fn with_transport_options_and_cache(
     client_details: ClientDetails,
     transport_options: StreamableTransportOptions,
@@ -90,6 +91,45 @@ pub fn with_transport_options_and_cache(
         transport_options,
         Box::new(ClientInternalHandler::new(Box::new(handler))),
         message_observer,
+        None,
+    ));
+    runtime.init_response_cache(cache_config);
+    runtime
+}
+
+/// Like [`with_transport_options`], but uses a custom [`HttpClient`] instead of the reqwest backend.
+#[cfg(feature = "transport-streamable-http-client")]
+pub fn with_transport_options_with_client(
+    client_details: ClientDetails,
+    transport_options: StreamableTransportOptions,
+    handler: impl ClientHandler,
+    message_observer: Option<Arc<dyn McpObserver<ServerMessage, ClientMessage>>>,
+    http_client: Arc<dyn HttpClient>,
+) -> Arc<ClientRuntime> {
+    Arc::new(ClientRuntime::new_instance(
+        client_details,
+        transport_options,
+        Box::new(ClientInternalHandler::new(Box::new(handler))),
+        message_observer,
+        Some(http_client),
+    ))
+}
+
+#[cfg(feature = "transport-streamable-http-client")]
+pub fn with_transport_options_and_cache_with_client(
+    client_details: ClientDetails,
+    transport_options: StreamableTransportOptions,
+    handler: impl ClientHandler,
+    message_observer: Option<Arc<dyn McpObserver<ServerMessage, ClientMessage>>>,
+    cache_config: super::response_cache::ResponseCacheConfig,
+    http_client: Arc<dyn HttpClient>,
+) -> Arc<ClientRuntime> {
+    let runtime = Arc::new(ClientRuntime::new_instance(
+        client_details,
+        transport_options,
+        Box::new(ClientInternalHandler::new(Box::new(handler))),
+        message_observer,
+        Some(http_client),
     ));
     runtime.init_response_cache(cache_config);
     runtime

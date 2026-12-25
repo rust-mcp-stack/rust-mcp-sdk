@@ -24,7 +24,7 @@ use futures::StreamExt;
 #[cfg(feature = "transport-streamable-http-client")]
 use rust_mcp_transport::StreamId;
 #[cfg(feature = "transport-streamable-http-client")]
-use rust_mcp_transport::{ClientStreamableTransport, StreamableTransportOptions};
+use rust_mcp_transport::{ClientStreamableTransport, HttpClient, StreamableTransportOptions};
 use rust_mcp_transport::{IoStream, SessionId, TransportDispatcher};
 use std::collections::HashSet;
 use std::{sync::Arc, time::Duration};
@@ -132,6 +132,8 @@ pub struct ClientRuntime {
     #[cfg(feature = "transport-streamable-http-client")]
     // Optional configuration for streamable transport
     transport_options: Option<StreamableTransportOptions>,
+    #[cfg(feature = "transport-streamable-http-client")]
+    http_client: Option<Arc<dyn HttpClient>>,
     // Flag indicating whether the client has been shut down
     is_shut_down: Mutex<bool>,
     message_observer: Option<Arc<dyn McpObserver<ServerMessage, ClientMessage>>>,
@@ -157,6 +159,8 @@ impl ClientRuntime {
             request_id_gen: Box::new(RequestIdGenNumeric::new(None)),
             #[cfg(feature = "transport-streamable-http-client")]
             transport_options: None,
+            #[cfg(feature = "transport-streamable-http-client")]
+            http_client: None,
             is_shut_down: Mutex::new(false),
             #[cfg(feature = "transport-streamable-http-client")]
             stream_id_gen: FastIdGenerator::new(Some("s_")),
@@ -172,6 +176,7 @@ impl ClientRuntime {
         mut transport_options: StreamableTransportOptions,
         handler: Box<dyn McpClientHandler>,
         message_observer: Option<Arc<dyn McpObserver<ServerMessage, ClientMessage>>>,
+        http_client: Option<Arc<dyn HttpClient>>,
     ) -> Self {
         // 2026-07-28 stateless protocol: every request must declare the
         // negotiated protocol version via the `mcp-protocol-version` header
@@ -229,6 +234,7 @@ impl ClientRuntime {
             client_details,
             handlers: Mutex::new(vec![]),
             transport_options: Some(transport_options),
+            http_client,
             is_shut_down: Mutex::new(false),
             request_id_gen: Box::new(RequestIdGenNumeric::new(None)),
             #[cfg(feature = "transport-streamable-http-client")]
@@ -443,7 +449,22 @@ impl ClientRuntime {
             .transport_options
             .as_ref()
             .ok_or(SdkError::connection_closed())?;
-        let transport = ClientStreamableTransport::new(options)?;
+        let transport = if let Some(client) = &self.http_client {
+            ClientStreamableTransport::with_http_client(options, client.clone())?
+        } else {
+            #[cfg(feature = "transport-streamable-http-client-reqwest")]
+            {
+                ClientStreamableTransport::new(options)?
+            }
+            #[cfg(not(feature = "transport-streamable-http-client-reqwest"))]
+            {
+                return Err(SdkError::internal_error()
+                    .with_message(
+                        "No HTTP client configured; enable transport-streamable-http-client-reqwest or pass a custom HttpClient",
+                    )
+                    .into());
+            }
+        };
 
         Ok(transport)
     }
