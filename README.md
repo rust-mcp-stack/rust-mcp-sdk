@@ -585,7 +585,7 @@ Compatibility umbrellas (preserve existing 2.x behavior):
 - `sse`: `server-sse` + `transport-sse-client-reqwest`
 - `auth`: `server-auth` + `server-auth-remote` + `auth-client-reqwest`
 
-`reqwest` is only enabled by the reqwest-backed transport/auth features and `server-auth-remote`; server-only builds with `server-http` (and `server-auth` when local JWT verification is needed) do not pull it. Custom `HttpClient` implementations can be passed to `McpAuthConfigBuilder::http_client(...)` and `with_transport_options_with_client(...)`.
+`reqwest` is only enabled by the reqwest-backed transport/auth features and `server-auth-remote`; server-only builds with `server-http` (and `server-auth` when local JWT verification is needed) do not pull it. Custom `HttpClient` implementations can be passed to `McpAuthConfigBuilder::http_client(...)` and `StreamableHttpClientBuilder::with_http_client(...)`.
 
 ### Default Features
 

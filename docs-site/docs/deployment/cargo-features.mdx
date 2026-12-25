@@ -21,7 +21,7 @@ Role features:
 | `macros` | re-exports `rust-mcp-macros` as `rust_mcp_sdk::macros` | pulls `rust-mcp-macros/sdk`; `tool_box!`/`mcp_icon!` do **not** need it |
 | `server-http` | server HTTP core (`mcp_http`): Streamable HTTP + shared header/body validation | pulls `http-body*`, `tokio-stream`; **no `reqwest`** |
 | `server-sse` | legacy server-side SSE routes (`/sse`, `/messages`) | implies `server-http`; no `reqwest` |
-| `transport-streamable-http-client` | client Streamable HTTP transport APIs | pair with a reqwest feature or inject a custom `HttpClient` via `with_transport_options_with_client` |
+| `transport-streamable-http-client` | client Streamable HTTP transport APIs | pair with a reqwest feature or inject a custom `HttpClient` via `StreamableHttpClientBuilder::with_http_client` |
 | `transport-sse-client` | client SSE transport APIs | pair with a reqwest feature or inject a custom `HttpClient` |
 | `transport-*-reqwest` | reqwest-backed client transport | default rustls TLS; `-native-tls` and `-tls-no-provider` variants select another provider |
 | `stdio` | `StdioTransport` (via `rust-mcp-transport/stdio`) | the local-process transport |

@@ -67,6 +67,66 @@ where
     ))
 }
 
+/// Builder for a streamable HTTP [`ClientRuntime`] using a [`ClientHandlerCore`].
+///
+/// Required inputs (`client_details`, `transport_options`, and `handler`) are passed to [`new`](Self::new);
+/// optional dependencies (custom [`HttpClient`] and message observer) are set with chainable
+/// `with_*` methods. When no custom client is supplied, a reqwest transport feature must be
+/// enabled or starting the runtime returns an error.
+#[cfg(feature = "transport-streamable-http-client")]
+#[must_use = "build the client runtime with .build()"]
+pub struct StreamableHttpClientBuilder {
+    inner: super::StreamableHttpClientBuilderBase,
+}
+
+#[cfg(feature = "transport-streamable-http-client")]
+impl StreamableHttpClientBuilder {
+    /// Starts building a streamable HTTP client runtime using the supplied core handler.
+    pub fn new(
+        client_details: ClientDetails,
+        transport_options: StreamableTransportOptions,
+        handler: impl ClientHandlerCore,
+    ) -> Self {
+        Self {
+            inner: super::StreamableHttpClientBuilderBase::new(
+                client_details,
+                transport_options,
+                Box::new(ClientCoreInternalHandler::new(Box::new(handler))),
+            ),
+        }
+    }
+
+    /// Use a custom [`HttpClient`] instead of the default reqwest-backed client.
+    pub fn with_http_client(mut self, client: Arc<dyn HttpClient>) -> Self {
+        self.inner = self.inner.with_http_client(client);
+        self
+    }
+
+    /// Enable response caching for list/read/discover results.
+    pub fn with_response_cache(
+        mut self,
+        config: super::response_cache::ResponseCacheConfig,
+    ) -> Self {
+        self.inner = self.inner.with_response_cache(config);
+        self
+    }
+
+    /// Install a message observer for telemetry and debugging.
+    pub fn with_message_observer(
+        mut self,
+        observer: Arc<dyn McpObserver<ServerMessage, ClientMessage>>,
+    ) -> Self {
+        self.inner = self.inner.with_message_observer(observer);
+        self
+    }
+
+    /// Builds the client runtime.
+    pub fn build(self) -> Arc<ClientRuntime> {
+        self.inner.build()
+    }
+}
+
+/// Creates a streamable HTTP client runtime using the default reqwest-backed client.
 #[cfg(feature = "transport-streamable-http-client-reqwest")]
 pub fn with_transport_options(
     client_details: ClientDetails,
@@ -74,31 +134,11 @@ pub fn with_transport_options(
     handler: impl ClientHandlerCore,
     message_observer: Option<Arc<dyn McpObserver<ServerMessage, ClientMessage>>>,
 ) -> Arc<ClientRuntime> {
-    Arc::new(ClientRuntime::new_instance(
-        client_details,
-        transport_options,
-        Box::new(ClientCoreInternalHandler::new(Box::new(handler))),
-        message_observer,
-        None,
-    ))
-}
-
-/// Like [`with_transport_options`], but uses a custom [`HttpClient`] instead of the reqwest backend.
-#[cfg(feature = "transport-streamable-http-client")]
-pub fn with_transport_options_with_client(
-    client_details: ClientDetails,
-    transport_options: StreamableTransportOptions,
-    handler: impl ClientHandlerCore,
-    message_observer: Option<Arc<dyn McpObserver<ServerMessage, ClientMessage>>>,
-    http_client: Arc<dyn HttpClient>,
-) -> Arc<ClientRuntime> {
-    Arc::new(ClientRuntime::new_instance(
-        client_details,
-        transport_options,
-        Box::new(ClientCoreInternalHandler::new(Box::new(handler))),
-        message_observer,
-        Some(http_client),
-    ))
+    let mut builder = StreamableHttpClientBuilder::new(client_details, transport_options, handler);
+    if let Some(observer) = message_observer {
+        builder = builder.with_message_observer(observer);
+    }
+    builder.build()
 }
 
 pub(crate) struct ClientCoreInternalHandler<H> {

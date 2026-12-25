@@ -116,6 +116,69 @@ where
     }
 }
 
+#[cfg(feature = "transport-streamable-http-client")]
+pub(super) struct StreamableHttpClientBuilderBase {
+    client_details: ClientDetails,
+    transport_options: StreamableTransportOptions,
+    handler: Box<dyn McpClientHandler>,
+    http_client: Option<Arc<dyn HttpClient>>,
+    message_observer: Option<Arc<dyn McpObserver<ServerMessage, ClientMessage>>>,
+    response_cache_config: Option<response_cache::ResponseCacheConfig>,
+}
+
+#[cfg(feature = "transport-streamable-http-client")]
+impl StreamableHttpClientBuilderBase {
+    pub(super) fn new(
+        client_details: ClientDetails,
+        transport_options: StreamableTransportOptions,
+        handler: Box<dyn McpClientHandler>,
+    ) -> Self {
+        Self {
+            client_details,
+            transport_options,
+            handler,
+            http_client: None,
+            message_observer: None,
+            response_cache_config: None,
+        }
+    }
+
+    pub(super) fn with_http_client(mut self, client: Arc<dyn HttpClient>) -> Self {
+        self.http_client = Some(client);
+        self
+    }
+
+    pub(super) fn with_response_cache(
+        mut self,
+        config: response_cache::ResponseCacheConfig,
+    ) -> Self {
+        self.response_cache_config = Some(config);
+        self
+    }
+
+    pub(super) fn with_message_observer(
+        mut self,
+        observer: Arc<dyn McpObserver<ServerMessage, ClientMessage>>,
+    ) -> Self {
+        self.message_observer = Some(observer);
+        self
+    }
+
+    pub(super) fn build(self) -> Arc<ClientRuntime> {
+        let runtime = Arc::new(ClientRuntime::new_instance(
+            self.client_details,
+            self.transport_options,
+            self.handler,
+            self.message_observer,
+            self.http_client,
+        ));
+        if let Some(config) = self.response_cache_config {
+            runtime.init_response_cache(config);
+        }
+        runtime
+    }
+}
+
 pub struct ClientRuntime {
     // A thread-safe map storing transport types
     transport_map: tokio::sync::RwLock<Option<TransportType>>,
