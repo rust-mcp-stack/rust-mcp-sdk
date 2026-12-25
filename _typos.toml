@@ -16,4 +16,7 @@ extend-ignore-re = [
   # Pre-existing identifiers/comments using the accepted "clonable" variant.
   'fn shared_http_client_is_clonable\(',
   'isn.t clonable\b',
+  # Release Please changelog links embed commit SHAs whose letter runs can
+  # tokenize into dictionary words (e.g. "0ba2b89" -> "ba").
+  '\[[0-9a-f]{7,40}\]\(https://github\.com/rust-mcp-stack/rust-mcp-sdk/commit/[0-9a-f]{40}\)',
 ]
