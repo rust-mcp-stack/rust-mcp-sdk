@@ -13,5 +13,4 @@ crate-type = ["cdylib", "rlib"]
 worker = { version = "=0.8.6", features = ["http"] }
 wasm-bindgen = "=0.2.131"
 rust-mcp-cloudflare = { path = "../.." }
-rust-mcp-sdk = { path = "../../../rust-mcp-sdk", default-features = false, features = ["server-stateless", "macros"] }
 conformance-server = { path = "../../../conformance-server", default-features = false }

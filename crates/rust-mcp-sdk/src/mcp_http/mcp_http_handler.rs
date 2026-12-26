@@ -424,7 +424,10 @@ impl McpHttpHandler {
                 }
             }
         } else {
-            process_incoming_message(state, payload, auth_info).await
+            match parsed.and_then(|parsed| parsed.into_message()) {
+                Ok(message) => process_incoming_message(state, message, auth_info).await,
+                Err(_) => error_response(StatusCode::BAD_REQUEST, SdkError::parse_error()),
+            }
         }
     }
 }

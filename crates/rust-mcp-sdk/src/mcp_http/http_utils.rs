@@ -2,7 +2,9 @@ use crate::auth::AuthInfo;
 use crate::mcp_http::types::GenericBody;
 use crate::mcp_http::{McpAppState, McpHttpError, McpHttpResult};
 use crate::schema::schema_utils::{ClientMessage, SdkError};
-use crate::stateless::{status_for_rpc_error_code, StatelessResponse, StatelessServerState};
+use crate::stateless::{
+    is_listen_message, status_for_rpc_error_code, StatelessResponse, StatelessServerState,
+};
 #[cfg(feature = "server")]
 use crate::{
     mcp_runtimes::server_runtime::DEFAULT_STREAM_ID,
@@ -151,19 +153,12 @@ async fn create_sse_stream(
     runtime: Arc<ServerRuntime>,
     session_id: SessionId,
     state: Arc<McpAppState>,
-    payload: Option<&str>,
+    message: ClientMessage,
     standalone: bool,
     _last_event_id: Option<EventId>,
 ) -> McpHttpResult<http::Response<GenericBody>> {
-    let payload_string = payload.map(|p| p.to_string());
-
-    let payload_contains_request = payload_string
-        .as_ref()
-        .map(|json_str| contains_request(json_str))
-        .unwrap_or(Ok(false));
-    let Ok(payload_contains_request) = payload_contains_request else {
-        return error_response(StatusCode::BAD_REQUEST, SdkError::parse_error());
-    };
+    let payload_contains_request = matches!(message, ClientMessage::Request(_));
+    let is_listen = is_listen_message(&message);
 
     // readable stream of string to be used in transport
     let (read_tx, read_rx) = duplex(DUPLEX_BUFFER_SIZE);
@@ -195,10 +190,6 @@ async fn create_sse_stream(
 
     // Register long-lived `subscriptions/listen` streams so graceful shutdown
     // can close them; reject new listen streams at the configured ceiling.
-    let is_listen = payload_string
-        .as_deref()
-        .map(is_listen_request)
-        .unwrap_or(false);
     if is_listen && !state.register_listen_stream(transport.clone()).await {
         tracing::warn!("listen-stream ceiling reached; rejecting subscriptions/listen");
         let body = Full::new(Bytes::from(
@@ -221,7 +212,7 @@ async fn create_sse_stream(
                 transport_clone,
                 &stream_id_clone,
                 ping_interval,
-                payload_string,
+                Some(message),
                 is_listen,
             )
             .await
@@ -308,42 +299,6 @@ async fn create_sse_stream(
     Ok(response)
 }
 
-fn contains_request(json_str: &str) -> Result<bool, serde_json::Error> {
-    let value: serde_json::Value = serde_json::from_str(json_str)?;
-    match value {
-        serde_json::Value::Object(obj) => Ok(obj.contains_key("id") && obj.contains_key("method")),
-        serde_json::Value::Array(arr) => Ok(arr.iter().any(|item| {
-            item.as_object()
-                .map(|obj| obj.contains_key("id") && obj.contains_key("method"))
-                .unwrap_or(false)
-        })),
-        _ => Ok(false),
-    }
-}
-
-/// Returns `true` if the JSON payload is a `subscriptions/listen` request.
-///
-/// A listen request opens a long-lived SSE stream that has no natural end;
-/// the transport registry tracks it so graceful shutdown can close it.
-#[cfg(feature = "server")]
-fn is_listen_request(json_str: &str) -> bool {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(json_str) else {
-        return false;
-    };
-    match value {
-        serde_json::Value::Object(obj) => {
-            obj.get("method").and_then(|m| m.as_str()) == Some("subscriptions/listen")
-        }
-        serde_json::Value::Array(arr) => arr.iter().any(|item| {
-            item.as_object()
-                .and_then(|obj| obj.get("method"))
-                .and_then(|m| m.as_str())
-                == Some("subscriptions/listen")
-        }),
-        _ => false,
-    }
-}
-
 #[cfg(feature = "server")]
 pub(crate) async fn process_incoming_message_return_parsed(
     state: Arc<McpAppState>,
@@ -410,7 +365,7 @@ pub(crate) fn stateless_response_to_http(
 #[cfg(feature = "server")]
 pub(crate) async fn process_incoming_message(
     state: Arc<McpAppState>,
-    payload: &str,
+    message: ClientMessage,
     auth_info: Option<AuthInfo>,
 ) -> McpHttpResult<http::Response<GenericBody>> {
     let session_id: SessionId = state.id_generator.generate();
@@ -427,7 +382,7 @@ pub(crate) async fn process_incoming_message(
         runtime.clone(),
         session_id,
         state.clone(),
-        Some(payload),
+        message,
         false,
         None,
     )
@@ -783,29 +738,27 @@ mod tests {
     }
 
     #[test]
-    fn is_listen_request_detects_listen() {
-        let listen = r#"{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{}}"#;
-        assert!(is_listen_request(listen));
+    fn is_listen_message_detects_listen() {
+        let listen: ClientMessage = serde_json::from_str(
+            r#"{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{"notifications":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}"#,
+        )
+        .expect("listen message");
+        assert!(is_listen_message(&listen));
     }
 
     #[test]
-    fn is_listen_request_rejects_other_methods() {
-        let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}"#;
-        assert!(!is_listen_request(call));
+    fn is_listen_message_rejects_other_methods() {
+        let call: ClientMessage = serde_json::from_str(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}"#,
+        )
+        .expect("call message");
+        assert!(!is_listen_message(&call));
 
-        let discover = r#"{"jsonrpc":"2.0","id":2,"method":"server/discover","params":{}}"#;
-        assert!(!is_listen_request(discover));
-    }
-
-    #[test]
-    fn is_listen_request_handles_batch() {
-        let batch = r#"[{"jsonrpc":"2.0","id":1,"method":"tools/list"},{"jsonrpc":"2.0","id":2,"method":"subscriptions/listen"}]"#;
-        assert!(is_listen_request(batch));
-    }
-
-    #[test]
-    fn is_listen_request_handles_invalid_json() {
-        assert!(!is_listen_request("not json"));
+        let discover: ClientMessage = serde_json::from_str(
+            r#"{"jsonrpc":"2.0","id":2,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}"#,
+        )
+        .expect("discover message");
+        assert!(!is_listen_message(&discover));
     }
 
     #[tokio::test]

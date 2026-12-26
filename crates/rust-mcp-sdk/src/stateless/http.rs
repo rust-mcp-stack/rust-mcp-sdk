@@ -1,14 +1,16 @@
 //! Runtime-free stateless HTTP service and shared request validation.
 
+use super::stream::StreamState;
 use super::{
-    dispatch_message, jsonrpc_error_response_with_status, StatelessResponse, StatelessServerState,
+    dispatch_message, jsonrpc_error_response_with_status, request_wants_streaming, stream_request,
+    StatelessResponse, StatelessServerState, StatelessStreamResponse, SubscriptionHub,
 };
 use crate::auth::AuthInfo;
 use crate::error::{McpSdkError, ProtocolErrorKind, SdkResult};
 use crate::mcp_handlers::mcp_server_handler::ServerHandler;
 use crate::mcp_traits::ServerDetails;
 use crate::schema::{
-    schema_utils::{ClientMessage, SdkError},
+    schema_utils::{ClientJsonrpcRequest, ClientMessage, SdkError},
     ProtocolVersion, RpcError, HEADER_MISMATCH, INVALID_PARAMS, UNSUPPORTED_PROTOCOL_VERSION,
 };
 use crate::tool_param_headers::ToolParamHeader;
@@ -18,7 +20,7 @@ use http::{header, HeaderMap, StatusCode};
 use rust_mcp_transport::{MCP_METHOD_HEADER, MCP_NAME_HEADER, MCP_PROTOCOL_VERSION_HEADER};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const PROTOCOL_VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 const CLIENT_CAPABILITIES_KEY: &str = "io.modelcontextprotocol/clientCapabilities";
@@ -47,6 +49,7 @@ impl Default for StatelessHttpConfig {
 pub struct StatelessHttpService {
     server_details: Arc<ServerDetails>,
     config: StatelessHttpConfig,
+    subscription_hub: Option<Arc<SubscriptionHub>>,
 }
 
 impl StatelessHttpService {
@@ -55,12 +58,28 @@ impl StatelessHttpService {
         Self {
             server_details,
             config,
+            subscription_hub: None,
         }
+    }
+
+    /// Enables isolate-local `subscriptions/listen` streams backed by `hub`.
+    pub fn with_subscription_hub(mut self, hub: Arc<SubscriptionHub>) -> Self {
+        self.subscription_hub = Some(hub);
+        self
     }
 
     /// Returns the service configuration.
     pub fn config(&self) -> &StatelessHttpConfig {
         &self.config
+    }
+
+    fn state_with_auth(&self, auth_info: Option<AuthInfo>) -> StatelessServerState {
+        let state =
+            StatelessServerState::new(Arc::clone(&self.server_details)).with_auth_info(auth_info);
+        match &self.subscription_hub {
+            Some(hub) => state.with_subscription_hub(Arc::clone(hub)),
+            None => state,
+        }
     }
 
     /// Handles one HTTP request and returns a stateless response.
@@ -97,6 +116,63 @@ impl StatelessHttpService {
         }
     }
 
+    /// Handles one HTTP request with an owned handler and live SSE streaming
+    /// for requests that opt into notifications or `subscriptions/listen`.
+    pub async fn handle_streaming<H: ServerHandler + 'static>(
+        &self,
+        request: http::Request<Bytes>,
+        handler: H,
+        auth_info: Option<AuthInfo>,
+    ) -> StatelessStreamResponse {
+        if request.method() != http::Method::POST {
+            return StatelessStreamResponse::Response(
+                self.handle(request, &handler, auth_info).await,
+            );
+        }
+
+        let (parts, body) = request.into_parts();
+        let message = match self.prepare_post(&parts.headers, body, &handler) {
+            Ok(message) => message,
+            Err(response) => return StatelessStreamResponse::Response(response),
+        };
+
+        match message {
+            ClientMessage::Request(request) => {
+                let is_listen = request.method() == "subscriptions/listen";
+                let listen = is_listen && self.subscription_hub.is_some();
+                let wants_stream = !is_listen
+                    && match &request {
+                        ClientJsonrpcRequest::Standard(request) => request_wants_streaming(request),
+                        ClientJsonrpcRequest::Custom(_) => false,
+                    };
+
+                if !listen && !wants_stream {
+                    let state = self.state_with_auth(auth_info);
+                    return StatelessStreamResponse::Response(
+                        dispatch_message(&handler, ClientMessage::Request(request), &state).await,
+                    );
+                }
+
+                let state = self.state_with_auth(auth_info);
+                let stream_state = Arc::new(Mutex::new(StreamState::new(listen)));
+                let hub = if listen {
+                    self.subscription_hub.clone()
+                } else {
+                    None
+                };
+                let stream = stream_request(handler, request, state, stream_state, listen, hub);
+                StatelessStreamResponse::Stream {
+                    status: StatusCode::OK,
+                    stream,
+                }
+            }
+            other => {
+                let state = self.state_with_auth(auth_info);
+                StatelessStreamResponse::Response(dispatch_message(&handler, other, &state).await)
+            }
+        }
+    }
+
     async fn handle_post<H: ServerHandler + ?Sized>(
         &self,
         headers: &HeaderMap,
@@ -104,6 +180,20 @@ impl StatelessHttpService {
         handler: &H,
         auth_info: Option<AuthInfo>,
     ) -> StatelessResponse {
+        let message = match self.prepare_post(headers, body, handler) {
+            Ok(message) => message,
+            Err(response) => return response,
+        };
+        let state = self.state_with_auth(auth_info);
+        dispatch_message(handler, message, &state).await
+    }
+
+    fn prepare_post<H: ServerHandler + ?Sized>(
+        &self,
+        headers: &HeaderMap,
+        body: Bytes,
+        handler: &H,
+    ) -> Result<ClientMessage, StatelessResponse> {
         let max_size = self.config.max_request_body_size;
         if let Some(content_length) = headers
             .get(header::CONTENT_LENGTH)
@@ -111,86 +201,95 @@ impl StatelessHttpService {
             .and_then(|value| value.trim().parse::<u64>().ok())
         {
             if content_length > max_size as u64 {
-                return plain_error(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large");
+                return Err(plain_error(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "Request body too large",
+                ));
             }
         }
         if body.len() > max_size {
-            return plain_error(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large");
+            return Err(plain_error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "Request body too large",
+            ));
         }
 
         let payload = match std::str::from_utf8(&body) {
             Ok(payload) => payload,
             Err(_) => {
-                return plain_error(StatusCode::BAD_REQUEST, "Request body must be valid UTF-8");
+                return Err(plain_error(
+                    StatusCode::BAD_REQUEST,
+                    "Request body must be valid UTF-8",
+                ));
             }
         };
 
         if !valid_accept_header(headers, self.config.allow_json_only_accept) {
-            return sdk_error_json(
+            return Err(sdk_error_json(
                 StatusCode::NOT_ACCEPTABLE,
                 SdkError::bad_request()
                     .with_message("Client must accept both application/json and text/event-stream"),
-            );
+            ));
         }
 
         if !acceptable_content_type(headers) {
-            return sdk_error_json(
+            return Err(sdk_error_json(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
                 SdkError::bad_request()
                     .with_message("Unsupported Media Type: Content-Type must be application/json"),
-            );
+            ));
         }
 
         if let Err(parse_error) = validate_mcp_protocol_version_header(headers) {
             let message = format!("Bad Request: {parse_error}");
-            return sdk_error_json(
+            return Err(sdk_error_json(
                 StatusCode::BAD_REQUEST,
                 SdkError::bad_request().with_message(&message),
-            );
+            ));
         }
 
         let parsed = match ParsedJsonRpc::parse(payload) {
             Ok(parsed) => parsed,
-            Err(error) => return parse_error_response(&error),
+            Err(error) => return Err(parse_error_response(&error)),
         };
 
         if !parsed.value().is_object() {
-            return jsonrpc_error_response_with_status(
+            return Err(jsonrpc_error_response_with_status(
                 StatusCode::BAD_REQUEST,
                 RpcError::invalid_request()
                     .with_message("Invalid request: expected a single JSON object"),
                 None,
-            );
+            ));
         }
 
         if let Some((status, error, request_id)) = validate_stateless_request(headers, &parsed) {
-            return sdk_error_envelope(status, error, request_id);
+            return Err(sdk_error_envelope(status, error, request_id));
         }
         if let Some((status, error, request_id)) = validate_standard_headers(headers, &parsed) {
-            return sdk_error_envelope(status, error, request_id);
+            return Err(sdk_error_envelope(status, error, request_id));
         }
         if let Some((status, error, request_id)) =
             validate_custom_headers(headers, &parsed, &|tool_name| {
                 handler.tool_header_annotations(tool_name)
             })
         {
-            return sdk_error_envelope(status, error, request_id);
+            return Err(sdk_error_envelope(status, error, request_id));
         }
 
         let raw_id = parsed.value().get("id").cloned();
-        let message = match parsed.into_message() {
-            Ok(message) => message,
+        match parsed.into_message() {
+            Ok(message) => Ok(message),
             Err(error) => {
                 let mut sdk_error = SdkError::parse_error();
                 sdk_error.message = "Parse Error".to_string();
                 sdk_error.data = Some(serde_json::json!({ "details": error.to_string() }));
-                return sdk_error_envelope(StatusCode::BAD_REQUEST, sdk_error, raw_id);
+                Err(sdk_error_envelope(
+                    StatusCode::BAD_REQUEST,
+                    sdk_error,
+                    raw_id,
+                ))
             }
-        };
-
-        let state =
-            StatelessServerState::new(Arc::clone(&self.server_details)).with_auth_info(auth_info);
-        dispatch_message(handler, message, &state).await
+        }
     }
 }
 
@@ -638,7 +737,7 @@ mod tests {
     use super::*;
     use crate::schema::{
         Implementation, ListToolsResult, ListToolsResultCacheScope, PaginatedRequestParams,
-        ProgressToken, ServerCapabilities,
+        ProgressToken, ResourceUpdatedNotificationParams, ServerCapabilities,
     };
     use crate::RequestContext;
     use http::{Method, Request};
@@ -932,5 +1031,350 @@ mod tests {
         assert!(std::str::from_utf8(&events[1])
             .unwrap()
             .contains("\"resultType\":\"complete\""));
+    }
+
+    fn empty_tools_result() -> ListToolsResult {
+        ListToolsResult {
+            cache_scope: ListToolsResultCacheScope::Private,
+            meta: None,
+            next_cursor: None,
+            result_type: "complete".to_string(),
+            tools: Vec::new(),
+            ttl_ms: 0,
+        }
+    }
+
+    struct StreamingProgressHandler {
+        gate: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait::async_trait]
+    impl ServerHandler for StreamingProgressHandler {
+        async fn handle_list_tools_request(
+            &self,
+            _params: Option<PaginatedRequestParams>,
+            _context: &RequestContext,
+            runtime: Arc<dyn crate::mcp_traits::McpServer>,
+        ) -> std::result::Result<ListToolsResult, RpcError> {
+            let token = Some(ProgressToken::String("p1".to_string()));
+            runtime
+                .report_progress(token.clone(), 0.0, Some(100.0), None)
+                .await
+                .expect("first progress");
+            self.gate.notified().await;
+            runtime
+                .report_progress(token, 100.0, Some(100.0), None)
+                .await
+                .expect("second progress");
+            Ok(empty_tools_result())
+        }
+    }
+
+    struct TriggerHandler;
+
+    #[async_trait::async_trait]
+    impl ServerHandler for TriggerHandler {
+        async fn handle_list_tools_request(
+            &self,
+            _params: Option<PaginatedRequestParams>,
+            _context: &RequestContext,
+            runtime: Arc<dyn crate::mcp_traits::McpServer>,
+        ) -> std::result::Result<ListToolsResult, RpcError> {
+            runtime
+                .notify_tool_list_changed(None)
+                .await
+                .expect("tool change");
+            runtime
+                .notify_prompt_list_changed(None)
+                .await
+                .expect("prompt change");
+            runtime
+                .notify_resource_updated(ResourceUpdatedNotificationParams {
+                    uri: "notes://notes/1".to_string(),
+                    meta: None,
+                })
+                .await
+                .expect("resource update");
+            runtime
+                .notify_resource_updated(ResourceUpdatedNotificationParams {
+                    uri: "other://ignored".to_string(),
+                    meta: None,
+                })
+                .await
+                .expect("unmatched resource update");
+            runtime
+                .notify_custom(crate::schema::schema_utils::CustomNotification {
+                    method: "custom/event".to_string(),
+                    params: None,
+                })
+                .await
+                .expect("custom notification");
+            Ok(empty_tools_result())
+        }
+    }
+
+    #[tokio::test]
+    async fn streaming_handler_emits_progress_before_completion() {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let handler = StreamingProgressHandler {
+            gate: Arc::clone(&gate),
+        };
+        let service = make_service(false, 2 * 1024 * 1024);
+        let body = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "tools/list",
+            "params": {
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                    "progressToken": "p1"
+                }
+            }
+        })
+        .to_string();
+        let response = service
+            .handle_streaming(
+                request(Method::POST, body.as_bytes()).tap_headers(|headers| {
+                    headers.insert("mcp-method", "tools/list".parse().unwrap());
+                }),
+                handler,
+                None,
+            )
+            .await;
+        let StatelessStreamResponse::Stream { status, mut stream } = response else {
+            panic!("expected streaming response");
+        };
+        assert_eq!(status, StatusCode::OK);
+
+        let waker = std::task::Waker::noop();
+        let mut cx = std::task::Context::from_waker(waker);
+        let first = match stream.poll_next_event(&mut cx) {
+            std::task::Poll::Ready(Some(event)) => event,
+            other => panic!("expected first progress event, got {other:?}"),
+        };
+        let first = std::str::from_utf8(&first).expect("utf8");
+        assert!(first.contains("notifications/progress"));
+        assert!(first.contains("\"progress\":0.0"));
+
+        assert!(matches!(
+            stream.poll_next_event(&mut cx),
+            std::task::Poll::Pending
+        ));
+
+        gate.notify_one();
+        let second = match stream.poll_next_event(&mut cx) {
+            std::task::Poll::Ready(Some(event)) => event,
+            other => panic!("expected second progress event, got {other:?}"),
+        };
+        let second = std::str::from_utf8(&second).expect("utf8");
+        assert!(second.contains("\"progress\":100.0"));
+
+        let final_response = match stream.poll_next_event(&mut cx) {
+            std::task::Poll::Ready(Some(event)) => event,
+            other => panic!("expected final response, got {other:?}"),
+        };
+        let final_response = std::str::from_utf8(&final_response).expect("utf8");
+        assert!(final_response.contains("\"resultType\":\"complete\""));
+
+        assert!(matches!(
+            stream.poll_next_event(&mut cx),
+            std::task::Poll::Ready(None)
+        ));
+    }
+
+    #[tokio::test]
+    async fn listen_stream_acknowledges_filters_and_publishes() {
+        let hub = Arc::new(crate::stateless::SubscriptionHub::new());
+        let service = make_service(false, 2 * 1024 * 1024).with_subscription_hub(Arc::clone(&hub));
+        let listen_body = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "subscriptions/listen",
+            "params": {
+                "notifications": {
+                    "toolsListChanged": true,
+                    "resourceSubscriptions": ["notes://notes"]
+                },
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {}
+                }
+            }
+        })
+        .to_string();
+        let response = service
+            .handle_streaming(
+                request(Method::POST, listen_body.as_bytes()).tap_headers(|headers| {
+                    headers.insert("mcp-method", "subscriptions/listen".parse().unwrap());
+                }),
+                PlainHandler,
+                None,
+            )
+            .await;
+        let StatelessStreamResponse::Stream { status, mut stream } = response else {
+            panic!("expected streaming listen response");
+        };
+        assert_eq!(status, StatusCode::OK);
+
+        let waker = std::task::Waker::noop();
+        let mut cx = std::task::Context::from_waker(waker);
+        let ack = match stream.poll_next_event(&mut cx) {
+            std::task::Poll::Ready(Some(event)) => event,
+            other => panic!("expected subscription ack, got {other:?}"),
+        };
+        let ack: Value = serde_json::from_str(
+            std::str::from_utf8(&ack)
+                .expect("utf8")
+                .strip_prefix("data: ")
+                .expect("sse data")
+                .trim(),
+        )
+        .expect("ack JSON");
+        assert_eq!(
+            ack["method"],
+            Value::String("notifications/subscriptions/acknowledged".to_string())
+        );
+        assert_eq!(
+            ack["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+            Value::from(10)
+        );
+        assert_eq!(
+            ack["params"]["notifications"]["toolsListChanged"],
+            Value::Bool(true)
+        );
+        assert_eq!(
+            ack["params"]["notifications"]["resourceSubscriptions"],
+            serde_json::json!(["notes://notes"])
+        );
+        assert_eq!(hub.listener_count(), 1);
+
+        assert!(matches!(
+            stream.poll_next_event(&mut cx),
+            std::task::Poll::Pending
+        ));
+
+        let trigger_body =
+            format!(r#"{{"jsonrpc":"2.0","id":11,"method":"tools/list","params":{{{META}}}}}"#);
+        let trigger_response = service
+            .handle(
+                request(Method::POST, trigger_body.as_bytes()).tap_headers(|headers| {
+                    headers.insert("mcp-method", "tools/list".parse().unwrap());
+                }),
+                &TriggerHandler,
+                None,
+            )
+            .await;
+        assert!(matches!(
+            trigger_response,
+            StatelessResponse::Json {
+                status: StatusCode::OK,
+                ..
+            }
+        ));
+
+        let tool_changed = match stream.poll_next_event(&mut cx) {
+            std::task::Poll::Ready(Some(event)) => event,
+            other => panic!("expected tool list change, got {other:?}"),
+        };
+        let tool_changed: Value = serde_json::from_str(
+            std::str::from_utf8(&tool_changed)
+                .expect("utf8")
+                .strip_prefix("data: ")
+                .expect("sse data")
+                .trim(),
+        )
+        .expect("notification JSON");
+        assert_eq!(
+            tool_changed["method"],
+            Value::String("notifications/tools/list_changed".to_string())
+        );
+        assert_eq!(
+            tool_changed["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+            Value::from(10)
+        );
+
+        let resource_updated = match stream.poll_next_event(&mut cx) {
+            std::task::Poll::Ready(Some(event)) => event,
+            other => panic!("expected resource update, got {other:?}"),
+        };
+        let resource_updated: Value = serde_json::from_str(
+            std::str::from_utf8(&resource_updated)
+                .expect("utf8")
+                .strip_prefix("data: ")
+                .expect("sse data")
+                .trim(),
+        )
+        .expect("notification JSON");
+        assert_eq!(
+            resource_updated["method"],
+            Value::String("notifications/resources/updated".to_string())
+        );
+        assert_eq!(resource_updated["params"]["uri"], "notes://notes/1");
+        assert_eq!(
+            resource_updated["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+            Value::from(10)
+        );
+
+        let custom = match stream.poll_next_event(&mut cx) {
+            std::task::Poll::Ready(Some(event)) => event,
+            other => panic!("expected custom notification, got {other:?}"),
+        };
+        let custom: Value = serde_json::from_str(
+            std::str::from_utf8(&custom)
+                .expect("utf8")
+                .strip_prefix("data: ")
+                .expect("sse data")
+                .trim(),
+        )
+        .expect("notification JSON");
+        assert_eq!(custom["method"], "custom/event");
+        assert_eq!(
+            custom["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+            Value::from(10)
+        );
+
+        // Prompt-list-changed and unrelated resource updates were filtered out.
+        assert!(matches!(
+            stream.poll_next_event(&mut cx),
+            std::task::Poll::Pending
+        ));
+
+        drop(stream);
+        assert_eq!(hub.listener_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn listen_without_hub_is_rejected() {
+        let service = make_service(false, 2 * 1024 * 1024);
+        let listen_body = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "subscriptions/listen",
+            "params": {
+                "notifications": {},
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {}
+                }
+            }
+        })
+        .to_string();
+        let response = service
+            .handle_streaming(
+                request(Method::POST, listen_body.as_bytes()).tap_headers(|headers| {
+                    headers.insert("mcp-method", "subscriptions/listen".parse().unwrap());
+                }),
+                PlainHandler,
+                None,
+            )
+            .await;
+        let StatelessStreamResponse::Response(StatelessResponse::Json { status, body }) = response
+        else {
+            panic!("expected JSON response");
+        };
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let value: Value = serde_json::from_slice(&body).expect("JSON");
+        assert_eq!(value["error"]["code"], -32601);
     }
 }

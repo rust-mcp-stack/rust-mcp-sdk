@@ -1,46 +1,41 @@
 use conformance_server::{server_details, ConformanceHandler};
 use rust_mcp_cloudflare::{
-    DnsRebindingConfig, McpWorker, McpWorkerConfig, WorkerResponse,
+    DnsRebindingConfig, McpWorker, McpWorkerConfig, WorkerStreamingResponse,
 };
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use worker::{event, Context, Env, HttpRequest};
 
-fn worker_server_details() -> rust_mcp_sdk::ServerDetails {
-    let mut details = server_details();
-    if let Some(tools) = details.capabilities.tools.as_mut() {
-        tools.list_changed = Some(false);
-    }
-    if let Some(prompts) = details.capabilities.prompts.as_mut() {
-        prompts.list_changed = Some(false);
-    }
-    if let Some(resources) = details.capabilities.resources.as_mut() {
-        resources.list_changed = Some(false);
-        resources.subscribe = Some(false);
-    }
-    details
-}
+static WORKER: OnceLock<McpWorker> = OnceLock::new();
 
 fn worker_config() -> McpWorkerConfig {
     McpWorkerConfig {
         health_path: Some("/health".to_string()),
         dns_rebinding: Some(DnsRebindingConfig {
             allowed_hosts: vec![
-                "127.0.0.1:8787".to_string(),
-                "localhost:8787".to_string(),
-                "[::1]:8787".to_string(),
+                "127.0.0.1".to_string(),
+                "localhost".to_string(),
+                "[::1]".to_string(),
             ],
             allowed_origins: vec![
-                "http://127.0.0.1:8787".to_string(),
-                "http://localhost:8787".to_string(),
-                "http://[::1]:8787".to_string(),
+                "http://127.0.0.1".to_string(),
+                "http://localhost".to_string(),
+                "http://[::1]".to_string(),
             ],
         }),
+        enable_subscriptions: true,
         ..McpWorkerConfig::default()
     }
 }
 
+fn worker() -> &'static McpWorker {
+    WORKER.get_or_init(|| McpWorker::with_config(Arc::new(server_details()), worker_config()))
+}
+
 #[event(fetch)]
-pub async fn fetch(req: HttpRequest, _env: Env, _ctx: Context) -> worker::Result<WorkerResponse> {
-    let worker = McpWorker::with_config(Arc::new(worker_server_details()), worker_config());
-    Ok(worker.handle(req, &ConformanceHandler).await)
+pub async fn fetch(
+    req: HttpRequest,
+    _env: Env,
+    _ctx: Context,
+) -> worker::Result<WorkerStreamingResponse> {
+    Ok(worker().handle_streaming(req, ConformanceHandler).await)
 }

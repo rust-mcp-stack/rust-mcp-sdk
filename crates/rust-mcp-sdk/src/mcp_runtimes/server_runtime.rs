@@ -541,20 +541,6 @@ impl ServerRuntime {
             .is_some()
     }
 
-    #[allow(dead_code)]
-    pub(crate) async fn consume_payload_string(&self, payload: &str) -> SdkResult<()> {
-        let transport_map = self.transport_map.read().await;
-
-        let transport = transport_map.as_ref().ok_or(
-            RpcError::internal_error()
-                .with_message("stream id does not exists or is closed!".to_string()),
-        )?;
-
-        transport.consume_string_payload(payload).await?;
-
-        Ok(())
-    }
-
     pub(crate) async fn handle_message(
         self: &Arc<Self>,
         message: ClientMessage,
@@ -763,7 +749,7 @@ impl ServerRuntime {
         >,
         stream_id: &str,
         ping_interval: Duration,
-        payload: Option<String>,
+        parsed_payload: Option<ClientMessage>,
         keep_open: bool,
     ) -> SdkResult<()> {
         let mut stream = transport.start().await?;
@@ -785,22 +771,20 @@ impl ServerRuntime {
             handle: abort_alive_task,
         };
 
-        // in case there is a payload, we consume it by transport to get processed
-        // payload would be message payload coming from the client
-        if let Some(payload) = payload {
-            if let Err(err) = transport.consume_string_payload(&payload).await {
-                let _ = self.remove_transport(stream_id, &transport).await;
-                self.end_notification_stream_if_matches(&transport).await;
-                return Err(err.into());
-            }
-        }
-
         // Create a channel to collect results from spawned tasks
         let (tx, mut rx) = mpsc::channel(TASK_CHANNEL_CAPACITY);
+        let mut initial_message = parsed_payload.map(ClientMessages::Single);
 
         loop {
+            let next_message = async {
+                if let Some(message) = initial_message.take() {
+                    Some(message)
+                } else {
+                    stream.next().await
+                }
+            };
             tokio::select! {
-                Some(mcp_messages) = stream.next() =>{
+                Some(mcp_messages) = next_message =>{
 
                     match mcp_messages {
                         ClientMessages::Single(client_message) => {

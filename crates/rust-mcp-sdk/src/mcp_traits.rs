@@ -49,7 +49,7 @@ pub use mcp_handler::*;
 pub use mcp_http_server::*;
 #[cfg(any(feature = "server", feature = "server-stateless"))]
 pub(crate) use mcp_server::is_subscription_scoped;
-#[cfg(feature = "server-http")]
+#[cfg(any(feature = "server", feature = "server-stateless"))]
 pub(crate) use mcp_server::notification_matches_filter;
 #[cfg(any(feature = "server", feature = "server-stateless"))]
 pub use mcp_server::*;

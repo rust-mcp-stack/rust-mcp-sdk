@@ -69,7 +69,6 @@ version = "0.0.0"
 dependencies = [
  "conformance-server",
  "rust-mcp-cloudflare",
- "rust-mcp-sdk",
  "wasm-bindgen",
  "worker",
 ]

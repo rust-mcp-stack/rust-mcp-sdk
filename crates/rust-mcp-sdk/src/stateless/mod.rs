@@ -23,7 +23,12 @@ use std::time::Duration;
 use tokio::sync::{RwLock, RwLockReadGuard};
 
 pub mod http;
+pub mod hub;
+pub mod stream;
 pub use http::{StatelessHttpConfig, StatelessHttpService};
+pub use hub::SubscriptionHub;
+use stream::{close_stream, push_event, LocalBoxFuture, StreamState};
+pub use stream::{StatelessEventStream, StatelessStreamResponse};
 
 /// Result of processing one stateless request or notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +51,7 @@ pub enum StatelessResponse {
 pub struct StatelessServerState {
     server_details: Arc<ServerDetails>,
     auth_info: Option<AuthInfo>,
+    subscription_hub: Option<Arc<SubscriptionHub>>,
     #[cfg(feature = "server-http")]
     message_observer: Option<Arc<dyn crate::McpObserver<ClientMessage, ServerMessage>>>,
 }
@@ -56,6 +62,7 @@ impl StatelessServerState {
         Self {
             server_details,
             auth_info: None,
+            subscription_hub: None,
             #[cfg(feature = "server-http")]
             message_observer: None,
         }
@@ -64,6 +71,12 @@ impl StatelessServerState {
     /// Sets the validated authentication info exposed to the handler.
     pub fn with_auth_info(mut self, auth_info: Option<AuthInfo>) -> Self {
         self.auth_info = auth_info;
+        self
+    }
+
+    /// Enables isolate-local subscriptions/listen streams backed by `hub`.
+    pub fn with_subscription_hub(mut self, hub: Arc<SubscriptionHub>) -> Self {
+        self.subscription_hub = Some(hub);
         self
     }
 
@@ -85,6 +98,10 @@ pub struct InlineMcpServer {
     subscriptions: Mutex<Option<SubscriptionFilter>>,
     notifications: Mutex<Vec<Bytes>>,
     active_log_level: Mutex<Option<LoggingLevel>>,
+    subscription_hub: Option<Arc<SubscriptionHub>>,
+    stream_state: Option<Arc<Mutex<StreamState>>>,
+    is_listen_stream: bool,
+    listen_request_id: Option<RequestId>,
     #[cfg(feature = "server-http")]
     message_observer: Option<Arc<dyn crate::McpObserver<ClientMessage, ServerMessage>>>,
 }
@@ -98,6 +115,31 @@ impl InlineMcpServer {
             subscriptions: Mutex::new(None),
             notifications: Mutex::new(Vec::new()),
             active_log_level: Mutex::new(None),
+            subscription_hub: state.subscription_hub,
+            stream_state: None,
+            is_listen_stream: false,
+            listen_request_id: None,
+            #[cfg(feature = "server-http")]
+            message_observer: state.message_observer,
+        }
+    }
+
+    fn new_streaming(
+        state: StatelessServerState,
+        stream_state: Arc<Mutex<StreamState>>,
+        listen_request_id: Option<RequestId>,
+        is_listen_stream: bool,
+    ) -> Self {
+        Self {
+            server_details: state.server_details,
+            auth_info: RwLock::new(state.auth_info),
+            subscriptions: Mutex::new(None),
+            notifications: Mutex::new(Vec::new()),
+            active_log_level: Mutex::new(None),
+            subscription_hub: state.subscription_hub,
+            stream_state: Some(stream_state),
+            is_listen_stream,
+            listen_request_id,
             #[cfg(feature = "server-http")]
             message_observer: state.message_observer,
         }
@@ -180,6 +222,21 @@ impl McpServer for InlineMcpServer {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = level;
     }
 
+    fn register_notification_transport(&self) {
+        if !self.is_listen_stream {
+            return;
+        }
+        let (Some(hub), Some(stream), Some(listen_request_id), Some(filter)) = (
+            self.subscription_hub.as_ref(),
+            self.stream_state.as_ref(),
+            self.listen_request_id.as_ref(),
+            self.subscription_filter(),
+        ) else {
+            return;
+        };
+        hub.subscribe(listen_request_id.clone(), filter, Arc::clone(stream));
+    }
+
     async fn send(
         &self,
         message: MessageFromServer,
@@ -200,7 +257,13 @@ impl McpServer for InlineMcpServer {
         {
             return Ok(None);
         }
-        if is_subscription_scoped(&notification) || !self.is_subscribed_to(&notification) {
+        if !self.is_subscribed_to(&notification) {
+            return Ok(None);
+        }
+        if is_subscription_scoped(&notification) && !self.is_listen_stream {
+            if let Some(hub) = self.subscription_hub.as_ref() {
+                hub.publish(notification);
+            }
             return Ok(None);
         }
 
@@ -215,10 +278,14 @@ impl McpServer for InlineMcpServer {
         let bytes = serde_json::to_vec(&message).map_err(|error| McpSdkError::Internal {
             description: format!("failed to serialize server notification: {error}"),
         })?;
-        self.notifications
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(Bytes::from(bytes));
+        if let Some(stream_state) = self.stream_state.as_ref() {
+            push_event(stream_state, &bytes);
+        } else {
+            self.notifications
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(Bytes::from(bytes));
+        }
         Ok(None)
     }
 }
@@ -270,6 +337,78 @@ pub async fn dispatch_message<H: ServerHandler + ?Sized>(
 ) -> StatelessResponse {
     let adapter = StatelessServerHandlerAdapter { handler };
     dispatch_mcp_server_message(&adapter, message, state).await
+}
+
+/// Returns true when `message` is a `subscriptions/listen` request.
+#[cfg(feature = "server-http")]
+pub(crate) fn is_listen_message(message: &ClientMessage) -> bool {
+    matches!(
+        message,
+        ClientMessage::Request(request) if request.method() == "subscriptions/listen"
+    )
+}
+
+/// Returns true when the request opted into out-of-band notifications.
+pub(crate) fn request_wants_streaming(request: &ClientRequest) -> bool {
+    let meta = request_meta(request);
+    #[allow(deprecated)]
+    {
+        meta.progress_token.is_some() || meta.log_level.is_some()
+    }
+}
+
+/// Starts an owned handler request that produces a live SSE event stream.
+pub(crate) fn stream_request<H: ServerHandler + 'static>(
+    handler: H,
+    request: ClientJsonrpcRequest,
+    state: StatelessServerState,
+    stream_state: Arc<Mutex<StreamState>>,
+    is_listen: bool,
+    hub: Option<Arc<SubscriptionHub>>,
+) -> StatelessEventStream {
+    let request_id = request.request_id().clone();
+    let listen_request_id = is_listen.then(|| request_id.clone());
+    let inline = Arc::new(InlineMcpServer::new_streaming(
+        state,
+        Arc::clone(&stream_state),
+        listen_request_id,
+        is_listen,
+    ));
+    let runtime: Arc<dyn McpServer> = inline.clone();
+    let allow_subscriptions = is_listen && hub.is_some();
+    let future_stream_state = Arc::clone(&stream_state);
+
+    let future: LocalBoxFuture = Box::pin(async move {
+        let result = dispatch_request(&handler, request, runtime, allow_subscriptions).await;
+        if is_listen {
+            match result {
+                Ok(_) if inline.subscription_filter().is_some() => {
+                    // Keep the listen stream open for notifications; its result
+                    // is only sent when the stream is torn down gracefully.
+                    return;
+                }
+                Ok(result) => {
+                    let body = serialize_success_body(result, request_id);
+                    push_event(&future_stream_state, &body);
+                    close_stream(&future_stream_state);
+                }
+                Err(error) => {
+                    let body = serialize_error_body(error, Some(request_id));
+                    push_event(&future_stream_state, &body);
+                    close_stream(&future_stream_state);
+                }
+            }
+            return;
+        }
+        let body = match result {
+            Ok(result) => serialize_success_body(result, request_id),
+            Err(error) => serialize_error_body(error, Some(request_id)),
+        };
+        push_event(&future_stream_state, &body);
+        close_stream(&future_stream_state);
+    });
+
+    StatelessEventStream::new(stream_state, future, if is_listen { hub } else { None })
 }
 
 /// Dispatches a parsed message using the internal [`McpServerHandler`] wrapper.
@@ -382,6 +521,26 @@ fn serialize_error(
     }
 }
 
+fn serialize_success_body(result: ServerResult, request_id: RequestId) -> Bytes {
+    let response = ServerJsonrpcResponse::new(request_id, result);
+    match serde_json::to_vec(&response) {
+        Ok(bytes) => Bytes::from(bytes),
+        Err(error) => serialize_error_body(
+            RpcError::internal_error()
+                .with_message(format!("Failed to serialize response: {error}")),
+            Some(response.id),
+        ),
+    }
+}
+
+fn serialize_error_body(error: RpcError, request_id: Option<RequestId>) -> Bytes {
+    serialize_error(error, request_id).unwrap_or_else(|_| {
+        Bytes::from_static(
+            br#"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"Failed to serialize error response"}}"#,
+        )
+    })
+}
+
 fn finalize_response(
     status: StatusCode,
     body: Bytes,
@@ -399,7 +558,7 @@ fn finalize_response(
     StatelessResponse::Sse { status, events }
 }
 
-fn frame_sse_event(payload: &[u8]) -> Bytes {
+pub(crate) fn frame_sse_event(payload: &[u8]) -> Bytes {
     let mut event = BytesMut::with_capacity(8 + payload.len() + 2);
     event.extend_from_slice(b"data: ");
     event.extend_from_slice(payload);
