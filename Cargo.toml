@@ -12,6 +12,7 @@ members = [
     "crates/rust-mcp-poem",
     "crates/conformance-server",
     "crates/conformance-client",
+    "crates/rust-mcp-cloudflare",
 ]
 
 [workspace.package]

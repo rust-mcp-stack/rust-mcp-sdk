@@ -79,7 +79,7 @@ default = [
 
 # Core roles
 server = ["sha2", "hmac"]
-# Runtime-free server core (handler traits, request state); no Tokio runtime or IO.
+# Runtime-free server core (handlers, dispatch, HTTP service); no Tokio runtime or IO.
 # Pair with `macros` when using `mcp_tool`/`mcp_resource`/`mcp_prompt` macros.
 server-stateless = ["sha2", "hmac"]
 client = []

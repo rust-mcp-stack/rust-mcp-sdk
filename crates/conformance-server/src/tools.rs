@@ -13,6 +13,14 @@ const IMAGE_BASE64: &str =
 
 const AUDIO_BASE64: &str = "UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=";
 
+#[cfg(feature = "native")]
+async fn notify_pause() {
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+}
+
+#[cfg(not(feature = "native"))]
+async fn notify_pause() {}
+
 // ---------------
 // 1. test_simple_text
 // ---------------
@@ -202,14 +210,14 @@ impl TestToolWithLogging {
             .await
             .map_err(|e| CallToolError::from_message(format!("{e}")))?;
 
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        notify_pause().await;
 
         runtime
             .log_info("Tool processing data".into())
             .await
             .map_err(|e| CallToolError::from_message(format!("{e}")))?;
 
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        notify_pause().await;
 
         runtime
             .log_info("Tool execution completed".into())
@@ -252,14 +260,14 @@ impl TestToolWithProgress {
             .await
             .map_err(|e| CallToolError::from_message(format!("{e}")))?;
 
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        notify_pause().await;
 
         runtime
             .report_progress(token.clone(), 50.0, Some(100.0), None)
             .await
             .map_err(|e| CallToolError::from_message(format!("{e}")))?;
 
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        notify_pause().await;
 
         runtime
             .report_progress(token, 100.0, Some(100.0), None)
@@ -532,12 +540,12 @@ impl TestLoggingTool {
             .log_debug("Tool execution started".into())
             .await
             .map_err(|e| CallToolError::from_message(format!("{e}")))?;
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        notify_pause().await;
         runtime
             .log_info("Tool processing data".into())
             .await
             .map_err(|e| CallToolError::from_message(format!("{e}")))?;
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        notify_pause().await;
         runtime
             .log_warn("Tool execution completed".into())
             .await

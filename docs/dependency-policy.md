@@ -37,6 +37,7 @@ Versioning follows [Cargo SemVer](https://doc.rust-lang.org/cargo/reference/semv
 | `rust-mcp-macros` | Own version |
 | `rust-mcp-extra` | Own version |
 | `rust-mcp-axum` | Own version |
+| `rust-mcp-cloudflare` | Own version |
 | `rust-mcp-actix` | Own version |
 | `rust-mcp-warp` | Own version |
 | `rust-mcp-rocket` | Own version |

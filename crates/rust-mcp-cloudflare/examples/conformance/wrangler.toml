@@ -1,0 +1,8 @@
+name = "cloudflare-conformance-server"
+main = "src/worker.js"
+compatibility_date = "2026-12-26"
+
+[[rules]]
+type = "CompiledWasm"
+globs = ["**/*.wasm"]
+fallthrough = true

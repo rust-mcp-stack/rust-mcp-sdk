@@ -5,7 +5,8 @@ use crate::auth::AuthInfo;
 use crate::error::SdkResult;
 use crate::mcp_traits::ServerDetails;
 use crate::mcp_traits::{
-    McpObserver, McpServer, McpServerHandler, RequestIdGen, RequestIdGenNumeric,
+    is_subscription_scoped, McpObserver, McpServer, McpServerHandler, RequestIdGen,
+    RequestIdGenNumeric,
 };
 #[cfg(feature = "server-http")]
 use crate::schema::schema_utils::SdkError;
@@ -528,30 +529,6 @@ impl ServerRuntime {
         }
         self.stream_state.touch();
         Ok(())
-    }
-}
-
-/// Whether a notification is meaningful only within a subscription
-/// relationship (`subscriptions/listen`), as opposed to being tied to an
-/// in-flight request.
-///
-/// - **Subscription-scoped**: resource list/updates, tool/prompt list
-///   changes, the `subscriptions/acknowledged` handshake, and custom
-///   notifications (conservatively treated as subscription traffic so they
-///   are never leaked to clients that did not ask for them).
-/// - **Request-scoped** (returns `false`): progress, log messages and
-///   cancellation, which the client requests per request via `_meta`.
-fn is_subscription_scoped(notification: &NotificationFromServer) -> bool {
-    match notification {
-        NotificationFromServer::ResourceUpdatedNotification(_)
-        | NotificationFromServer::ResourceListChangedNotification(_)
-        | NotificationFromServer::PromptListChangedNotification(_)
-        | NotificationFromServer::ToolListChangedNotification(_)
-        | NotificationFromServer::SubscriptionsAcknowledgedNotification(_)
-        | NotificationFromServer::CustomNotification(_) => true,
-        NotificationFromServer::ProgressNotification(_)
-        | NotificationFromServer::LoggingMessageNotification(_)
-        | NotificationFromServer::CancelledNotification(_) => false,
     }
 }
 

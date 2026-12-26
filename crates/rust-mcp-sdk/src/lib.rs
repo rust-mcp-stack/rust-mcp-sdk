@@ -7,6 +7,8 @@ pub mod mcp_http;
 mod mcp_macros;
 mod mcp_runtimes;
 mod mcp_traits;
+#[cfg(any(feature = "server", feature = "server-stateless"))]
+pub mod stateless;
 mod utils;
 
 #[cfg(feature = "client")]

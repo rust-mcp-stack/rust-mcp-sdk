@@ -70,6 +70,8 @@ cargo check -p rust-mcp-actix --no-default-features
 cargo check -p rust-mcp-warp --no-default-features
 cargo check -p rust-mcp-rocket --no-default-features
 cargo check -p rust-mcp-poem --no-default-features
+cargo check -p rust-mcp-cloudflare --no-default-features
+cargo check -p conformance-server --no-default-features
 cargo check -p rust-mcp-axum --no-default-features --features "server-sse,server-auth"
 cargo check -p rust-mcp-actix --no-default-features --features "server-sse,server-auth"
 cargo check -p rust-mcp-warp --no-default-features --features "server,server-sse,server-auth"

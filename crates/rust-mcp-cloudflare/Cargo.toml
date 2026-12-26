@@ -1,0 +1,27 @@
+[package]
+name = "rust-mcp-cloudflare"
+version = "0.1.0"
+authors = ["Ali Hashemi"]
+categories = ["web-programming", "asynchronous", "network-programming"]
+description = "Cloudflare Workers adapter for runtime-free stateless MCP servers"
+repository = "https://github.com/rust-mcp-stack/rust-mcp-sdk"
+documentation = "https://docs.rs/rust-mcp-cloudflare"
+keywords = ["rust-mcp-stack", "model", "context", "protocol", "cloudflare", "workers"]
+license = "MIT"
+edition = "2021"
+rust-version = { workspace = true }
+
+[dependencies]
+rust-mcp-sdk = { workspace = true, default-features = false, features = ["macros", "server-stateless"] }
+worker = { version = "=0.8.6", features = ["http"] }
+# Pin the companion crates: 0.8.7+ requires Rust 1.91 (workspace MSRV is 1.89).
+worker-sys = "=0.8.6"
+worker-macros = "=0.8.6"
+bytes = { workspace = true }
+http = { workspace = true }
+http-body = { workspace = true }
+http-body-util = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
