@@ -6,7 +6,7 @@ description = "{{description}}"
 
 [dependencies]
 rust-mcp-sdk = "2.0.0"
-rust-mcp-warp = "0.1.0"
+rust-mcp-warp = "0.2.0"
 warp = "0.4"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 async-trait = "0.1"

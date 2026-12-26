@@ -193,7 +193,7 @@
     {
       "id": "http-warp",
       "title": "Streamable HTTP MCP server (Warp)",
-      "summary": "Turnkey rust-mcp-warp 0.1 server exposing POST /mcp, health endpoint, tracing, and a typed tool.",
+      "summary": "Turnkey rust-mcp-warp 0.2 server exposing POST /mcp, health endpoint, tracing, and a typed tool.",
       "sdk_version": "2.x",
       "transport": "http",
       "auth": "none",
@@ -225,7 +225,7 @@
     {
       "id": "http-rocket",
       "title": "Streamable HTTP MCP server (Rocket)",
-      "summary": "Turnkey rust-mcp-rocket 0.1 server exposing POST /mcp, health endpoint, tracing, and a typed tool.",
+      "summary": "Turnkey rust-mcp-rocket 0.2 server exposing POST /mcp, health endpoint, tracing, and a typed tool.",
       "sdk_version": "2.x",
       "transport": "http",
       "auth": "none",
@@ -257,7 +257,7 @@
     {
       "id": "http-poem",
       "title": "Streamable HTTP MCP server (Poem)",
-      "summary": "Turnkey rust-mcp-poem 0.1 server exposing POST /mcp, health endpoint, tracing, and a typed tool.",
+      "summary": "Turnkey rust-mcp-poem 0.2 server exposing POST /mcp, health endpoint, tracing, and a typed tool.",
       "sdk_version": "2.x",
       "transport": "http",
       "auth": "none",
