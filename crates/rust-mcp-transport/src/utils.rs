@@ -36,7 +36,9 @@ mod time_utils;
 #[cfg(feature = "sse-client")]
 mod writable_channel;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::error::{TransportError, TransportResult};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::schema::schema_utils::SdkError;
 pub(crate) use cancellation_token::*;
 
@@ -77,10 +79,12 @@ pub(crate) use streamable_http_stream::*;
 // Re-exported for upcoming request-signing work; currently unused within the crate.
 #[allow(unused_imports)]
 pub use time_utils::*;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::time::{timeout, Duration};
 #[cfg(feature = "sse-client")]
 pub(crate) use writable_channel::*;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub async fn await_timeout<F, T, E>(operation: F, timeout_duration: Duration) -> TransportResult<T>
 where
     F: std::future::Future<Output = Result<T, E>>, // The operation returns a Result

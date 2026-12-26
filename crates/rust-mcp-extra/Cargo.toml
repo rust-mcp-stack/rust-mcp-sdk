@@ -38,7 +38,7 @@ tracing = { workspace = true }
 [dev-dependencies]
 rust-mcp-axum = { workspace = true, features = ["sse", "auth"] }
 oauth2-test-server = "0.2"
-tokio={ workspace = true}
+tokio = { workspace = true, features = ["full"] }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 
 

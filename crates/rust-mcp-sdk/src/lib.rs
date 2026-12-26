@@ -43,7 +43,7 @@ pub mod mcp_client {
     pub use super::utils::ensure_server_protocol_compatibility;
 }
 
-#[cfg(feature = "server")]
+#[cfg(any(feature = "server", feature = "server-stateless"))]
 pub mod mcp_server {
     //! Includes the runtimes and traits required to create a type-safe MCP server.
     //!
@@ -70,8 +70,11 @@ pub mod mcp_server {
     pub use super::mcp_handlers::mcp_server_handler::ServerHandler;
     pub use super::mcp_handlers::mcp_server_handler_core::ServerHandlerCore;
 
+    #[cfg(feature = "server")]
     pub use super::mcp_runtimes::server_runtime::mcp_server_runtime as server_runtime;
+    #[cfg(feature = "server")]
     pub use super::mcp_runtimes::server_runtime::mcp_server_runtime_core as server_runtime_core;
+    #[cfg(feature = "server")]
     pub use super::mcp_runtimes::server_runtime::{McpServerOptions, ServerRuntime};
 
     pub use super::utils::enforce_compatible_protocol_version;
@@ -79,7 +82,9 @@ pub mod mcp_server {
     pub use super::utils::join_url;
 
     pub use super::mcp_handlers::request_state_codec::RequestStateCodec;
-    pub use super::mcp_traits::{McpServerHandler, ToMcpServerHandler, ToMcpServerHandlerCore};
+    pub use super::mcp_traits::McpServerHandler;
+    #[cfg(feature = "server")]
+    pub use super::mcp_traits::{ToMcpServerHandler, ToMcpServerHandlerCore};
 }
 
 pub mod auth;

@@ -21,7 +21,7 @@ tracing = { workspace = true }
 http = { workspace = true }
 bytes = { workspace = true }
 http-body-util = { workspace = true }
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["full"] }
 serde_json = { workspace = true }
 rustls = { version = "0.23", optional = true, default-features = false, features = ["std", "aws_lc_rs"] }
 

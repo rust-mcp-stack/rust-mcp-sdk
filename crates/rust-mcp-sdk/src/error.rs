@@ -3,6 +3,7 @@ use crate::auth::AuthenticationError;
 use crate::schema::{ParseProtocolVersionError, RpcError};
 use rust_mcp_transport::error::TransportError;
 use thiserror::Error;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::task::JoinError;
 
 pub type SdkResult<T> = core::result::Result<T, McpSdkError>;
@@ -18,6 +19,7 @@ pub enum McpSdkError {
     #[error("{0}")]
     RpcError(#[from] RpcError),
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[error("{0}")]
     Join(#[from] JoinError),
 

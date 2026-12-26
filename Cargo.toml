@@ -28,8 +28,8 @@ rust-mcp-axum = { version = "2.2.0", path = "crates/rust-mcp-axum", default-feat
 # External crates
 rust-mcp-schema = { version = "2.1.0", default-features = false }
 
-futures = { version = "0.3" }
-tokio = { version = "1.4", features = ["full"] }
+futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+tokio = { version = "1.4", default-features = false }
 serde = { version = "1.0", features = ["derive", "serde_derive"] }
 serde_json = { version = "1.0" }
 async-trait = { version = "0.1" }
@@ -37,6 +37,7 @@ strum = { version = "0.27", features = ["derive"] }
 thiserror = { version = "2.0" }
 tokio-stream = { version = "0.1" }
 uuid = { version = "1" }
+web-time = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = [
     "env-filter",

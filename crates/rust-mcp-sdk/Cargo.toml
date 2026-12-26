@@ -17,14 +17,12 @@ rust-mcp-schema = { workspace = true, default-features = false }
 rust-mcp-transport = { workspace = true, default-features = false }
 rust-mcp-macros = { workspace = true, optional = true, default-features = false }
 
-tokio.workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }
 async-trait = { workspace = true }
-futures = { workspace = true }
 thiserror = { workspace = true }
+web-time = { workspace = true }
 
-uuid = { workspace = true, features = ["v4"] }
 tokio-stream = { workspace = true, optional = true }
 tracing.workspace = true
 base64.workspace = true
@@ -45,6 +43,14 @@ reqwest = { workspace = true, default-features = false, features = [
     "cookies",
     "multipart",
 ], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { workspace = true, features = ["full"] }
+futures = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
 wiremock = "0.6"
@@ -73,6 +79,9 @@ default = [
 
 # Core roles
 server = ["sha2", "hmac"]
+# Runtime-free server core (handler traits, request state); no Tokio runtime or IO.
+# Pair with `macros` when using `mcp_tool`/`mcp_resource`/`mcp_prompt` macros.
+server-stateless = ["sha2", "hmac"]
 client = []
 macros = ["rust-mcp-macros/sdk"]
 

@@ -9,7 +9,9 @@ mod client_streamable_http;
 mod constants;
 pub mod error;
 pub mod http_client;
+#[cfg(not(target_arch = "wasm32"))]
 mod mcp_stream;
+#[cfg(not(target_arch = "wasm32"))]
 mod message_dispatcher;
 #[cfg(feature = "__reqwest")]
 mod reqwest_client;
@@ -18,6 +20,7 @@ mod schema;
 mod sse;
 #[cfg(feature = "stdio")]
 mod stdio;
+#[cfg(not(target_arch = "wasm32"))]
 mod transport;
 mod utils;
 
@@ -27,6 +30,7 @@ pub use client_sse::*;
 pub use client_streamable_http::*;
 pub use constants::*;
 pub use http_client::*;
+#[cfg(not(target_arch = "wasm32"))]
 pub use message_dispatcher::*;
 #[cfg(feature = "__reqwest")]
 pub use reqwest_client::ReqwestHttpClient;
@@ -34,6 +38,7 @@ pub use reqwest_client::ReqwestHttpClient;
 pub use sse::*;
 #[cfg(feature = "stdio")]
 pub use stdio::*;
+#[cfg(not(target_arch = "wasm32"))]
 pub use transport::*;
 
 #[cfg(any(

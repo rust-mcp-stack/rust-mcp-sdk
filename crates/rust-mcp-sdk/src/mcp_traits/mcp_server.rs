@@ -44,8 +44,9 @@ pub(crate) fn notification_matches_filter(
     }
 }
 
-#[async_trait]
-pub trait McpServer: Sync + Send {
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+pub trait McpServer: super::MaybeSendSync {
     async fn start(self: Arc<Self>) -> SdkResult<()>;
 
     async fn auth_info(&self) -> RwLockReadGuard<'_, Option<AuthInfo>>;
