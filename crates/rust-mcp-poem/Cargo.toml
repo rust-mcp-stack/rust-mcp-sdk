@@ -1,6 +1,6 @@
 [package]
 name = "rust-mcp-poem"
-version = "0.2.0"
+version = "0.3.0"
 authors = ["Ali Hashemi"]
 categories = ["web-programming", "asynchronous", "network-programming"]
 description = "Poem integration for building MCP servers with rust-mcp-sdk"
