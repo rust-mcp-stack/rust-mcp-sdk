@@ -6,7 +6,7 @@ categories = ["web-programming", "asynchronous", "network-programming"]
 description = "Cloudflare Workers adapter for runtime-free stateless MCP servers"
 repository = "https://github.com/rust-mcp-stack/rust-mcp-sdk"
 documentation = "https://docs.rs/rust-mcp-cloudflare"
-keywords = ["rust-mcp-stack", "model", "context", "protocol", "cloudflare", "workers"]
+keywords = ["rust-mcp-stack", "MCP", "mcp-server", "cloudflare", "workers"]
 license = "MIT"
 edition = "2021"
 rust-version = { workspace = true }
