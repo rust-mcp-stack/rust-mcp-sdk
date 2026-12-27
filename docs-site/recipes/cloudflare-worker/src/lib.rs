@@ -1,0 +1,114 @@
+use async_trait::async_trait;
+use rust_mcp_cloudflare::{McpWorker, McpWorkerConfig, WorkerStreamingResponse};
+use rust_mcp_sdk::{
+    macros::{mcp_tool, JsonSchema},
+    mcp_server::ServerHandler,
+    schema::{
+        schema_utils::CallToolError, CallToolRequestParams, CallToolResult, Implementation,
+        ListToolsResult, ListToolsResultCacheScope, PaginatedRequestParams, RpcError,
+        ServerCapabilities, ServerCapabilitiesTools, ServerResult, TextContent,
+    },
+    McpServer, RequestContext, ServerDetails,
+};
+use std::sync::{Arc, OnceLock};
+use worker::{event, Context, Env, HttpRequest};
+
+#[mcp_tool(name = "say_hello", description = "Say hello to a person")]
+#[derive(Debug, serde::Deserialize, serde::Serialize, JsonSchema)]
+struct SayHelloTool {
+    name: String,
+}
+
+impl SayHelloTool {
+    fn call_tool(&self) -> Result<CallToolResult, CallToolError> {
+        Ok(CallToolResult::text_content(vec![TextContent::new(
+            format!("Hello, {}!", self.name),
+            None,
+            None,
+        )]))
+    }
+}
+
+struct HelloHandler;
+
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+impl ServerHandler for HelloHandler {
+    async fn handle_list_tools_request(
+        &self,
+        _params: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ListToolsResult, RpcError> {
+        Ok(ListToolsResult {
+            cache_scope: ListToolsResultCacheScope::Private,
+            meta: None,
+            next_cursor: None,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+            tools: vec![SayHelloTool::tool()],
+        })
+    }
+
+    async fn handle_call_tool_request(
+        &self,
+        params: CallToolRequestParams,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ServerResult, CallToolError> {
+        if params.name != "say_hello" {
+            return Err(CallToolError::unknown_tool(params.name));
+        }
+        let name = params
+            .arguments
+            .as_ref()
+            .and_then(|args| args.get("name"))
+            .and_then(|value| value.as_str())
+            .ok_or_else(|| {
+                CallToolError::from_message("Missing string argument: name".to_string())
+            })?
+            .to_string();
+        Ok(SayHelloTool { name }.call_tool()?.into())
+    }
+}
+
+fn server_details() -> ServerDetails {
+    ServerDetails {
+        server_info: Implementation {
+            name: "{{project_name}}".to_string(),
+            version: "0.1.0".to_string(),
+            ..Implementation::default()
+        },
+        capabilities: ServerCapabilities {
+            tools: Some(ServerCapabilitiesTools {
+                list_changed: Some(false),
+            }),
+            ..ServerCapabilities::default()
+        },
+        instructions: Some("Minimal MCP server running on Cloudflare Workers.".to_string()),
+        meta: None,
+    }
+}
+
+static WORKER: OnceLock<McpWorker> = OnceLock::new();
+
+fn worker() -> &'static McpWorker {
+    WORKER.get_or_init(|| {
+        McpWorker::with_config(
+            Arc::new(server_details()),
+            McpWorkerConfig {
+                health_path: Some("/health".to_string()),
+                ..McpWorkerConfig::default()
+            },
+        )
+    })
+}
+
+#[event(fetch)]
+pub async fn fetch(
+    req: HttpRequest,
+    _env: Env,
+    _ctx: Context,
+) -> worker::Result<WorkerStreamingResponse> {
+    Ok(worker().handle_streaming(req, HelloHandler).await)
+}

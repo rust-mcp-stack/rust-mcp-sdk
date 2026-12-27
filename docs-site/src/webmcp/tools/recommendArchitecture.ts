@@ -34,6 +34,10 @@ export async function recommendArchitecture(args: Record<string, unknown>, ctx: 
     architecture = 'Register browser tools with WebMCP JS and call a same-origin Streamable HTTP /mcp endpoint via fetch.';
     reasoning.push('Browser/WebMCP tools should be plain browser JS with same-origin HTTP calls; no WASM required.');
     reasoning.push('Back the bridge with http-axum (or your existing MCP endpoint).');
+  } else if (/cloudflare|\bworkers?\b|\bedge\b|serverless|\bwasm\b/.test(lower)) {
+    recipe = 'cloudflare-worker';
+    architecture = 'Runtime-free MCP server on Cloudflare Workers using rust-mcp-cloudflare, cf, and Vite.';
+    reasoning.push('Cloudflare Workers run the stateless server as wasm without a Tokio runtime or a long-lived process.');
   } else if (runsLocally || /\bstdio\b|local|cli|desktop|file|filesystem/.test(lower)) {
     recipe = 'stdio-server';
     architecture = 'Stateless stdio MCP server with typed tools, tool_box! dispatch, and ServerHandler.';
@@ -63,6 +67,7 @@ export async function recommendArchitecture(args: Record<string, unknown>, ctx: 
       docs_links: [
         `${ctx.baseUrl}docs/http-backends/axum`,
         `${ctx.baseUrl}docs/http-backends/actix`,
+        ...(version === index.latest ? [`${ctx.baseUrl}docs/http-backends/cloudflare-workers`] : []),
         `${ctx.baseUrl}docs/auth/overview`,
       ],
     },

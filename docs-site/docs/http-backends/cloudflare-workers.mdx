@@ -1,0 +1,180 @@
+---
+id: cloudflare-workers
+title: Cloudflare Workers
+description: Run a runtime-free stateless MCP 2026-07-28 server on Cloudflare Workers with rust-mcp-cloudflare, cf, and Vite
+---
+
+`rust-mcp-cloudflare` runs `rust-mcp-sdk` on `wasm32-unknown-unknown` without a Tokio runtime, native HTTP stack, or long-lived server process. Workers use the same `ServerHandler` API as native servers, with `?Send` futures and isolate-local state.
+
+## Scaffold a starter
+
+Download the [cloudflare-worker starter](https://rust-mcp-stack.github.io/rust-mcp-sdk/downloads/recipes/cloudflare-worker.tar.gz) or use the docs `scaffold_project` tool with `recipe_id: "cloudflare-worker"`. It includes a typed `say_hello` tool, the wasm-bindgen entrypoint, `cloudflare.config.ts`, and Vite configuration.
+
+```sh
+# one-time prerequisites
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.131 --locked
+
+cd my-mcp-worker
+npm install
+npm run dev
+```
+
+`cf dev` prints the local URL (Vite defaults to `http://localhost:5173/`). Check `GET /health`, then point an MCP client at `POST /mcp`.
+
+```sh
+curl http://localhost:5173/health
+```
+
+## Build and deploy
+
+```sh
+npm run build       # build wasm + validate the production Worker bundle
+npx cf auth login   # first deploy only
+npm run deploy      # build wasm + cf deploy
+```
+
+The template installs `cf`, `vite`, and `@cloudflare/vite-plugin` locally, so a global `cf` install is optional. The Cloudflare Vite plugin imports `.wasm` files as `WebAssembly.Module`, matching the wasm-bindgen wrapper in `src/worker.js`; no Wrangler config or `CompiledWasm` rule is needed.
+
+## Minimal setup
+
+The starter's `package.json` wires the wasm build and `cf` commands; `src/worker.js` initializes the wasm-bindgen module before calling the Rust `fetch` handler.
+
+```json title="package.json"
+{
+  "name": "my-mcp-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:wasm": "cargo build --release --target wasm32-unknown-unknown --target-dir target && wasm-bindgen --target web --no-typescript --out-dir pkg target/wasm32-unknown-unknown/release/my_mcp_worker.wasm",
+    "check": "cargo check --target wasm32-unknown-unknown --target-dir target",
+    "dev": "npm run build:wasm && cf dev",
+    "build": "npm run build:wasm && cf build",
+    "deploy": "npm run build:wasm && cf deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.0",
+    "cf": "^1.4.0",
+    "vite": "^8.0.0"
+  }
+}
+```
+
+```toml title="Cargo.toml"
+[dependencies]
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+worker = { version = "=0.8.6", features = ["http"] }
+wasm-bindgen = "=0.2.131"
+rust-mcp-cloudflare = "0.1.0"
+rust-mcp-sdk = { version = "2.3.0", default-features = false, features = ["macros", "server-stateless"] }
+```
+
+```rust title="src/lib.rs"
+use async_trait::async_trait;
+use rust_mcp_cloudflare::{McpWorker, McpWorkerConfig, WorkerStreamingResponse};
+use rust_mcp_sdk::{
+    mcp_server::ServerHandler,
+    schema::{Implementation, ServerCapabilities},
+    McpServer, RequestContext, ServerDetails,
+};
+use std::sync::{Arc, OnceLock};
+use worker::{event, Context, Env, HttpRequest};
+
+struct HelloHandler;
+
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+impl ServerHandler for HelloHandler {}
+
+fn server_details() -> ServerDetails {
+    ServerDetails {
+        server_info: Implementation {
+            name: "my-mcp-worker".to_string(),
+            version: "0.1.0".to_string(),
+            ..Implementation::default()
+        },
+        capabilities: ServerCapabilities::default(),
+        instructions: None,
+        meta: None,
+    }
+}
+
+static WORKER: OnceLock<McpWorker> = OnceLock::new();
+
+fn worker() -> &'static McpWorker {
+    WORKER.get_or_init(|| {
+        McpWorker::with_config(
+            Arc::new(server_details()),
+            McpWorkerConfig {
+                health_path: Some("/health".to_string()),
+                ..McpWorkerConfig::default()
+            },
+        )
+    })
+}
+
+#[event(fetch)]
+pub async fn fetch(
+    req: HttpRequest,
+    _env: Env,
+    _ctx: Context,
+) -> worker::Result<WorkerStreamingResponse> {
+    Ok(worker().handle_streaming(req, HelloHandler).await)
+}
+```
+
+```ts title="cloudflare.config.ts"
+import { defineConfig } from "cf/config";
+
+export default defineConfig({
+  worker: {
+    name: "my-mcp-worker",
+    entrypoint: "src/worker.js",
+    compatibilityDate: "2026-12-26",
+  },
+});
+```
+
+```ts title="vite.config.ts"
+import { cloudflare } from "@cloudflare/vite-plugin";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [cloudflare()],
+});
+```
+
+```js title="src/worker.js"
+import { fetch as wasmFetch, initSync } from "../pkg/my_mcp_worker.js";
+import wasmModule from "../pkg/my_mcp_worker_bg.wasm";
+
+let initialized = false;
+
+export default {
+  async fetch(request, env, ctx) {
+    if (!initialized) {
+      initSync({ module: wasmModule });
+      initialized = true;
+    }
+    return wasmFetch(request, env, ctx);
+  },
+};
+```
+
+## Supported surface and limits
+
+- `POST /mcp` over MCP `2026-07-28`, including `server/discover`, tools, resources, prompts, MRTR, header validation, progress/log SSE, and `subscriptions/listen`.
+- `OPTIONS`/CORS (opt-in via `CorsConfig`), optional `/health`, optional Host/Origin allowlists via `DnsRebindingConfig`, and auth via the `handle*_with_auth` / `handle*_with_auth_hook` variants.
+- `GET`/`DELETE` return `405`. There are no sessions or legacy SSE endpoints.
+- Subscriptions use an isolate-local hub. Cross-isolate notification delivery needs Durable Objects or an external broker.
+- Worker memory is isolate-local and can disappear; use KV, D1, R2, Durable Objects, or an external service for durable state.
+- Optional `tasks-*` (SEP-2663) extension methods are not implemented.
+
+## Related pages
+
+- [Axum Backend](/docs/http-backends/axum)
+- [DNS Rebinding](/docs/http-backends/dns-rebinding)
+- [Health Checks](/docs/http-backends/health-checks)
+- [Server Subscriptions](/docs/servers/subscriptions)

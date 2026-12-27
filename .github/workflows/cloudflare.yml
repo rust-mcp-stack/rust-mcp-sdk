@@ -34,6 +34,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/rust-mcp-cloudflare/examples/conformance/package-lock.json
+
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
@@ -43,32 +49,36 @@ jobs:
         with:
           shared-key: cloudflare
 
-      - name: Install wasm-bindgen CLI
-        run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
-
       - name: Check WASM adapter
         run: |
           cargo check -p rust-mcp-cloudflare --target wasm32-unknown-unknown
           if cargo tree -p rust-mcp-cloudflare --target wasm32-unknown-unknown -e normal --prefix none \
-            | grep -Eq '^(reqwest|rustls|aws-lc-rs|jsonwebtoken|ring) v'; then
+            | grep -Eq '^(reqwest|rustls|native-tls|openssl|aws-lc-rs|jsonwebtoken|ring|uuid|getrandom) v'; then
             echo "::error::Forbidden native dependency in wasm graph"
             exit 1
           fi
 
+      - name: Install wasm-bindgen CLI
+        run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
+
+      - name: Install Worker tooling
+        working-directory: crates/rust-mcp-cloudflare/examples/conformance
+        run: npm ci
+
       - name: Build conformance Worker
         working-directory: crates/rust-mcp-cloudflare/examples/conformance
-        run: |
-          cargo build --release --target wasm32-unknown-unknown
-          target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
-          wasm-bindgen --target web --no-typescript --out-dir pkg \
-            "$target_dir/wasm32-unknown-unknown/release/cloudflare_conformance_server.wasm"
+        run: npm run build:wasm
+
+      - name: Validate production Worker build
+        working-directory: crates/rust-mcp-cloudflare/examples/conformance
+        run: npx --no-install cf build
 
       - name: Start local Worker
         working-directory: crates/rust-mcp-cloudflare/examples/conformance
         run: |
-          npx --yes wrangler@4 dev --port "$CLOUDFLARE_PORT" --ip 127.0.0.1 --show-interactive-dev-session=false > /tmp/wrangler.log 2>&1 &
-          echo $! > /tmp/wrangler.pid
-          timeout 60 bash -c 'until curl -sf http://127.0.0.1:8787/health; do sleep 0.5; done'
+          setsid npx --no-install cf dev --port "$CLOUDFLARE_PORT" --host 127.0.0.1 > /tmp/cf-dev.log 2>&1 &
+          echo $! > /tmp/cf-dev.pid
+          timeout 90 bash -c 'until curl -sf http://127.0.0.1:8787/health; do sleep 0.5; done'
 
       - name: Run full MCP 2026-07-28 conformance
         run: |
@@ -82,4 +92,8 @@ jobs:
 
       - name: Stop local Worker
         if: always()
-        run: kill "$(cat /tmp/wrangler.pid)" 2>/dev/null || true
+        run: |
+          pid="$(cat /tmp/cf-dev.pid 2>/dev/null || true)"
+          if [ -n "$pid" ]; then
+            kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+          fi

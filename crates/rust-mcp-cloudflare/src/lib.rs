@@ -436,11 +436,11 @@ async fn collect_body(
     body: worker::Body,
     max_size: usize,
 ) -> Result<Bytes, WorkerResponse> {
-    if let Some(content_length) = headers
+    let content_length = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse::<u64>().ok())
-    {
+        .and_then(|value| value.trim().parse::<u64>().ok());
+    if let Some(content_length) = content_length {
         if content_length > max_size as u64 {
             return Err(plain_text(
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -460,7 +460,7 @@ async fn collect_body(
     }
 
     let mut pinned = Box::pin(body);
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(content_length.unwrap_or(0) as usize);
     loop {
         match pinned.as_mut().frame().await {
             Some(Ok(frame)) => {
@@ -497,16 +497,12 @@ fn validate_host_and_origin(
             .and_then(|value| value.to_str().ok())
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .map(str::to_string)
-            .or_else(|| {
-                uri.authority()
-                    .map(|authority| authority.as_str().to_string())
-            });
+            .or_else(|| uri.authority().map(|authority| authority.as_str()));
         let allowed = host.is_some_and(|host| {
             config
                 .allowed_hosts
                 .iter()
-                .any(|allowed| host_matches(allowed, &host))
+                .any(|allowed| host_matches(allowed, host))
         });
         if !allowed {
             return Err(SdkError::bad_request().with_message("Forbidden: Host is not allowed"));
@@ -622,7 +618,8 @@ fn stateless_response_to_worker(response: StatelessResponse) -> WorkerResponse {
         }
         StatelessResponse::Accepted => build_response(StatusCode::ACCEPTED, Bytes::new(), None),
         StatelessResponse::Sse { status, events } => {
-            let mut body = BytesMut::new();
+            let capacity = events.iter().map(|event| event.len()).sum();
+            let mut body = BytesMut::with_capacity(capacity);
             for event in events {
                 body.extend_from_slice(&event);
             }
@@ -763,15 +760,8 @@ mod tests {
         .is_err());
     }
 
-    struct NoopWake;
-
-    impl std::task::Wake for NoopWake {
-        fn wake(self: Arc<Self>) {}
-    }
-
     fn block_on<F: std::future::Future>(future: F) -> F::Output {
-        let waker = std::task::Waker::from(Arc::new(NoopWake));
-        let mut cx = Context::from_waker(&waker);
+        let mut cx = Context::from_waker(std::task::Waker::noop());
         let mut future = Box::pin(future);
         loop {
             match future.as_mut().poll(&mut cx) {
@@ -821,8 +811,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert!(!body.is_end_stream());
 
-        let waker = std::task::Waker::from(Arc::new(NoopWake));
-        let mut cx = Context::from_waker(&waker);
+        let mut cx = Context::from_waker(std::task::Waker::noop());
         let mut chunks = Vec::new();
         loop {
             match Pin::new(&mut body).poll_frame(&mut cx) {

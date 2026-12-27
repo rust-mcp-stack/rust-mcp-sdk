@@ -177,7 +177,7 @@
     },
     {
       "name": "recommend_architecture",
-      "description": "Use when the user is starting a new Rust MCP server/client or unsure about architecture. Callable with no arguments for a generic Streamable HTTP recommendation; use_case and version accept \"any\", \"*\", or \"\" for defaults. Recommends stdio vs stateless Streamable HTTP vs BYO Axum/Actix vs a WebMCP browser bridge, with reasoning, recommended recipe IDs, and next steps.",
+      "description": "Use when the user is starting a new Rust MCP server/client or unsure about architecture. Callable with no arguments for a generic Streamable HTTP recommendation; use_case and version accept \"any\", \"*\", or \"\" for defaults. Recommends stdio vs stateless Streamable HTTP vs BYO Axum/Actix vs Cloudflare Workers vs a WebMCP browser bridge, with reasoning, recommended recipe IDs, and next steps.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -257,7 +257,9 @@
               "bridge",
               "browser",
               "byo",
+              "cf",
               "client",
+              "cloudflare",
               "http",
               "javascript",
               "poem",
@@ -265,9 +267,11 @@
               "server",
               "stdio",
               "streamable-http",
-              "warp",
               "tools",
-              "webmcp"
+              "warp",
+              "wasm",
+              "webmcp",
+              "workers"
             ],
             "default": "any",
             "description": "Filter by tag, e.g. axum, actix, client. Omit or pass \"any\", \"*\", or \"\" for all tags."
@@ -346,6 +350,7 @@
               "http-axum",
               "http-actix",
               "byo-axum",
+              "cloudflare-worker",
               "client-stdio",
               "webmcp-bridge"
             ],
