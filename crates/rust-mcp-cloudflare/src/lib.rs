@@ -14,11 +14,16 @@ use rust_mcp_sdk::stateless::{
 };
 use rust_mcp_sdk::ServerDetails;
 use std::convert::Infallible;
+#[cfg(target_arch = "wasm32")]
 use std::future::Future;
+use std::ops::AsyncFnOnce;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use worker::{Env, HttpRequest};
+
+#[cfg(feature = "jwt")]
+pub mod jwt;
 
 /// HTTP response returned by [`McpWorker::handle`].
 pub type WorkerResponse = http::Response<Full<Bytes>>;
@@ -114,14 +119,47 @@ impl http_body::Body for WorkerBody {
     }
 }
 
+/// Allowed origins for browser requests to the Worker endpoint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CorsOrigins {
+    /// Allow any origin with `Access-Control-Allow-Origin: *`.
+    Any,
+    /// Allow only exact origin strings and echo matching origins back.
+    List(Vec<String>),
+}
+
+impl CorsOrigins {
+    /// Creates an explicit origin allowlist.
+    pub fn list<I, S>(origins: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self::List(origins.into_iter().map(Into::into).collect())
+    }
+
+    /// Returns `true` when `origin` is permitted by this policy.
+    pub fn allows(&self, origin: &str) -> bool {
+        match self {
+            Self::Any => true,
+            Self::List(origins) => origins.iter().any(|allowed| allowed == origin),
+        }
+    }
+}
+
 /// CORS configuration for the Worker endpoint.
 #[derive(Debug, Clone)]
 pub struct CorsConfig {
-    /// Value for `Access-Control-Allow-Origin`.
-    pub allow_origin: String,
-    /// Value for `Access-Control-Allow-Methods`.
+    /// Origins allowed to call the endpoint.
+    ///
+    /// Defaults to an empty [`CorsOrigins::List`] so the endpoint fails closed
+    /// until allowed origins are configured explicitly.
+    pub allow_origins: CorsOrigins,
+    /// Comma-separated methods allowed in preflight responses.
     pub allow_methods: String,
-    /// Value for `Access-Control-Allow-Headers`.
+    /// Comma-separated request headers allowed in preflight.
+    ///
+    /// Entries ending in `*` match any requested header with that prefix.
     pub allow_headers: String,
     /// Optional `Access-Control-Max-Age` value in seconds.
     pub max_age: Option<u32>,
@@ -130,11 +168,11 @@ pub struct CorsConfig {
 impl Default for CorsConfig {
     fn default() -> Self {
         Self {
-            allow_origin: "*".to_string(),
+            allow_origins: CorsOrigins::List(Vec::new()),
             allow_methods: "POST, OPTIONS".to_string(),
-            allow_headers:
-                "content-type, accept, mcp-method, mcp-name, mcp-protocol-version, mcp-param-*"
-                    .to_string(),
+            allow_headers: "content-type, accept, authorization, mcp-method, mcp-name, \
+                            mcp-protocol-version, mcp-param-*"
+                .to_string(),
             max_age: Some(600),
         }
     }
@@ -250,17 +288,18 @@ impl McpWorker {
         handler: &H,
         auth_info: Option<AuthInfo>,
     ) -> WorkerResponse {
+        let origin = request_origin(request.headers()).map(str::to_owned);
         let mut response = self.handle_inner(request, handler, auth_info).await;
-        if let Some(cors) = &self.config.cors {
-            add_cors_headers(&mut response, cors);
-        }
+        apply_cors(&mut response, self.config.cors.as_ref(), origin.as_deref());
         response
     }
 
     /// Handles one Worker request after resolving auth via an async hook.
     ///
-    /// Hook errors are returned as `401 Unauthorized` JSON responses.
-    pub async fn handle_with_auth_hook<H, F, Fut>(
+    /// Transport checks (host/origin allowlists, health, path, and CORS
+    /// preflight) run before the hook. Hook errors are returned as
+    /// `401 Unauthorized` JSON responses with the configured CORS headers.
+    pub async fn handle_with_auth_hook<H, F>(
         &self,
         request: HttpRequest,
         env: &Env,
@@ -269,23 +308,22 @@ impl McpWorker {
     ) -> WorkerResponse
     where
         H: ServerHandler + ?Sized,
-        F: FnOnce(&HeaderMap, &Env) -> Fut,
-        Fut: Future<Output = Result<Option<AuthInfo>, SdkError>>,
+        F: AsyncFnOnce(&HeaderMap, &Env) -> Result<Option<AuthInfo>, SdkError>,
     {
-        let skip_auth = (request.method() == Method::OPTIONS && self.config.cors.is_some())
-            || (request.method() == Method::GET
-                && self.config.health_path.as_deref() == Some(request.uri().path()));
-        let mut response = if skip_auth {
-            self.handle_inner(request, handler, None).await
-        } else {
-            match auth_hook(request.headers(), env).await {
-                Ok(auth) => self.handle_inner(request, handler, auth).await,
+        let origin = request_origin(request.headers()).map(str::to_owned);
+        let mut response = match self.preflight(&request) {
+            Err(response) => response,
+            Ok(()) => match auth_hook(request.headers(), env).await {
+                Ok(auth) => match self.collect_request(request).await {
+                    Ok(request) => stateless_response_to_worker(
+                        self.service.handle(request, handler, auth).await,
+                    ),
+                    Err(response) => response,
+                },
                 Err(error) => sdk_error_json(StatusCode::UNAUTHORIZED, error),
-            }
+            },
         };
-        if let Some(cors) = &self.config.cors {
-            add_cors_headers(&mut response, cors);
-        }
+        apply_cors(&mut response, self.config.cors.as_ref(), origin.as_deref());
         response
     }
 
@@ -311,17 +349,19 @@ impl McpWorker {
         handler: H,
         auth_info: Option<AuthInfo>,
     ) -> WorkerStreamingResponse {
+        let origin = request_origin(request.headers()).map(str::to_owned);
         let mut response = self
             .handle_streaming_inner(request, handler, auth_info)
             .await;
-        if let Some(cors) = &self.config.cors {
-            add_cors_headers(&mut response, cors);
-        }
+        apply_cors(&mut response, self.config.cors.as_ref(), origin.as_deref());
         response
     }
 
     /// Handles one streaming Worker request after resolving auth via an async hook.
-    pub async fn handle_streaming_with_auth_hook<H, F, Fut>(
+    ///
+    /// Transport checks run before the hook. Hook errors are returned as
+    /// `401 Unauthorized` JSON responses with the configured CORS headers.
+    pub async fn handle_streaming_with_auth_hook<H, F>(
         &self,
         request: HttpRequest,
         env: &Env,
@@ -330,25 +370,31 @@ impl McpWorker {
     ) -> WorkerStreamingResponse
     where
         H: ServerHandler + 'static,
-        F: FnOnce(&HeaderMap, &Env) -> Fut,
-        Fut: Future<Output = Result<Option<AuthInfo>, SdkError>>,
+        F: AsyncFnOnce(&HeaderMap, &Env) -> Result<Option<AuthInfo>, SdkError>,
     {
-        let skip_auth = (request.method() == Method::OPTIONS && self.config.cors.is_some())
-            || (request.method() == Method::GET
-                && self.config.health_path.as_deref() == Some(request.uri().path()));
-        let mut response = if skip_auth {
-            self.handle_streaming_inner(request, handler, None).await
-        } else {
-            match auth_hook(request.headers(), env).await {
-                Ok(auth) => self.handle_streaming_inner(request, handler, auth).await,
+        let origin = request_origin(request.headers()).map(str::to_owned);
+        let mut response = match self.preflight(&request) {
+            Err(response) => worker_response_to_streaming(response),
+            Ok(()) => match auth_hook(request.headers(), env).await {
+                Ok(auth) => match self.collect_request(request).await {
+                    Ok(request) => {
+                        match self.service.handle_streaming(request, handler, auth).await {
+                            StatelessStreamResponse::Response(response) => {
+                                worker_response_to_streaming(stateless_response_to_worker(response))
+                            }
+                            StatelessStreamResponse::Stream { status, stream } => {
+                                build_streaming_response(status, stream)
+                            }
+                        }
+                    }
+                    Err(response) => worker_response_to_streaming(response),
+                },
                 Err(error) => {
                     worker_response_to_streaming(sdk_error_json(StatusCode::UNAUTHORIZED, error))
                 }
-            }
+            },
         };
-        if let Some(cors) = &self.config.cors {
-            add_cors_headers(&mut response, cors);
-        }
+        apply_cors(&mut response, self.config.cors.as_ref(), origin.as_deref());
         response
     }
 
@@ -395,40 +441,61 @@ impl McpWorker {
         request: HttpRequest,
     ) -> Result<Request<Bytes>, WorkerResponse> {
         self.preflight(&request)?;
+        self.collect_request(request).await
+    }
+
+    async fn collect_request(
+        &self,
+        request: HttpRequest,
+    ) -> Result<Request<Bytes>, WorkerResponse> {
         let (parts, body) = request.into_parts();
         let body = collect_body(&parts.headers, body, self.config.max_request_body_size).await?;
         Ok(Request::from_parts(parts, body))
     }
 
     fn preflight(&self, request: &HttpRequest) -> Result<(), WorkerResponse> {
-        let path = request.uri().path();
-
-        if request.method() == Method::GET && self.config.health_path.as_deref() == Some(path) {
-            return Err(build_response(
-                StatusCode::OK,
-                Bytes::from_static(br#"{"status":"ok"}"#),
-                Some("application/json"),
-            ));
-        }
-
-        if path != self.config.mount_path {
-            return Err(plain_text(StatusCode::NOT_FOUND, "Not Found"));
-        }
-
-        if let Some(dns) = &self.config.dns_rebinding {
-            if let Err(error) = validate_host_and_origin(request.headers(), request.uri(), dns) {
-                return Err(sdk_error_json(StatusCode::FORBIDDEN, error));
-            }
-        }
-
-        if request.method() == Method::OPTIONS {
-            if let Some(cors) = &self.config.cors {
-                return Err(preflight_response(cors));
-            }
-        }
-
-        Ok(())
+        evaluate_preflight(
+            request.method(),
+            request.uri().path(),
+            request.headers(),
+            request.uri(),
+            &self.config,
+        )
     }
+}
+
+fn evaluate_preflight(
+    method: &Method,
+    path: &str,
+    headers: &HeaderMap,
+    uri: &Uri,
+    config: &McpWorkerConfig,
+) -> Result<(), WorkerResponse> {
+    if let Some(dns) = &config.dns_rebinding {
+        if let Err(error) = validate_host_and_origin(headers, uri, dns) {
+            return Err(sdk_error_json(StatusCode::FORBIDDEN, error));
+        }
+    }
+
+    if method == Method::GET && config.health_path.as_deref() == Some(path) {
+        return Err(build_response(
+            StatusCode::OK,
+            Bytes::from_static(br#"{"status":"ok"}"#),
+            Some("application/json"),
+        ));
+    }
+
+    if path != config.mount_path {
+        return Err(plain_text(StatusCode::NOT_FOUND, "Not Found"));
+    }
+
+    if method == Method::OPTIONS {
+        if let Some(cors) = &config.cors {
+            return Err(preflight_response(headers, cors));
+        }
+    }
+
+    Ok(())
 }
 
 async fn collect_body(
@@ -581,33 +648,225 @@ fn origin_matches(allowed: &str, origin: &str) -> bool {
             .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
 }
 
-fn preflight_response(cors: &CorsConfig) -> WorkerResponse {
-    let mut response = build_response(StatusCode::NO_CONTENT, Bytes::new(), None);
-    if let Ok(value) = HeaderValue::from_str(&cors.allow_methods) {
-        response
-            .headers_mut()
-            .insert("access-control-allow-methods", value);
+fn request_origin(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+}
+
+fn requested_headers(headers: &HeaderMap) -> Vec<&str> {
+    let mut requested = Vec::new();
+    for value in headers
+        .get_all(header::ACCESS_CONTROL_REQUEST_HEADERS)
+        .iter()
+    {
+        let Ok(value) = value.to_str() else {
+            continue;
+        };
+        requested.extend(
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty()),
+        );
     }
-    if let Ok(value) = HeaderValue::from_str(&cors.allow_headers) {
-        response
-            .headers_mut()
-            .insert("access-control-allow-headers", value);
-    }
-    if let Some(max_age) = cors.max_age {
-        if let Ok(value) = HeaderValue::from_str(&max_age.to_string()) {
+    requested
+}
+
+fn preflight_response(headers: &HeaderMap, cors: &CorsConfig) -> WorkerResponse {
+    let origin = request_origin(headers);
+    let requested = requested_headers(headers);
+    let mut response =
+        if let Err((status, message)) = validate_preflight(origin, headers, &requested, cors) {
+            plain_text(status, message)
+        } else {
+            let mut response = build_response(StatusCode::NO_CONTENT, Bytes::new(), None);
+            let headers = response.headers_mut();
+            if !cors.allow_methods.trim().is_empty() {
+                if let Ok(value) = HeaderValue::from_str(&cors.allow_methods) {
+                    headers.insert(header::ACCESS_CONTROL_ALLOW_METHODS, value);
+                }
+            }
+            let allow_headers = allow_headers_header_value(cors, &requested);
+            if !allow_headers.is_empty() {
+                if let Ok(value) = HeaderValue::from_str(&allow_headers) {
+                    headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, value);
+                }
+            }
+            if let Some(max_age) = cors.max_age {
+                if let Ok(value) = HeaderValue::from_str(&max_age.to_string()) {
+                    headers.insert(header::ACCESS_CONTROL_MAX_AGE, value);
+                }
+            }
             response
-                .headers_mut()
-                .insert("access-control-max-age", value);
-        }
+        };
+
+    let allow_origin = match &cors.allow_origins {
+        CorsOrigins::Any => Some("*"),
+        CorsOrigins::List(origins) => origin.filter(|origin| origins.iter().any(|o| o == origin)),
+    };
+    if let Some(value) = allow_origin.and_then(|origin| HeaderValue::from_str(origin).ok()) {
+        response
+            .headers_mut()
+            .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
     }
+
+    let response_headers = response.headers_mut();
+    if matches!(cors.allow_origins, CorsOrigins::List(_)) {
+        append_vary(response_headers, "Origin");
+    }
+    append_vary(response_headers, "Access-Control-Request-Method");
+    append_vary(response_headers, "Access-Control-Request-Headers");
     response
 }
 
-fn add_cors_headers<B>(response: &mut Response<B>, cors: &CorsConfig) {
-    if let Ok(value) = HeaderValue::from_str(&cors.allow_origin) {
+fn validate_preflight(
+    origin: Option<&str>,
+    headers: &HeaderMap,
+    requested: &[&str],
+    cors: &CorsConfig,
+) -> Result<(), (StatusCode, &'static str)> {
+    match &cors.allow_origins {
+        CorsOrigins::Any => {}
+        CorsOrigins::List(origins) => match origin {
+            None => {
+                return Err((StatusCode::BAD_REQUEST, "CORS origin missing in preflight"));
+            }
+            Some(origin) if !origins.iter().any(|allowed| allowed == origin) => {
+                return Err((StatusCode::FORBIDDEN, "CORS origin not allowed"));
+            }
+            Some(_) => {}
+        },
+    }
+
+    if let Some(method) = headers
+        .get(header::ACCESS_CONTROL_REQUEST_METHOD)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|method| !method.is_empty())
+    {
+        let allowed = cors
+            .allow_methods
+            .split(',')
+            .map(str::trim)
+            .filter(|allowed| !allowed.is_empty())
+            .any(|allowed| allowed.eq_ignore_ascii_case(method));
+        if !allowed {
+            return Err((StatusCode::METHOD_NOT_ALLOWED, "CORS method not allowed"));
+        }
+    }
+
+    for requested_header in requested {
+        let allowed = cors
+            .allow_headers
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .any(|allowed| match allowed.strip_suffix('*') {
+                Some(prefix) => starts_with_ignore_ascii_case(requested_header, prefix),
+                None => allowed.eq_ignore_ascii_case(requested_header),
+            });
+        if !allowed {
+            return Err((StatusCode::BAD_REQUEST, "CORS header not allowed"));
+        }
+    }
+
+    Ok(())
+}
+
+fn starts_with_ignore_ascii_case(value: &str, prefix: &str) -> bool {
+    value
+        .as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
+fn allow_headers_header_value(cors: &CorsConfig, requested: &[&str]) -> String {
+    let configured: Vec<&str> = cors
+        .allow_headers
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !name.ends_with('*'))
+        .collect();
+    let mut value = configured.join(", ");
+    for (index, header) in requested.iter().enumerate() {
+        let duplicate = configured
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(header))
+            || requested[..index]
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(header));
+        if duplicate {
+            continue;
+        }
+        if !value.is_empty() {
+            value.push_str(", ");
+        }
+        value.push_str(header);
+    }
+    value
+}
+
+fn append_vary(headers: &mut HeaderMap, value: &str) {
+    let mut combined: Option<String> = None;
+    for existing in headers.get_all(header::VARY).iter() {
+        let Ok(existing) = existing.to_str() else {
+            continue;
+        };
+        if existing
+            .split(',')
+            .any(|part| part.trim().eq_ignore_ascii_case(value))
+        {
+            return;
+        }
+        match &mut combined {
+            Some(combined) => {
+                combined.push_str(", ");
+                combined.push_str(existing);
+            }
+            None => combined = Some(existing.to_owned()),
+        }
+    }
+    match combined {
+        Some(mut combined) => {
+            combined.push_str(", ");
+            combined.push_str(value);
+            if let Ok(header_value) = HeaderValue::from_str(&combined) {
+                headers.insert(header::VARY, header_value);
+            }
+        }
+        None => {
+            if let Ok(header_value) = HeaderValue::from_str(value) {
+                headers.insert(header::VARY, header_value);
+            }
+        }
+    }
+}
+
+fn apply_cors<B>(response: &mut Response<B>, cors: Option<&CorsConfig>, origin: Option<&str>) {
+    if let Some(cors) = cors {
+        add_cors_headers(response, cors, origin);
+    }
+}
+
+fn add_cors_headers<B>(response: &mut Response<B>, cors: &CorsConfig, origin: Option<&str>) {
+    if matches!(cors.allow_origins, CorsOrigins::List(_)) {
+        append_vary(response.headers_mut(), "Origin");
+    }
+    let Some(origin) = origin else {
+        return;
+    };
+    let allow_origin = match &cors.allow_origins {
+        CorsOrigins::Any => Some("*"),
+        CorsOrigins::List(origins) if origins.iter().any(|allowed| allowed == origin) => {
+            Some(origin)
+        }
+        CorsOrigins::List(_) => None,
+    };
+    if let Some(value) = allow_origin.and_then(|origin| HeaderValue::from_str(origin).ok()) {
         response
             .headers_mut()
-            .insert("access-control-allow-origin", value);
+            .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
     }
 }
 
@@ -849,5 +1108,353 @@ mod tests {
                 b"data: {\"a\":1}\n\ndata: {\"b\":2}\n\n"
             ))
         );
+    }
+
+    fn list_cors() -> CorsConfig {
+        CorsConfig {
+            allow_origins: CorsOrigins::list(["https://app.example.com"]),
+            ..CorsConfig::default()
+        }
+    }
+
+    fn preflight_headers(
+        origin: Option<&str>,
+        method: Option<&str>,
+        requested_headers: Option<&str>,
+    ) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        if let Some(origin) = origin {
+            headers.insert(header::ORIGIN, HeaderValue::from_str(origin).unwrap());
+        }
+        if let Some(method) = method {
+            headers.insert(
+                header::ACCESS_CONTROL_REQUEST_METHOD,
+                HeaderValue::from_str(method).unwrap(),
+            );
+        }
+        if let Some(requested_headers) = requested_headers {
+            headers.insert(
+                header::ACCESS_CONTROL_REQUEST_HEADERS,
+                HeaderValue::from_str(requested_headers).unwrap(),
+            );
+        }
+        headers
+    }
+
+    fn header_str<B>(response: &Response<B>, name: header::HeaderName) -> Option<&str> {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+    }
+
+    #[test]
+    fn cors_defaults_fail_closed_and_allow_authorization() {
+        let cors = CorsConfig::default();
+        assert_eq!(cors.allow_origins, CorsOrigins::List(Vec::new()));
+        assert!(!cors.allow_origins.allows("https://app.example.com"));
+        assert!(cors.allow_headers.contains("authorization"));
+        assert!(cors.allow_headers.contains("mcp-param-*"));
+
+        let allowed = CorsOrigins::list(["https://app.example.com"]);
+        assert!(allowed.allows("https://app.example.com"));
+        assert!(!allowed.allows("https://app.example.com/"));
+        assert!(CorsOrigins::Any.allows("https://anything.example.com"));
+    }
+
+    #[test]
+    fn cors_preflight_validates_origin_method_and_headers() {
+        let cors = list_cors();
+
+        let missing_origin =
+            preflight_response(&preflight_headers(None, Some("POST"), None), &cors);
+        assert_eq!(missing_origin.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            header_str(&missing_origin, header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            None
+        );
+
+        let disallowed = preflight_response(
+            &preflight_headers(Some("https://evil.example.com"), Some("POST"), None),
+            &cors,
+        );
+        assert_eq!(disallowed.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            header_str(&disallowed, header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            None
+        );
+        assert!(header_str(&disallowed, header::VARY).is_some_and(|vary| vary.contains("Origin")));
+
+        let valid = preflight_response(
+            &preflight_headers(
+                Some("https://app.example.com"),
+                Some("POST"),
+                Some("Content-Type, authorization, MCP-Param-City"),
+            ),
+            &cors,
+        );
+        assert_eq!(valid.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            header_str(&valid, header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            Some("https://app.example.com")
+        );
+        assert_eq!(
+            header_str(&valid, header::ACCESS_CONTROL_ALLOW_METHODS),
+            Some("POST, OPTIONS")
+        );
+        assert_eq!(
+            header_str(&valid, header::ACCESS_CONTROL_MAX_AGE),
+            Some("600")
+        );
+        let allow_headers =
+            header_str(&valid, header::ACCESS_CONTROL_ALLOW_HEADERS).expect("allow headers");
+        assert!(allow_headers.contains("authorization"));
+        assert!(allow_headers.contains("MCP-Param-City"));
+        assert!(!allow_headers.contains("mcp-param-*"));
+        assert!(header_str(&valid, header::VARY).is_some_and(|vary| {
+            vary.contains("Origin")
+                && vary.contains("Access-Control-Request-Method")
+                && vary.contains("Access-Control-Request-Headers")
+        }));
+
+        let disallowed_method = preflight_response(
+            &preflight_headers(Some("https://app.example.com"), Some("DELETE"), None),
+            &cors,
+        );
+        assert_eq!(disallowed_method.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(
+            header_str(&disallowed_method, header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            Some("https://app.example.com")
+        );
+
+        let disallowed_header = preflight_response(
+            &preflight_headers(
+                Some("https://app.example.com"),
+                Some("POST"),
+                Some("x-not-allowed, xmcp-param-city"),
+            ),
+            &cors,
+        );
+        assert_eq!(disallowed_header.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn cors_any_origin_preflight_allows_wildcard_and_missing_origin() {
+        let cors = CorsConfig {
+            allow_origins: CorsOrigins::Any,
+            ..CorsConfig::default()
+        };
+
+        let missing_origin =
+            preflight_response(&preflight_headers(None, Some("POST"), None), &cors);
+        assert_eq!(missing_origin.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            header_str(&missing_origin, header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            Some("*")
+        );
+
+        let arbitrary = preflight_response(
+            &preflight_headers(
+                Some("https://anything.example.com"),
+                Some("POST"),
+                Some("mcp-param-query"),
+            ),
+            &cors,
+        );
+        assert_eq!(arbitrary.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            header_str(&arbitrary, header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            Some("*")
+        );
+        assert!(!header_str(&arbitrary, header::VARY)
+            .unwrap_or_default()
+            .contains("Origin"));
+    }
+
+    #[test]
+    fn cors_normal_response_headers_follow_origin_policy() {
+        let list = list_cors();
+        let mut matching = build_response(StatusCode::OK, Bytes::new(), None);
+        apply_cors(&mut matching, Some(&list), Some("https://app.example.com"));
+        assert_eq!(
+            header_str(&matching, header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            Some("https://app.example.com")
+        );
+        assert_eq!(header_str(&matching, header::VARY), Some("Origin"));
+
+        let mut disallowed = build_response(StatusCode::OK, Bytes::new(), None);
+        apply_cors(
+            &mut disallowed,
+            Some(&list),
+            Some("https://evil.example.com"),
+        );
+        assert_eq!(
+            header_str(&disallowed, header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            None
+        );
+        assert_eq!(header_str(&disallowed, header::VARY), Some("Origin"));
+
+        let mut missing = build_response(StatusCode::OK, Bytes::new(), None);
+        apply_cors(&mut missing, Some(&list), None);
+        assert_eq!(
+            header_str(&missing, header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            None
+        );
+        assert_eq!(header_str(&missing, header::VARY), Some("Origin"));
+
+        let any = CorsConfig {
+            allow_origins: CorsOrigins::Any,
+            ..CorsConfig::default()
+        };
+        let mut wildcard = build_response(StatusCode::OK, Bytes::new(), None);
+        apply_cors(
+            &mut wildcard,
+            Some(&any),
+            Some("https://anything.example.com"),
+        );
+        assert_eq!(
+            header_str(&wildcard, header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            Some("*")
+        );
+        assert_eq!(header_str(&wildcard, header::VARY), None);
+
+        let mut wildcard_missing = build_response(StatusCode::OK, Bytes::new(), None);
+        apply_cors(&mut wildcard_missing, Some(&any), None);
+        assert_eq!(
+            header_str(&wildcard_missing, header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            None
+        );
+    }
+
+    #[test]
+    fn cors_vary_preserves_existing_values_and_deduplicates() {
+        let mut response = build_response(StatusCode::OK, Bytes::new(), None);
+        response
+            .headers_mut()
+            .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+        apply_cors(
+            &mut response,
+            Some(&list_cors()),
+            Some("https://app.example.com"),
+        );
+        apply_cors(
+            &mut response,
+            Some(&list_cors()),
+            Some("https://app.example.com"),
+        );
+        assert_eq!(
+            header_str(&response, header::VARY),
+            Some("Accept-Encoding, Origin")
+        );
+    }
+
+    #[test]
+    fn preflight_dns_checks_run_before_health_path_and_cors() {
+        let config = McpWorkerConfig {
+            health_path: Some("/health".to_string()),
+            cors: Some(list_cors()),
+            dns_rebinding: Some(DnsRebindingConfig {
+                allowed_hosts: vec!["mcp.example.com".to_string()],
+                allowed_origins: vec!["https://app.example.com".to_string()],
+            }),
+            ..McpWorkerConfig::default()
+        };
+        let allowed_uri = Uri::from_static("https://mcp.example.com/mcp");
+        let health_uri = Uri::from_static("https://mcp.example.com/health");
+        let mut allowed_headers = HeaderMap::new();
+        allowed_headers.insert(header::HOST, HeaderValue::from_static("mcp.example.com"));
+        allowed_headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://app.example.com"),
+        );
+
+        let mut bad_host_headers = allowed_headers.clone();
+        bad_host_headers.insert(header::HOST, HeaderValue::from_static("evil.example.com"));
+        let health_bad_host = evaluate_preflight(
+            &Method::GET,
+            "/health",
+            &bad_host_headers,
+            &health_uri,
+            &config,
+        )
+        .expect_err("bad host must fail before health");
+        assert_eq!(health_bad_host.status(), StatusCode::FORBIDDEN);
+
+        let bad_origin_headers = HeaderMap::from_iter([
+            (header::HOST, HeaderValue::from_static("mcp.example.com")),
+            (
+                header::ORIGIN,
+                HeaderValue::from_static("https://evil.example.com"),
+            ),
+        ]);
+        let health_bad_origin = evaluate_preflight(
+            &Method::GET,
+            "/health",
+            &bad_origin_headers,
+            &health_uri,
+            &config,
+        )
+        .expect_err("bad origin must fail before health");
+        assert_eq!(health_bad_origin.status(), StatusCode::FORBIDDEN);
+
+        let health_ok = evaluate_preflight(
+            &Method::GET,
+            "/health",
+            &allowed_headers,
+            &health_uri,
+            &config,
+        )
+        .expect_err("health returns an early response");
+        assert_eq!(health_ok.status(), StatusCode::OK);
+
+        let missing_bad_host = evaluate_preflight(
+            &Method::GET,
+            "/missing",
+            &bad_host_headers,
+            &Uri::from_static("https://mcp.example.com/missing"),
+            &config,
+        )
+        .expect_err("bad host fails before path lookup");
+        assert_eq!(missing_bad_host.status(), StatusCode::FORBIDDEN);
+
+        let mut options_headers = allowed_headers.clone();
+        options_headers.insert(
+            header::ACCESS_CONTROL_REQUEST_METHOD,
+            HeaderValue::from_static("POST"),
+        );
+        let mut options_bad_host = options_headers.clone();
+        options_bad_host.insert(header::HOST, HeaderValue::from_static("evil.example.com"));
+        let options_rejected = evaluate_preflight(
+            &Method::OPTIONS,
+            "/mcp",
+            &options_bad_host,
+            &allowed_uri,
+            &config,
+        )
+        .expect_err("bad host fails before CORS preflight");
+        assert_eq!(options_rejected.status(), StatusCode::FORBIDDEN);
+
+        let options_ok = evaluate_preflight(
+            &Method::OPTIONS,
+            "/mcp",
+            &options_headers,
+            &allowed_uri,
+            &config,
+        )
+        .expect_err("preflight returns an early response");
+        assert_eq!(options_ok.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            header_str(&options_ok, header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            Some("https://app.example.com")
+        );
+
+        assert!(evaluate_preflight(
+            &Method::POST,
+            "/mcp",
+            &allowed_headers,
+            &allowed_uri,
+            &config,
+        )
+        .is_ok());
     }
 }

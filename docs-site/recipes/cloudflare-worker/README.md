@@ -35,5 +35,6 @@ npm run deploy
 ## Next steps
 
 - Add tools in `src/lib.rs` with `#[mcp_tool]` and dispatch them in `HelloHandler`.
-- Read optional DNS allowlists, CORS, auth hooks, and subscriptions in the [Cloudflare Workers guide](https://rust-mcp-stack.github.io/rust-mcp-sdk/docs/http-backends/cloudflare-workers).
+- Update `ALLOWED_HOSTS` and `ALLOWED_ORIGINS` in `cloudflare.config.ts` for your production host and browser origin.
+- This starter has no authentication and is configured for local origins only. Before exposing it publicly, add an auth hook and review the [Cloudflare Workers guide](https://rust-mcp-stack.github.io/rust-mcp-sdk/docs/http-backends/cloudflare-workers) production security checklist.
 - Worker memory is isolate-local. Use KV, D1, R2, Durable Objects, or an external service for durable state.

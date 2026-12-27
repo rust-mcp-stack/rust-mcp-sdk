@@ -52,14 +52,23 @@ jobs:
       - name: Check WASM adapter
         run: |
           cargo check -p rust-mcp-cloudflare --target wasm32-unknown-unknown
-          if cargo tree -p rust-mcp-cloudflare --target wasm32-unknown-unknown -e normal --prefix none \
+          cargo check -p rust-mcp-cloudflare --features jwt --target wasm32-unknown-unknown
+          if cargo tree -p rust-mcp-cloudflare --features jwt --target wasm32-unknown-unknown -e normal --prefix none \
             | grep -Eq '^(reqwest|rustls|native-tls|openssl|aws-lc-rs|jsonwebtoken|ring|uuid|getrandom) v'; then
             echo "::error::Forbidden native dependency in wasm graph"
             exit 1
           fi
 
+      - name: Test adapter and JWT parsing (native)
+        run: cargo test -p rust-mcp-cloudflare --features jwt --lib
+
       - name: Install wasm-bindgen CLI
         run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
+
+      - name: Test JWT Web Crypto verification (wasm)
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: cargo test -p rust-mcp-cloudflare --features jwt --target wasm32-unknown-unknown --lib
 
       - name: Install Worker tooling
         working-directory: crates/rust-mcp-cloudflare/examples/conformance

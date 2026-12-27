@@ -1,5 +1,8 @@
 use async_trait::async_trait;
-use rust_mcp_cloudflare::{McpWorker, McpWorkerConfig, WorkerStreamingResponse};
+use rust_mcp_cloudflare::{
+    CorsConfig, CorsOrigins, DnsRebindingConfig, McpWorker, McpWorkerConfig,
+    WorkerStreamingResponse,
+};
 use rust_mcp_sdk::{
     macros::{mcp_tool, JsonSchema},
     mcp_server::ServerHandler,
@@ -92,12 +95,36 @@ fn server_details() -> ServerDetails {
 
 static WORKER: OnceLock<McpWorker> = OnceLock::new();
 
-fn worker() -> &'static McpWorker {
+fn var_list(env: &Env, name: &str) -> Vec<String> {
+    env.var(name)
+        .map(|value| {
+            value
+                .to_string()
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn worker(env: &Env) -> &'static McpWorker {
     WORKER.get_or_init(|| {
+        let allowed_hosts = var_list(env, "ALLOWED_HOSTS");
+        let allowed_origins = var_list(env, "ALLOWED_ORIGINS");
         McpWorker::with_config(
             Arc::new(server_details()),
             McpWorkerConfig {
                 health_path: Some("/health".to_string()),
+                cors: Some(CorsConfig {
+                    allow_origins: CorsOrigins::List(allowed_origins.clone()),
+                    ..CorsConfig::default()
+                }),
+                dns_rebinding: Some(DnsRebindingConfig {
+                    allowed_hosts,
+                    allowed_origins,
+                }),
                 ..McpWorkerConfig::default()
             },
         )
@@ -107,8 +134,8 @@ fn worker() -> &'static McpWorker {
 #[event(fetch)]
 pub async fn fetch(
     req: HttpRequest,
-    _env: Env,
+    env: Env,
     _ctx: Context,
 ) -> worker::Result<WorkerStreamingResponse> {
-    Ok(worker().handle_streaming(req, HelloHandler).await)
+    Ok(worker(&env).handle_streaming(req, HelloHandler).await)
 }

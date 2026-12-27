@@ -272,6 +272,22 @@ describe('recipe manifest and sources', () => {
     }
   });
 
+  it('cloudflare-worker starter wires explicit CORS and DNS allowlists from config bindings', () => {
+    const dir = path.join(RECIPES_DIR, 'cloudflare-worker');
+    const config = fs.readFileSync(path.join(dir, 'cloudflare.config.ts'), 'utf8');
+    expect(config).toContain('bindings.text');
+    expect(config).toContain('ALLOWED_HOSTS');
+    expect(config).toContain('ALLOWED_ORIGINS');
+
+    const source = fs.readFileSync(path.join(dir, 'src/lib.rs'), 'utf8');
+    expect(source).toContain('var_list(env, "ALLOWED_HOSTS")');
+    expect(source).toContain('var_list(env, "ALLOWED_ORIGINS")');
+    expect(source).toContain('CorsOrigins::List');
+    expect(source).toContain('DnsRebindingConfig');
+    expect(source).not.toContain('CorsOrigins::Any');
+    expect(source).toContain('handle_streaming');
+  });
+
   it('webmcp-bridge script is valid JavaScript', () => {
     const result = spawnSync(process.execPath, ['--check', path.join(RECIPES_DIR, 'webmcp-bridge', 'web', 'webmcp.js')], {
       encoding: 'utf8',

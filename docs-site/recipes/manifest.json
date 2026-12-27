@@ -189,7 +189,8 @@
       ],
       "next_steps": [
         "Add tools in src/lib.rs and dispatch them from HelloHandler.",
-        "Configure optional DNS allowlists, CORS, auth hooks, and subscriptions through McpWorkerConfig.",
+        "Update ALLOWED_HOSTS and ALLOWED_ORIGINS in cloudflare.config.ts for your production host and browser origin.",
+        "Add an auth hook before exposing publicly; the Cloudflare Workers guide shows JwtVerifier with Web Crypto and handle_streaming_with_auth_hook.",
         "Use KV, D1, R2, Durable Objects, or an external service for durable state."
       ],
       "docs_links": [
