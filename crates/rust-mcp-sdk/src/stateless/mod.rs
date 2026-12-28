@@ -91,13 +91,18 @@ impl StatelessServerState {
     }
 }
 
+#[derive(Default)]
+struct InlineState {
+    subscriptions: Option<SubscriptionFilter>,
+    notifications: Vec<Bytes>,
+    active_log_level: Option<LoggingLevel>,
+}
+
 /// Minimal [`McpServer`] implementation for a single stateless request.
 pub struct InlineMcpServer {
     server_details: Arc<ServerDetails>,
     auth_info: RwLock<Option<AuthInfo>>,
-    subscriptions: Mutex<Option<SubscriptionFilter>>,
-    notifications: Mutex<Vec<Bytes>>,
-    active_log_level: Mutex<Option<LoggingLevel>>,
+    state: Mutex<InlineState>,
     subscription_hub: Option<Arc<SubscriptionHub>>,
     stream_state: Option<Arc<Mutex<StreamState>>>,
     is_listen_stream: bool,
@@ -112,9 +117,7 @@ impl InlineMcpServer {
         Self {
             server_details: state.server_details,
             auth_info: RwLock::new(state.auth_info),
-            subscriptions: Mutex::new(None),
-            notifications: Mutex::new(Vec::new()),
-            active_log_level: Mutex::new(None),
+            state: Mutex::new(InlineState::default()),
             subscription_hub: state.subscription_hub,
             stream_state: None,
             is_listen_stream: false,
@@ -133,9 +136,7 @@ impl InlineMcpServer {
         Self {
             server_details: state.server_details,
             auth_info: RwLock::new(state.auth_info),
-            subscriptions: Mutex::new(None),
-            notifications: Mutex::new(Vec::new()),
-            active_log_level: Mutex::new(None),
+            state: Mutex::new(InlineState::default()),
             subscription_hub: state.subscription_hub,
             stream_state: Some(stream_state),
             is_listen_stream,
@@ -145,20 +146,19 @@ impl InlineMcpServer {
         }
     }
 
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, InlineState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// Removes and returns serialized JSON-RPC notifications emitted by the handler.
     pub fn drain_notifications(&self) -> Vec<Bytes> {
-        let mut notifications = self
-            .notifications
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        std::mem::take(&mut *notifications)
+        std::mem::take(&mut self.lock_state().notifications)
     }
 
     fn active_request_allows_logging(&self) -> bool {
-        self.active_log_level
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .is_some()
+        self.lock_state().active_log_level.is_some()
     }
 }
 
@@ -195,31 +195,19 @@ impl McpServer for InlineMcpServer {
     }
 
     fn store_subscription(&self, filter: SubscriptionFilter) {
-        *self
-            .subscriptions
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(filter);
+        self.lock_state().subscriptions = Some(filter);
     }
 
     fn clear_subscription(&self) {
-        *self
-            .subscriptions
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        self.lock_state().subscriptions = None;
     }
 
     fn subscription_filter(&self) -> Option<SubscriptionFilter> {
-        self.subscriptions
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        self.lock_state().subscriptions.clone()
     }
 
     fn set_active_log_level(&self, level: Option<LoggingLevel>) {
-        *self
-            .active_log_level
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = level;
+        self.lock_state().active_log_level = level;
     }
 
     fn register_notification_transport(&self) {
@@ -281,10 +269,7 @@ impl McpServer for InlineMcpServer {
         if let Some(stream_state) = self.stream_state.as_ref() {
             push_event(stream_state, &bytes);
         } else {
-            self.notifications
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .push(Bytes::from(bytes));
+            self.lock_state().notifications.push(Bytes::from(bytes));
         }
         Ok(None)
     }

@@ -370,17 +370,22 @@ pub(crate) fn valid_accept_header(headers: &HeaderMap, allow_json_only: bool) ->
         .get(header::ACCEPT)
         .and_then(|value| value.to_str().ok())
         .unwrap_or("");
-    let types: Vec<_> = accept.split(',').map(str::trim).collect();
-    let has_json = types
-        .iter()
-        .any(|value| value.starts_with("application/json"));
-    if allow_json_only {
-        return has_json;
+    let mut has_json = false;
+    let mut has_event_stream = false;
+    for media_type in accept.split(',').map(str::trim) {
+        if media_type.starts_with("application/json") {
+            has_json = true;
+            if allow_json_only {
+                return true;
+            }
+        } else if media_type.starts_with("text/event-stream") {
+            has_event_stream = true;
+        }
+        if has_json && has_event_stream {
+            return true;
+        }
     }
-    let has_event_stream = types
-        .iter()
-        .any(|value| value.starts_with("text/event-stream"));
-    has_json && has_event_stream
+    false
 }
 
 pub(crate) fn validate_mcp_protocol_version_header(headers: &HeaderMap) -> SdkResult<()> {
@@ -464,7 +469,7 @@ pub(crate) fn validate_stateless_request(
         }
     }
 
-    if !crate::utils::supported_protocol_versions().contains(&meta_version.to_string()) {
+    if !crate::utils::is_supported_protocol_version(meta_version) {
         return Some((
             StatusCode::BAD_REQUEST,
             SdkError {
@@ -642,13 +647,13 @@ where
             ));
         };
 
-        let expected = if let Some(b64) = header_value
+        let expected: Cow<'_, str> = if let Some(b64) = header_value
             .strip_prefix("=?base64?")
             .and_then(|rest| rest.strip_suffix("?="))
         {
             match base64::engine::general_purpose::STANDARD.decode(b64) {
-                Ok(decoded) => match std::str::from_utf8(&decoded) {
-                    Ok(value) => value.to_string(),
+                Ok(decoded) => match String::from_utf8(decoded) {
+                    Ok(value) => Cow::Owned(value),
                     Err(_) => {
                         return Some((
                             StatusCode::BAD_REQUEST,
@@ -680,12 +685,12 @@ where
                 }
             }
         } else {
-            header_value.to_string()
+            Cow::Borrowed(header_value)
         };
 
         let matches = match body_value {
-            Value::Number(number) => number_matches_header(number, &expected),
-            _ => expected == body_str.as_ref(),
+            Value::Number(number) => number_matches_header(number, expected.as_ref()),
+            _ => expected.as_ref() == body_str.as_ref(),
         };
         if !matches {
             return Some((

@@ -23,9 +23,11 @@ http-body = { workspace = true }
 http-body-util = { workspace = true }
 serde_json = { workspace = true }
 base64 = { workspace = true, optional = true }
+sha2 = { version = "0.11", optional = true }
 web-time = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+futures = { workspace = true, optional = true }
 web-sys = { version = "0.3", optional = true, features = [
     "Crypto",
     "CryptoKey",
@@ -37,7 +39,7 @@ wasm-bindgen-test = "0.3.81"
 
 [features]
 default = []
-jwt = ["dep:base64", "dep:web-time", "dep:web-sys"]
+jwt = ["dep:base64", "dep:futures", "dep:sha2", "dep:web-time", "dep:web-sys"]
 
 [lints]
 workspace = true

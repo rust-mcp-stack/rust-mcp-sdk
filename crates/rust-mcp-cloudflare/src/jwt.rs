@@ -33,9 +33,16 @@ use http::header::{HeaderMap, AUTHORIZATION};
 use rust_mcp_sdk::auth::{Audience, AuthInfo};
 use rust_mcp_sdk::schema::schema_utils::SdkError;
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+#[cfg(target_arch = "wasm32")]
+use std::cell::RefCell;
+#[cfg(target_arch = "wasm32")]
+use std::collections::HashMap;
 #[cfg(any(target_arch = "wasm32", test))]
 use std::collections::HashSet;
 use std::fmt;
+#[cfg(target_arch = "wasm32")]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
@@ -43,6 +50,34 @@ use web_time::{Instant, SystemTime, UNIX_EPOCH};
 const MAX_TOKEN_LEN: usize = 8 * 1024;
 const DEFAULT_LEEWAY_SECS: u64 = 60;
 const DEFAULT_JWKS_MAX_AGE_SECS: u64 = 300;
+const DEFAULT_JWKS_MIN_REFRESH_INTERVAL_SECS: u64 = 15;
+#[cfg(any(target_arch = "wasm32", test))]
+const MAX_JWKS_BODY_SIZE: usize = 256 * 1024;
+
+#[cfg(target_arch = "wasm32")]
+static NEXT_CACHE_ID: AtomicU64 = AtomicU64::new(1);
+
+#[cfg(target_arch = "wasm32")]
+#[derive(Debug)]
+struct KeyCacheCtx<'a> {
+    cache: &'a Arc<Mutex<JwksCache>>,
+    id: u64,
+    generation: u64,
+}
+
+#[cfg(target_arch = "wasm32")]
+struct ImportedKeyBucket {
+    generation: u64,
+    keys: Vec<(String, JwtAlgorithm, web_sys::CryptoKey)>,
+}
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    // Store imported CryptoKey handles off-struct so JwtVerifier remains Send + Sync
+    // for OnceLock statics without unsafe impls.
+    static IMPORTED_KEYS: RefCell<HashMap<u64, ImportedKeyBucket>> =
+        RefCell::new(HashMap::new());
+}
 
 /// Asymmetric JWT signature algorithms supported by [`JwtVerifier`].
 ///
@@ -121,12 +156,15 @@ pub struct JwtVerifierConfig {
     pub leeway_secs: u64,
     /// Maximum age of a cached JWKS in seconds. Defaults to 300.
     pub jwks_max_age_secs: u64,
+    /// Minimum seconds between JWKS refresh attempts to throttle unknown-`kid`
+    /// bursts and flapping IdPs. Set to `0` to disable cooldown. Defaults to 15.
+    pub jwks_min_refresh_interval_secs: u64,
 }
 
 impl JwtVerifierConfig {
     /// Creates a config with an HTTPS JWKS URL, exact issuer, accepted audiences,
-    /// the default asymmetric algorithm allowlist, 60 seconds of leeway, and a
-    /// 5 minute JWKS cache.
+    /// the default asymmetric algorithm allowlist, 60 seconds of leeway, a
+    /// 5 minute JWKS cache, and a 15 second refresh cooldown.
     pub fn new(
         jwks_url: impl Into<String>,
         issuer: impl Into<String>,
@@ -139,6 +177,7 @@ impl JwtVerifierConfig {
             allowed_algorithms: JwtAlgorithm::DEFAULT_ALLOWED.to_vec(),
             leeway_secs: DEFAULT_LEEWAY_SECS,
             jwks_max_age_secs: DEFAULT_JWKS_MAX_AGE_SECS,
+            jwks_min_refresh_interval_secs: DEFAULT_JWKS_MIN_REFRESH_INTERVAL_SECS,
         }
     }
 }
@@ -309,10 +348,39 @@ impl JwkKey {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(Default))]
 struct JwksCache {
     fetched_at: Option<Instant>,
+    last_refresh_attempt: Option<Instant>,
     keys: Vec<Arc<JwkKey>>,
+    #[cfg(target_arch = "wasm32")]
+    id: u64,
+    #[cfg(target_arch = "wasm32")]
+    generation: u64,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Default for JwksCache {
+    fn default() -> Self {
+        Self {
+            fetched_at: None,
+            last_refresh_attempt: None,
+            keys: Vec::new(),
+            id: NEXT_CACHE_ID.fetch_add(1, Ordering::Relaxed),
+            generation: 0,
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for JwksCache {
+    fn drop(&mut self) {
+        let id = self.id;
+        IMPORTED_KEYS.with(|keys| {
+            keys.borrow_mut().remove(&id);
+        });
+    }
 }
 
 impl JwksCache {
@@ -323,12 +391,47 @@ impl JwksCache {
         })
     }
 
+    fn can_attempt_refresh(&self, now: Instant, min_interval_secs: u64) -> bool {
+        if min_interval_secs == 0 {
+            return true;
+        }
+        self.last_refresh_attempt.is_none_or(|last| {
+            now.checked_duration_since(last)
+                .is_some_and(|elapsed| elapsed >= Duration::from_secs(min_interval_secs))
+        })
+    }
+
     fn find_key(&self, kid: &str, alg: JwtAlgorithm) -> Option<Arc<JwkKey>> {
         self.keys
             .iter()
             .find(|key| key.kid == kid && key.supports_algorithm(alg))
             .cloned()
     }
+
+    fn replace_keys(&mut self, keys: Vec<Arc<JwkKey>>, fetched_at: Instant) {
+        self.fetched_at = Some(fetched_at);
+        self.keys = keys;
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.generation = self.generation.wrapping_add(1);
+            let id = self.id;
+            IMPORTED_KEYS.with(|imported| {
+                imported.borrow_mut().remove(&id);
+            });
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn cache_scope(&self) -> (u64, u64) {
+        (self.id, self.generation)
+    }
+}
+
+#[derive(Debug)]
+struct ResolvedKey {
+    key: Arc<JwkKey>,
+    #[cfg(target_arch = "wasm32")]
+    cache_scope: (u64, u64),
 }
 
 /// JWT/JWKS verifier backed by Cloudflare Workers `fetch` and Web Crypto.
@@ -368,12 +471,18 @@ impl JwtVerifier {
         if !self.config.allowed_algorithms.contains(&parsed.alg) {
             return Err(JwtError::AlgorithmNotAllowed);
         }
-        let key = self.resolve_key(&parsed.kid, parsed.alg).await?;
+        let resolved = self.resolve_key(&parsed.kid, parsed.alg).await?;
         verify_signature(
             parsed.alg,
-            &key,
+            &resolved.key,
             parsed.signing_input.as_bytes(),
             &parsed.signature,
+            #[cfg(target_arch = "wasm32")]
+            Some(KeyCacheCtx {
+                cache: &self.cache,
+                id: resolved.cache_scope.0,
+                generation: resolved.cache_scope.1,
+            }),
         )
         .await?;
         let now_secs = SystemTime::now()
@@ -383,15 +492,30 @@ impl JwtVerifier {
         validate_claims(&parsed.claims, &self.config, now_secs, token)
     }
 
-    async fn resolve_key(&self, kid: &str, alg: JwtAlgorithm) -> Result<Arc<JwkKey>, JwtError> {
+    async fn resolve_key(&self, kid: &str, alg: JwtAlgorithm) -> Result<ResolvedKey, JwtError> {
         let now = Instant::now();
         {
-            let cache = lock_cache(&self.cache);
-            if cache.is_fresh(now, self.config.jwks_max_age_secs) {
+            let mut cache = lock_cache(&self.cache);
+            let is_fresh = cache.is_fresh(now, self.config.jwks_max_age_secs);
+            if is_fresh {
                 if let Some(key) = cache.find_key(kid, alg) {
-                    return Ok(key);
+                    return Ok(ResolvedKey {
+                        key,
+                        #[cfg(target_arch = "wasm32")]
+                        cache_scope: cache.cache_scope(),
+                    });
                 }
             }
+            if !cache.can_attempt_refresh(now, self.config.jwks_min_refresh_interval_secs) {
+                return Err(if is_fresh {
+                    JwtError::KeyNotFound
+                } else {
+                    JwtError::JwksFetchFailed
+                });
+            }
+            // Stamp before awaiting so concurrent or repeated unknown-kid
+            // requests respect the refresh cooldown.
+            cache.last_refresh_attempt = Some(now);
         }
 
         // Refresh on expiry or a missing kid (key rotation). Fetch failures fail
@@ -405,12 +529,22 @@ impl JwtVerifier {
             .iter()
             .find(|key| key.kid == kid && key.supports_algorithm(alg))
             .cloned();
+        #[cfg(target_arch = "wasm32")]
+        let cache_scope;
         {
             let mut cache = lock_cache(&self.cache);
-            cache.fetched_at = Some(Instant::now());
-            cache.keys = keys;
+            cache.replace_keys(keys, Instant::now());
+            #[cfg(target_arch = "wasm32")]
+            {
+                cache_scope = cache.cache_scope();
+            }
         }
-        key.ok_or(JwtError::KeyNotFound)
+        key.map(|key| ResolvedKey {
+            key,
+            #[cfg(target_arch = "wasm32")]
+            cache_scope,
+        })
+        .ok_or(JwtError::KeyNotFound)
     }
 }
 
@@ -614,7 +748,7 @@ fn validate_claims(
         .map(|scope| scope.split_whitespace().map(str::to_owned).collect());
     let token_unique_id = optional_string_claim(claims, "jti")?
         .filter(|jti| !jti.is_empty())
-        .unwrap_or_else(|| token.to_string());
+        .unwrap_or_else(|| token_fingerprint(token));
 
     Ok(AuthInfo {
         token_unique_id,
@@ -625,6 +759,18 @@ fn validate_claims(
         audience: Some(audience),
         extra: None,
     })
+}
+
+fn token_fingerprint(token: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = Sha256::digest(token.as_bytes());
+    let mut out = String::with_capacity(7 + digest.len() * 2);
+    out.push_str("sha256:");
+    for byte in digest {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
 }
 
 fn validate_audience(
@@ -780,8 +926,35 @@ fn optional_jwk_string(
     }
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
+fn check_jwks_content_length(header_value: Option<&str>) -> Result<Option<usize>, JwtError> {
+    let Some(raw) = header_value else {
+        return Ok(None);
+    };
+    let Ok(len) = raw.trim().parse::<u64>() else {
+        // Ignore unparseable headers and rely on append_bounded_jwks.
+        return Ok(None);
+    };
+    if len > MAX_JWKS_BODY_SIZE as u64 {
+        return Err(JwtError::JwksFetchFailed);
+    }
+    Ok(Some(len as usize))
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn append_bounded_jwks(buf: &mut Vec<u8>, chunk: &[u8]) -> Result<(), JwtError> {
+    if buf.len().saturating_add(chunk.len()) > MAX_JWKS_BODY_SIZE {
+        return Err(JwtError::JwksFetchFailed);
+    }
+    buf.extend_from_slice(chunk);
+    Ok(())
+}
+
 #[cfg(target_arch = "wasm32")]
 async fn fetch_jwks(url: &str) -> Result<Vec<JwkKey>, JwtError> {
+    use futures::StreamExt as _;
+    use worker::ResponseBody;
+
     let url = worker::Url::parse(url).map_err(|_| JwtError::JwksFetchFailed)?;
     let mut response = worker::Fetch::Url(url)
         .send()
@@ -790,10 +963,31 @@ async fn fetch_jwks(url: &str) -> Result<Vec<JwkKey>, JwtError> {
     if !(200..300).contains(&response.status_code()) {
         return Err(JwtError::JwksFetchFailed);
     }
-    let body = response
-        .text()
-        .await
+    let content_length = response
+        .headers()
+        .get("content-length")
         .map_err(|_| JwtError::JwksFetchFailed)?;
+    let hinted_len = check_jwks_content_length(content_length.as_deref())?;
+
+    let body = match response.body() {
+        ResponseBody::Empty => return Err(JwtError::JwksInvalid),
+        ResponseBody::Body(bytes) => {
+            if bytes.len() > MAX_JWKS_BODY_SIZE {
+                return Err(JwtError::JwksFetchFailed);
+            }
+            let text = std::str::from_utf8(bytes).map_err(|_| JwtError::JwksFetchFailed)?;
+            return parse_jwks(text);
+        }
+        ResponseBody::Stream(_) => {
+            let mut stream = response.stream().map_err(|_| JwtError::JwksFetchFailed)?;
+            let mut bytes = Vec::with_capacity(hinted_len.unwrap_or(0).min(16 * 1024));
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk.map_err(|_| JwtError::JwksFetchFailed)?;
+                append_bounded_jwks(&mut bytes, &chunk)?;
+            }
+            String::from_utf8(bytes).map_err(|_| JwtError::JwksFetchFailed)?
+        }
+    };
     parse_jwks(&body)
 }
 
@@ -808,6 +1002,7 @@ async fn verify_signature(
     key: &JwkKey,
     signing_input: &[u8],
     signature: &[u8],
+    cache_ctx: Option<KeyCacheCtx<'_>>,
 ) -> Result<(), JwtError> {
     use worker::js_sys;
     use worker::wasm_bindgen::{JsCast, JsValue};
@@ -831,16 +1026,62 @@ async fn verify_signature(
         .map_err(|_| JwtError::WebCryptoUnavailable)?;
     let subtle = crypto.subtle();
 
-    let key_data = jwk_object(alg, key)?;
-    let import_algorithm = import_algorithm(alg)?;
-    let usages: JsValue = js_sys::Array::of1(&JsValue::from_str("verify")).into();
-    let promise = subtle
-        .import_key_with_object("jwk", &key_data, &import_algorithm, false, &usages)
-        .map_err(|_| JwtError::JwksInvalid)?;
-    let key_value = JsFuture::from(promise)
-        .await
-        .map_err(|_| JwtError::JwksInvalid)?;
-    let crypto_key: web_sys::CryptoKey = key_value.dyn_into().map_err(|_| JwtError::JwksInvalid)?;
+    let cached_key = cache_ctx.as_ref().and_then(|ctx| {
+        IMPORTED_KEYS.with(|keys| {
+            keys.borrow()
+                .get(&ctx.id)
+                .filter(|bucket| bucket.generation == ctx.generation)
+                .and_then(|bucket| {
+                    bucket
+                        .keys
+                        .iter()
+                        .find(|(kid, cached_alg, _)| *cached_alg == alg && kid == &key.kid)
+                        .map(|(_, _, crypto_key)| crypto_key.clone())
+                })
+        })
+    });
+
+    let crypto_key = match cached_key {
+        Some(crypto_key) => crypto_key,
+        None => {
+            let key_data = jwk_object(alg, key)?;
+            let import_algorithm = import_algorithm(alg)?;
+            let usages: JsValue = js_sys::Array::of1(&JsValue::from_str("verify")).into();
+            let promise = subtle
+                .import_key_with_object("jwk", &key_data, &import_algorithm, false, &usages)
+                .map_err(|_| JwtError::JwksInvalid)?;
+            let key_value = JsFuture::from(promise)
+                .await
+                .map_err(|_| JwtError::JwksInvalid)?;
+            let crypto_key: web_sys::CryptoKey =
+                key_value.dyn_into().map_err(|_| JwtError::JwksInvalid)?;
+            if let Some(ctx) = cache_ctx {
+                // Re-check generation after awaiting so a concurrent refresh or
+                // drop cannot leave a stale key cached.
+                if lock_cache(ctx.cache).generation == ctx.generation {
+                    IMPORTED_KEYS.with(|keys| {
+                        let mut map = keys.borrow_mut();
+                        let bucket = map.entry(ctx.id).or_insert_with(|| ImportedKeyBucket {
+                            generation: ctx.generation,
+                            keys: Vec::new(),
+                        });
+                        if bucket.generation != ctx.generation {
+                            bucket.generation = ctx.generation;
+                            bucket.keys.clear();
+                        }
+                        if !bucket
+                            .keys
+                            .iter()
+                            .any(|(kid, cached_alg, _)| *cached_alg == alg && kid == &key.kid)
+                        {
+                            bucket.keys.push((key.kid.clone(), alg, crypto_key.clone()));
+                        }
+                    });
+                }
+            }
+            crypto_key
+        }
+    };
 
     let verify_algorithm = verify_algorithm(alg)?;
     let promise = subtle
@@ -1488,7 +1729,10 @@ mod tests {
             .insert("azp".to_string(), json!("azp-client"));
         let info = validate_claims(&claims_map(&claims), &config, 1_900_000_000, "raw-token")
             .expect("claims");
-        assert_eq!(info.token_unique_id, "raw-token");
+        assert!(info.token_unique_id.starts_with("sha256:"));
+        assert_eq!(info.token_unique_id.len(), 7 + 64);
+        assert!(!info.token_unique_id.contains("raw-token"));
+        assert_eq!(info.token_unique_id, token_fingerprint("raw-token"));
         assert_eq!(info.client_id.as_deref(), Some("azp-client"));
         assert_eq!(info.scopes, None);
         assert!(info.has_all_scopes::<&str>(&[]));
@@ -1699,17 +1943,24 @@ mod tests {
         let jwks = json!({ "keys": [rsa_jwk("key-1")] });
 
         let fresh = prefilled_verifier(config(), &jwks, Some(Instant::now()));
-        let key = block_on(fresh.resolve_key("key-1", JwtAlgorithm::Rs256)).expect("cached key");
+        let key = block_on(fresh.resolve_key("key-1", JwtAlgorithm::Rs256))
+            .expect("cached key")
+            .key;
         assert_eq!(key.kid, "key-1");
 
         // A fresh cache without the requested kid triggers a refresh; on native
         // targets the fetch stub fails closed.
         assert_eq!(
-            block_on(fresh.resolve_key("key-2", JwtAlgorithm::Rs256)),
-            Err(JwtError::UnsupportedRuntime)
+            block_on(fresh.resolve_key("key-2", JwtAlgorithm::Rs256)).err(),
+            Some(JwtError::UnsupportedRuntime)
+        );
+        // Repeat missing-kid lookup within the cooldown skips refreshing.
+        assert_eq!(
+            block_on(fresh.resolve_key("key-2", JwtAlgorithm::Rs256)).err(),
+            Some(JwtError::KeyNotFound)
         );
 
-        // Expired cache entries are never trusted when refresh fails.
+        // Expired cache entries are never trusted when refresh fails or cools down.
         let stale_fetched_at = Instant::now().checked_sub(Duration::from_secs(10));
         let stale_config = JwtVerifierConfig {
             jwks_max_age_secs: 1,
@@ -1717,8 +1968,37 @@ mod tests {
         };
         let stale = prefilled_verifier(stale_config, &jwks, stale_fetched_at);
         assert_eq!(
-            block_on(stale.resolve_key("key-1", JwtAlgorithm::Rs256)),
-            Err(JwtError::UnsupportedRuntime)
+            block_on(stale.resolve_key("key-1", JwtAlgorithm::Rs256)).err(),
+            Some(JwtError::UnsupportedRuntime)
+        );
+        assert_eq!(
+            block_on(stale.resolve_key("key-1", JwtAlgorithm::Rs256)).err(),
+            Some(JwtError::JwksFetchFailed)
+        );
+    }
+
+    #[test]
+    fn jwks_refresh_cooldown_and_body_bounds_work() {
+        let mut cache = JwksCache::default();
+        let now = Instant::now();
+        assert!(cache.can_attempt_refresh(now, 15));
+        cache.last_refresh_attempt = Some(now);
+        assert!(!cache.can_attempt_refresh(now, 15));
+        assert!(cache.can_attempt_refresh(now, 0));
+
+        assert_eq!(check_jwks_content_length(None), Ok(None));
+        assert_eq!(check_jwks_content_length(Some("128")), Ok(Some(128)));
+        assert_eq!(
+            check_jwks_content_length(Some(&(MAX_JWKS_BODY_SIZE + 1).to_string())),
+            Err(JwtError::JwksFetchFailed)
+        );
+        assert_eq!(check_jwks_content_length(Some("not-a-number")), Ok(None));
+
+        let mut buf = Vec::new();
+        assert!(append_bounded_jwks(&mut buf, &vec![b'a'; MAX_JWKS_BODY_SIZE]).is_ok());
+        assert_eq!(
+            append_bounded_jwks(&mut buf, b"b"),
+            Err(JwtError::JwksFetchFailed)
         );
     }
 
@@ -1841,18 +2121,18 @@ mod wasm_tests {
         let ec_jwk =
             parse_jwks(&format!(r#"{{"keys":[{}]}}"#, CASES[6].1)).expect("ec key")[0].clone();
         assert_eq!(
-            verify_signature(JwtAlgorithm::Es256, &ec_jwk, b"input", b"short").await,
+            verify_signature(JwtAlgorithm::Es256, &ec_jwk, b"input", b"short", None).await,
             Err(JwtError::InvalidSignature)
         );
 
         let rsa_jwk =
             parse_jwks(&format!(r#"{{"keys":[{}]}}"#, CASES[0].1)).expect("rsa key")[0].clone();
         assert_eq!(
-            verify_signature(JwtAlgorithm::Rs256, &ec_jwk, b"input", &[0; 256]).await,
+            verify_signature(JwtAlgorithm::Rs256, &ec_jwk, b"input", &[0; 256], None).await,
             Err(JwtError::JwksInvalid)
         );
         assert_eq!(
-            verify_signature(JwtAlgorithm::EdDsa, &rsa_jwk, b"input", &[0; 64]).await,
+            verify_signature(JwtAlgorithm::EdDsa, &rsa_jwk, b"input", &[0; 64], None).await,
             Err(JwtError::JwksInvalid)
         );
     }

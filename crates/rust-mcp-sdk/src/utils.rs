@@ -181,6 +181,11 @@ pub fn supported_protocol_versions() -> Vec<String> {
     vec![ProtocolVersion::latest().to_string()]
 }
 
+#[cfg(feature = "server-stateless")]
+pub(crate) fn is_supported_protocol_version(version: &str) -> bool {
+    ProtocolVersion::try_from(version).is_ok_and(|parsed| parsed == ProtocolVersion::latest())
+}
+
 /// Removes query string and hash fragment from a URL, returning the base path.
 ///
 /// # Arguments

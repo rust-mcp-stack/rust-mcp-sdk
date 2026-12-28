@@ -62,16 +62,10 @@ impl ServerHandler for HelloHandler {
         if params.name != "say_hello" {
             return Err(CallToolError::unknown_tool(params.name));
         }
-        let name = params
-            .arguments
-            .as_ref()
-            .and_then(|args| args.get("name"))
-            .and_then(|value| value.as_str())
-            .ok_or_else(|| {
-                CallToolError::from_message("Missing string argument: name".to_string())
-            })?
-            .to_string();
-        Ok(SayHelloTool { name }.call_tool()?.into())
+        let args = serde_json::Value::Object(params.arguments.unwrap_or_default());
+        let tool: SayHelloTool = serde_json::from_value(args)
+            .map_err(|error| CallToolError::from_message(format!("Invalid arguments: {error}")))?;
+        Ok(tool.call_tool()?.into())
     }
 }
 
@@ -111,6 +105,8 @@ fn var_list(env: &Env, name: &str) -> Vec<String> {
 
 fn worker(env: &Env) -> &'static McpWorker {
     WORKER.get_or_init(|| {
+        // Empty ALLOWED_HOSTS skips host validation; empty ALLOWED_ORIGINS
+        // skips DNS origin validation while keeping CORS closed.
         let allowed_hosts = var_list(env, "ALLOWED_HOSTS");
         let allowed_origins = var_list(env, "ALLOWED_ORIGINS");
         McpWorker::with_config(

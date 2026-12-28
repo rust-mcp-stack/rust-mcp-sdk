@@ -2877,11 +2877,13 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
+ "futures",
  "http 1.6.0",
  "http-body",
  "http-body-util",
  "rust-mcp-sdk",
  "serde_json",
+ "sha2 0.11.3",
  "wasm-bindgen-test",
  "web-sys",
  "web-time",
