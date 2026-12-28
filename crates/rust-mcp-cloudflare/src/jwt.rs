@@ -932,7 +932,7 @@ fn check_jwks_content_length(header_value: Option<&str>) -> Result<Option<usize>
         return Ok(None);
     };
     let Ok(len) = raw.trim().parse::<u64>() else {
-        // Ignore unparseable headers and rely on append_bounded_jwks.
+        // Ignore unparsable headers and rely on append_bounded_jwks.
         return Ok(None);
     };
     if len > MAX_JWKS_BODY_SIZE as u64 {
