@@ -181,7 +181,7 @@ pub fn supported_protocol_versions() -> Vec<String> {
     vec![ProtocolVersion::latest().to_string()]
 }
 
-#[cfg(feature = "server-stateless")]
+#[cfg(any(feature = "server", feature = "server-stateless"))]
 pub(crate) fn is_supported_protocol_version(version: &str) -> bool {
     ProtocolVersion::try_from(version).is_ok_and(|parsed| parsed == ProtocolVersion::latest())
 }
