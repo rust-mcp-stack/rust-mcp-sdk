@@ -36,16 +36,20 @@ Focus on your application logic, rust-mcp-sdk handles the protocol, transports, 
 
 
 **Key Features**
-- ✅ Latest MCP protocol specification supported: 2026-07-28
-- **🥇 Tier 1 SDK** - official MCP conformance tool's `tier-check` reports **Tier 1** under SEP-1730. [see tier-check runs](https://github.com/rust-mcp-stack/rust-mcp-sdk/actions/workflows/tier-check.yml)·
-- ✅ **100% MCP Conformance** - passes all [official](https://github.com/modelcontextprotocol/conformance) client (254/254) and server (40/40) [conformance tests](https://github.com/rust-mcp-stack/rust-mcp-sdk/actions/workflows/conformance.yml)
-- ✅ Transports: Stdio, Streamable HTTP, and backward-compatible SSE support
-- ✅ Framework Agnostic: Axum, Actix, Warp, Rocket, Poem, and BYO Server integrations
+- **🥇 Tier 1 SDK** — official MCP conformance tool's `tier-check` reports **Tier 1** under SEP-1730. [see tier-check runs](https://github.com/rust-mcp-stack/rust-mcp-sdk/actions/workflows/tier-check.yml)
+- ✅ Latest MCP protocol specification supported: **2026-07-28**
+- ✅ **100% MCP Conformance** — passes all [official](https://github.com/modelcontextprotocol/conformance) client (254/254) and server (40/40) [conformance tests](https://github.com/rust-mcp-stack/rust-mcp-sdk/actions/workflows/conformance.yml)
+- ✅ Transports: Stdio, Streamable HTTP, backward-compatible SSE, and **Cloudflare Workers**
+- ✅ Framework Agnostic: Axum, Actix, Warp, Rocket, Poem, BYO Server, and **Cloudflare Workers** integrations
   - ✅ [Axum](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum)
   - ✅ [Actix Web](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-actix)
   - ✅ [Warp](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp)
   - ✅ [Rocket](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-rocket)
   - ✅ [Poem](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem)
+  - ✅ [Cloudflare Workers](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-cloudflare)
+    - [cf + Vite starter](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/cloudflare-worker)
+    - [Cloudflare Workers docs](https://rust-mcp-stack.github.io/rust-mcp-sdk/docs/http-backends/cloudflare-workers)
+    - Runtime-free `wasm32` servers with streaming SSE, `server-stateless`, and optional Web Crypto JWT/JWKS auth
   - ✅ BYO Server mounting for existing applications
 - ✅ MRTR (Mid-Request Turn-Around) for server→client input requests
 - ✅ Response cache (SEP-2549) with principal-scoped privacy + auto-pagination
