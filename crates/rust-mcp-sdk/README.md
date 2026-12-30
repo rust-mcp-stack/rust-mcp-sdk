@@ -36,9 +36,9 @@ Focus on your application logic, rust-mcp-sdk handles the protocol, transports, 
 
 
 **Key Features**
-- **🥇 Tier 1 SDK** — official MCP conformance tool's `tier-check` reports **Tier 1** under SEP-1730. [see tier-check runs](https://github.com/rust-mcp-stack/rust-mcp-sdk/actions/workflows/tier-check.yml)
+- **🥇 Tier 1 SDK** - official MCP conformance tool's `tier-check` reports **Tier 1** under SEP-1730. [see tier-check runs](https://github.com/rust-mcp-stack/rust-mcp-sdk/actions/workflows/tier-check.yml)
 - ✅ Latest MCP protocol specification supported: **2026-07-28**
-- ✅ **100% MCP Conformance** — passes all [official](https://github.com/modelcontextprotocol/conformance) client (254/254) and server (40/40) [conformance tests](https://github.com/rust-mcp-stack/rust-mcp-sdk/actions/workflows/conformance.yml)
+- ✅ **100% MCP Conformance** - passes all [official](https://github.com/modelcontextprotocol/conformance) client (254/254) and server (40/40) [conformance tests](https://github.com/rust-mcp-stack/rust-mcp-sdk/actions/workflows/conformance.yml)
 - ✅ Transports: Stdio, Streamable HTTP, backward-compatible SSE, and **Cloudflare Workers**
 - ✅ Framework Agnostic: Axum, Actix, Warp, Rocket, Poem, BYO Server, and **Cloudflare Workers** integrations
   - ✅ [Axum](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum)
