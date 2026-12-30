@@ -2974,7 +2974,7 @@ dependencies = [
 
 [[package]]
 name = "rust-mcp-poem"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2995,7 +2995,7 @@ dependencies = [
 
 [[package]]
 name = "rust-mcp-rocket"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3082,7 +3082,7 @@ dependencies = [
 
 [[package]]
 name = "rust-mcp-warp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
