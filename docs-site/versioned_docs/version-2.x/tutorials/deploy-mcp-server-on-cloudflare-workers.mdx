@@ -56,10 +56,10 @@ The starter keeps Cloudflare concerns separate from the MCP surface:
 - `src/resources.rs`: the static `hello://greeting` resource with an explicit cache policy.
 - `src/prompts.rs`: the `friendly-greeting` prompt with a defaulted `name` argument.
 - `src/worker.js`: initializes the wasm-bindgen module once and forwards `fetch(request, env, ctx)` to the Rust entrypoint.
-- `cloudflare.config.ts`: declares Worker settings and the `ALLOWED_HOSTS` / `ALLOWED_ORIGINS` bindings used by the starter's CORS and DNS-rebinding config.
+- `cloudflare.config.ts`: declares Worker settings and mode-aware `ALLOWED_HOSTS` / `ALLOWED_ORIGINS` bindings. Local dev uses localhost values; production defaults to empty allowlists so the starter works immediately after deploy.
 - `vite.config.ts` and `package.json`: connect Vite to the Cloudflare plugin and define `dev`, `build`, and `deploy` scripts.
 
-The local bindings are intentionally only `localhost` and `127.0.0.1`. Update them before exposing the Worker publicly.
+In local dev the bindings allow only `localhost` and `127.0.0.1`. Production uses empty allowlists by default, which skips DNS Host/Origin validation while keeping CORS closed. Set explicit production values before exposing real traffic.
 
 ## 3. Call the tool
 
@@ -129,7 +129,7 @@ When you add more tools, replace the manual one-tool dispatch in `src/handler.rs
 
 The starter is deliberately unauthenticated and local-only. Before deploying a public Worker:
 
-- **Set your real host and origins** in `cloudflare.config.ts`. `ALLOWED_HOSTS` must include the public Worker hostname (for example `<worker>.<your-subdomain>.workers.dev` or your custom domain), and `ALLOWED_ORIGINS` should list the browser origin if browsers call the Worker. The DNS allowlist checks Host/Origin before `/health`, MCP routing, CORS preflight, and auth hooks.
+- **Set your real host and origins** in `cloudflare.config.ts`. Production currently defaults to empty allowlists so the starter works after deploy, but before exposing real traffic set `ALLOWED_HOSTS` to the public Worker hostname (for example `<worker>.<your-subdomain>.workers.dev` or your custom domain) and `ALLOWED_ORIGINS` to the browser origin if browsers call the Worker. The DNS allowlist checks Host/Origin before `/health`, MCP routing, CORS preflight, and auth hooks.
 - **Set CORS deliberately.** The starter uses `CorsOrigins::List(...)`; keep exact origins. Use `CorsOrigins::Any` only for an intentionally public endpoint.
 - **Add authentication for public or private data.** Wire `handle_streaming_with_auth_hook` and check identity/scopes in your tools and resources, or enable the optional `jwt` feature for Web Crypto JWT/JWKS verification. There is no built-in OAuth authorization server or rate limiter.
 - **Keep secrets in bindings.** Use `bindings.secret()` for credentials, never text bindings or committed values.

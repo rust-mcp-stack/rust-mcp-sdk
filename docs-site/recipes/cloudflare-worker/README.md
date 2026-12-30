@@ -32,6 +32,8 @@ npm run deploy
 
 `npm run deploy` rebuilds the wasm module and runs `cf deploy`.
 
+`cloudflare.config.ts` uses localhost host/origin bindings in local dev and empty allowlists in production so the first deploy works. Before exposing real traffic, set exact production `ALLOWED_HOSTS` and `ALLOWED_ORIGINS` values.
+
 ## Project layout
 
 - `src/lib.rs` - Worker entrypoint, bindings, and CORS/DNS configuration
@@ -44,6 +46,6 @@ npm run deploy
 
 - Add tools in `src/tools.rs`, resources in `src/resources.rs`, and prompts in `src/prompts.rs`; wire them in `src/handler.rs`.
 - When you add multiple tools, use `tool_box!` in `src/handler.rs` to generate dispatch instead of extending the manual match. See the [ToolBox guide](https://rust-mcp-stack.github.io/rust-mcp-sdk/docs/macros/tool-box).
-- Update `ALLOWED_HOSTS` and `ALLOWED_ORIGINS` in `cloudflare.config.ts` for your production host and browser origin.
-- This starter has no authentication and is configured for local origins only. Before exposing it publicly, add an auth hook and review the [Cloudflare Workers guide](https://rust-mcp-stack.github.io/rust-mcp-sdk/docs/http-backends/cloudflare-workers) production security checklist.
+- Set explicit production `ALLOWED_HOSTS` and `ALLOWED_ORIGINS` in `cloudflare.config.ts` before exposing real traffic.
+- This starter has no authentication; production defaults to empty allowlists so it works after deploy. Add an auth hook and review the [Cloudflare Workers guide](https://rust-mcp-stack.github.io/rust-mcp-sdk/docs/http-backends/cloudflare-workers) production security checklist before exposure.
 - Worker memory is isolate-local. Use KV, D1, R2, Durable Objects, or an external service for durable state.

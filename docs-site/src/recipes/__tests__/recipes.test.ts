@@ -278,6 +278,7 @@ describe('recipe manifest and sources', () => {
     expect(config).toContain('bindings.text');
     expect(config).toContain('ALLOWED_HOSTS');
     expect(config).toContain('ALLOWED_ORIGINS');
+    expect(config).toContain('ctx.mode === "production"');
 
     const source = fs.readFileSync(path.join(dir, 'src/lib.rs'), 'utf8');
     expect(source).toContain('var_list(env, "ALLOWED_HOSTS")');

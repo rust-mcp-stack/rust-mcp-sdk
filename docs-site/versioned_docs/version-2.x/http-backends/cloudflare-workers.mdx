@@ -30,7 +30,7 @@ npm run dev
 curl http://localhost:5173/health
 ```
 
-The starter has no authentication and binds only to local hosts and origins. Review [Production security](#production-security) before deploying it publicly.
+The starter has no authentication. Local dev uses localhost host/origin bindings; production defaults to empty allowlists so it works after deploy. Set explicit production host/origin values before exposing real traffic, and review [Production security](#production-security).
 
 ## Build and deploy
 
@@ -161,17 +161,21 @@ pub async fn fetch(
 ```ts title="cloudflare.config.ts"
 import { bindings, defineConfig } from "cf/config";
 
-export default defineConfig({
+export default defineConfig((ctx) => ({
   worker: {
     name: "my-mcp-worker",
     entrypoint: "src/worker.js",
     compatibilityDate: "2026-12-26",
     env: {
-      ALLOWED_HOSTS: bindings.text("localhost,127.0.0.1"),
-      ALLOWED_ORIGINS: bindings.text("http://localhost:5173"),
+      ALLOWED_HOSTS: bindings.text(
+        ctx.mode === "production" ? "" : "localhost,127.0.0.1",
+      ),
+      ALLOWED_ORIGINS: bindings.text(
+        ctx.mode === "production" ? "" : "http://localhost:5173",
+      ),
     },
   },
-});
+}));
 ```
 
 ```ts title="vite.config.ts"
