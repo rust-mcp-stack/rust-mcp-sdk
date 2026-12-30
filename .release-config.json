@@ -134,7 +134,7 @@
     },
     "crates/rust-mcp-cloudflare": {
       "release-type": "rust",
-      "draft": false,
+      "draft": true,
       "prerelease": false,
       "changelogPath": "CHANGELOG.md",
       "extra-files": [
