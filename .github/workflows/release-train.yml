@@ -154,7 +154,12 @@ jobs:
   publish:
     name: Publish
     needs: [classify, verify-gate, recipes]
-    if: ${{ success() && needs.classify.outputs.dry_run != 'true' }}
+    if: >-
+      ${{ !cancelled() &&
+          needs.classify.result == 'success' &&
+          needs.verify-gate.result == 'success' &&
+          needs.recipes.result == 'success' &&
+          needs.classify.outputs.dry_run != 'true' }}
     uses: ./.github/workflows/publish.yml
     secrets: inherit
 
