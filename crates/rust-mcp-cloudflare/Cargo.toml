@@ -10,7 +10,6 @@ keywords = ["rust-mcp-stack", "MCP", "mcp-server", "cloudflare", "workers"]
 license = "MIT"
 edition = "2021"
 rust-version = { workspace = true }
-publish=false
 
 [dependencies]
 rust-mcp-sdk = { workspace = true, default-features = false, features = ["macros", "server-stateless"] }
