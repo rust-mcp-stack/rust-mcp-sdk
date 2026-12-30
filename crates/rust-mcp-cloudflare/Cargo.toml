@@ -1,6 +1,6 @@
 [package]
 name = "rust-mcp-cloudflare"
-version = "0.1.1"
+version = "0.2.0"
 authors = ["Ali Hashemi"]
 categories = ["web-programming", "asynchronous", "network-programming"]
 description = "Cloudflare Workers adapter for runtime-free stateless MCP servers"
