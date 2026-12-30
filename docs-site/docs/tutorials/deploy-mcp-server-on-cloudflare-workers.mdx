@@ -1,0 +1,138 @@
+---
+id: deploy-mcp-server-on-cloudflare-workers
+title: Deploy an MCP Server on Cloudflare Workers
+description: Scaffold and deploy a minimal runtime-free MCP 2026-07-28 server on Cloudflare Workers with cf, Vite, wasm-bindgen, and rust-mcp-cloudflare.
+---
+
+# Deploy an MCP Server on Cloudflare Workers
+
+This tutorial takes the [cloudflare-worker starter](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/cloudflare-worker) from local dev to a deployed Worker. The starter is a minimal stateless MCP `2026-07-28` server with one typed `say_hello` tool, built with `rust-mcp-sdk` and `rust-mcp-cloudflare` on `wasm32-unknown-unknown`.
+
+There is no Tokio runtime, native HTTP stack, or long-lived server process: the Worker entrypoint initializes the wasm-bindgen module and delegates each fetch to `McpWorker::handle_streaming`. For the full adapter, CORS/DNS, and JWT reference, see [Cloudflare Workers](/docs/http-backends/cloudflare-workers).
+
+## What you are building
+
+- `POST /mcp` with stateless MCP `2026-07-28` discovery, tools, resources, prompts, and streaming notifications.
+- `GET /health` for local checks and Worker probes.
+- One typed tool: `say_hello(name)`.
+- A `cf` + Vite project with no Wrangler configuration file.
+
+## Prerequisites
+
+- Rust 1.89+ with the `wasm32-unknown-unknown` target.
+- wasm-bindgen CLI matching the starter pin.
+- Node.js LTS or current.
+- A Cloudflare account for the deploy step.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.131 --locked
+```
+
+## 1. Scaffold the starter
+
+Download the [cloudflare-worker starter](https://rust-mcp-stack.github.io/rust-mcp-sdk/downloads/recipes/cloudflare-worker.tar.gz) or use the docs `scaffold_project` tool with `recipe_id: "cloudflare-worker"`.
+
+From the generated project:
+
+```sh
+npm install
+npm run dev
+```
+
+`npm run dev` builds the wasm module and starts `cf dev`. Vite defaults to `http://localhost:5173/`. Check the health endpoint first:
+
+```sh
+curl http://localhost:5173/health
+```
+
+## 2. Inspect the starter
+
+The starter has four pieces worth knowing before you edit it:
+
+- `src/lib.rs`: the `#[mcp_tool]` `say_hello` definition, `HelloHandler`, and `McpWorker` configuration. `handle_streaming` is used so progress/log notifications and `subscriptions/listen` streams can flow over SSE.
+- `src/worker.js`: initializes the wasm-bindgen module once and forwards `fetch(request, env, ctx)` to the Rust entrypoint.
+- `cloudflare.config.ts`: declares Worker settings and the `ALLOWED_HOSTS` / `ALLOWED_ORIGINS` bindings used by the starter's CORS and DNS-rebinding config.
+- `vite.config.ts` and `package.json`: connect Vite to the Cloudflare plugin and define `dev`, `build`, and `deploy` scripts.
+
+The local bindings are intentionally only `localhost` and `127.0.0.1`. Update them before exposing the Worker publicly.
+
+## 3. Call the tool
+
+Stateless MCP requests carry the protocol version header, the `Mcp-Method` mirror, and the protocol metadata in the body. `Mcp-Name` must match the tool name for `tools/call`.
+
+Discovery:
+
+```bash
+curl -sS -X POST http://localhost:5173/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: server/discover' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"server/discover",
+       "params":{"_meta":{
+         "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+         "io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+Tool call:
+
+```bash
+curl -sS -X POST http://localhost:5173/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: tools/call' -H 'Mcp-Name: say_hello' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call",
+       "params":{"name":"say_hello","arguments":{"name":"Ada"},"_meta":{
+         "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+         "io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+The result contains `Hello, Ada!`. Depending on your `Accept` header the response is JSON or an SSE stream. For interactive tool calls and stream notifications, use an MCP client or [MCP Inspector](/docs/deployment/mcp-inspector) against `http://localhost:5173/mcp`.
+
+## 4. Harden before deploying
+
+The starter is deliberately unauthenticated and local-only. Before deploying a public Worker:
+
+- **Set your real host and origins** in `cloudflare.config.ts`. `ALLOWED_HOSTS` must include the public Worker hostname (for example `<worker>.<your-subdomain>.workers.dev` or your custom domain), and `ALLOWED_ORIGINS` should list the browser origin if browsers call the Worker. The DNS allowlist checks Host/Origin before `/health`, MCP routing, CORS preflight, and auth hooks.
+- **Set CORS deliberately.** The starter uses `CorsOrigins::List(...)`; keep exact origins. Use `CorsOrigins::Any` only for an intentionally public endpoint.
+- **Add authentication for public or private data.** Wire `handle_streaming_with_auth_hook` and check identity/scopes in your tools and resources, or enable the optional `jwt` feature for Web Crypto JWT/JWKS verification. There is no built-in OAuth authorization server or rate limiter.
+- **Keep secrets in bindings.** Use `bindings.secret()` for credentials, never text bindings or committed values.
+- **Plan for isolate-local state.** `subscriptions/listen` and the JWKS cache are per-isolate; use KV, D1, R2, Durable Objects, or an external service for durable state or cross-isolate notifications. `tasks-*` (SEP-2663) is not implemented.
+
+For the complete security checklist and JWT/JWKS example, see [Cloudflare Workers](/docs/http-backends/cloudflare-workers#production-security).
+
+## 5. Build, deploy, and verify
+
+```sh
+npx cf auth login
+npm run deploy
+```
+
+`npm run deploy` rebuilds the wasm module and runs `cf deploy`. Then check the live health endpoint:
+
+```sh
+curl https://<worker>.<your-subdomain>.workers.dev/health
+```
+
+Repeat the discovery and `say_hello` smoke tests against the live `/mcp` URL, and verify that a request with a disallowed `Host` or `Origin` is rejected.
+
+## Next steps
+
+- [Starter source folder](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/cloudflare-worker)
+- [Cloudflare Workers reference](/docs/http-backends/cloudflare-workers): full configuration, CORS and DNS rules, limits, and the JWT/JWKS verifier
+- [Cloudflare Workers conformance fixture](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-cloudflare/examples/conformance)
+- [InfraMCP](https://inframcp.dev): a full production MCP server built with `rust-mcp-sdk` (native Streamable HTTP deployment)
+- [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http): native Axum/Actix deployment
+
+:::note Starter limits
+The starter has no authentication and is configured for local origins only. Review [Production security](/docs/http-backends/cloudflare-workers#production-security) before exposing it publicly.
+:::
+
+## Related pages
+
+- [Cloudflare Workers Backend](/docs/http-backends/cloudflare-workers)
+- [Streamable HTTP Transport](/docs/transports/streamable-http)
+- [Production Checklist](/docs/deployment/production-checklist)
+- [MCP Inspector](/docs/deployment/mcp-inspector)

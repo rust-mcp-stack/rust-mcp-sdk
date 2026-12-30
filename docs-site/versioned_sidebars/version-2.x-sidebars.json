@@ -21,13 +21,28 @@
       "collapsible": true,
       "collapsed": false,
       "items": [
-        "tutorials/build-your-first-mcp-server",
-        "tutorials/build-your-first-mcp-client",
-        "tutorials/deploy-your-server-over-http",
-        "tutorials/add-oauth-to-your-server",
-        "tutorials/mrtr-input-required",
-        "tutorials/caching-and-subscriptions",
-        "tutorials/embed-mcp-byo"
+        {
+          "type": "category",
+          "label": "Core Tutorials",
+          "collapsible": true,
+          "collapsed": false,
+          "items": [
+            "tutorials/build-your-first-mcp-server",
+            "tutorials/build-your-first-mcp-client",
+            "tutorials/deploy-your-server-over-http",
+            "tutorials/add-oauth-to-your-server",
+            "tutorials/mrtr-input-required",
+            "tutorials/caching-and-subscriptions",
+            "tutorials/embed-mcp-byo"
+          ]
+        },
+        {
+          "type": "category",
+          "label": "Cloudflare Workers",
+          "collapsible": true,
+          "collapsed": false,
+          "items": ["tutorials/deploy-mcp-server-on-cloudflare-workers"]
+        }
       ]
     },
     {

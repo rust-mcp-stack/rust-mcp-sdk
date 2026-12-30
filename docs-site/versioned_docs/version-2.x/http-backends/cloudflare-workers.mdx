@@ -6,6 +6,10 @@ description: Run a runtime-free stateless MCP 2026-07-28 server on Cloudflare Wo
 
 `rust-mcp-cloudflare` runs `rust-mcp-sdk` on `wasm32-unknown-unknown` without a Tokio runtime, native HTTP stack, or long-lived server process. Workers use the same `ServerHandler` API as native servers, with `?Send` futures and isolate-local state.
 
+:::tip New to Cloudflare Workers?
+Start with [Deploy an MCP Server on Cloudflare Workers](/docs/tutorials/deploy-mcp-server-on-cloudflare-workers) for the step-by-step `cf` + Vite walkthrough, then use this page as the full configuration and security reference.
+:::
+
 ## Scaffold a starter
 
 Download the [cloudflare-worker starter](https://rust-mcp-stack.github.io/rust-mcp-sdk/downloads/recipes/cloudflare-worker.tar.gz) or use the docs `scaffold_project` tool with `recipe_id: "cloudflare-worker"`. It includes a typed `say_hello` tool, the wasm-bindgen entrypoint, `cloudflare.config.ts`, and Vite configuration.
@@ -366,6 +370,7 @@ For opaque tokens or a non-JWKS provider, use `handle_streaming_with_auth_hook` 
 
 ## Related pages
 
+- [Deploy an MCP Server on Cloudflare Workers](/docs/tutorials/deploy-mcp-server-on-cloudflare-workers)
 - [Axum Backend](/docs/http-backends/axum)
 - [DNS Rebinding](/docs/http-backends/dns-rebinding)
 - [Health Checks](/docs/http-backends/health-checks)

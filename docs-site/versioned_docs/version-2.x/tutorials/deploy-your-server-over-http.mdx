@@ -15,6 +15,10 @@ Stdio ties your server to whoever launched the process. To reach agents across a
 Move the handler section of the tutorial server from `src/main.rs` into `src/lib.rs` (`cargo new` projects can do both), so the stdio binary and this HTTP binary share it via `use hello_mcp::HelloMcpHandler;`. Nothing else changes.
 :::
 
+:::note Using Warp, Rocket, or Poem?
+The handler and deployment flow are the same. See the [HTTP Backends overview](/docs/http-backends/overview) and the matching recipes: [Warp](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-warp), [Rocket](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-rocket), and [Poem](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-poem).
+:::
+
 <Tabs groupId="backend">
 <TabItem value="axum" label="Axum (recommended)" default>
 
