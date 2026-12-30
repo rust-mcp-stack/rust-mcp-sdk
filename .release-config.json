@@ -136,6 +136,8 @@
       "release-type": "rust",
       "draft": false,
       "prerelease": false,
+      "bump-minor-pre-major": true,
+      "bump-patch-for-minor-pre-major": true,
       "changelogPath": "CHANGELOG.md",
       "extra-files": [
         {
@@ -168,6 +170,8 @@
       "release-type": "rust",
       "draft": false,
       "prerelease": false,
+      "bump-minor-pre-major": true,
+      "bump-patch-for-minor-pre-major": true,
       "changelogPath": "CHANGELOG.md",
       "extra-files": [
         {
@@ -184,6 +188,8 @@
       "release-type": "rust",
       "draft": false,
       "prerelease": false,
+      "bump-minor-pre-major": true,
+      "bump-patch-for-minor-pre-major": true,
       "changelogPath": "CHANGELOG.md",
       "extra-files": [
         {
@@ -200,6 +206,8 @@
       "release-type": "rust",
       "draft": false,
       "prerelease": false,
+      "bump-minor-pre-major": true,
+      "bump-patch-for-minor-pre-major": true,
       "changelogPath": "CHANGELOG.md",
       "extra-files": [
         {
