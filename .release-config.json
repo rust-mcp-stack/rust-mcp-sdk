@@ -132,22 +132,6 @@
         }
       ]
     },
-    "crates/rust-mcp-cloudflare": {
-      "release-type": "rust",
-      "draft": false,
-      "prerelease": false,
-      "changelogPath": "CHANGELOG.md",
-      "extra-files": [
-        {
-          "type": "generic",
-          "path": "CHANGELOG.md"
-        },
-        {
-          "type": "generic",
-          "path": "README.md"
-        }
-      ]
-    },
     "crates/rust-mcp-actix": {
       "release-type": "rust",
       "draft": false,
