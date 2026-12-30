@@ -50,9 +50,9 @@ jobs:
     timeout-minutes: 20
     env:
       MCP_CONFORMANCE_PORT: "3101"
-      # Stable 0.1.16 predates MCP 2026-07-28. Keep this aligned with conformance.yml.
-      # alpha.12 fixes stable-release detection for component-prefixed tags (e.g. rust-mcp-sdk-v2.0.1).
-      CONFORMANCE_VERSION: "0.2.0-alpha.12"
+      # Temporary fork until modelcontextprotocol/conformance#411 adds --tag-prefix
+      # upstream and is released. Keep this commit pinned, not a branch name.
+      CONFORMANCE_PACKAGE: "github:hashemix/conformance#0696c31482555e090f9bef469754f469de210c02"
     steps:
       - uses: actions/checkout@v7
 
@@ -85,9 +85,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           status=0
-          npx --yes @modelcontextprotocol/conformance@${CONFORMANCE_VERSION} tier-check \
+          npx --yes "$CONFORMANCE_PACKAGE" tier-check \
             --repo "${{ github.repository }}" \
             --branch main \
+            --tag-prefix "rust-mcp-sdk-v" \
             --conformance-server-url "http://127.0.0.1:3101/mcp" \
             --client-cmd "$GITHUB_WORKSPACE/target/release/conformance-client" \
             --spec-version "${{ inputs.spec_version || '2026-07-28' }}" \
