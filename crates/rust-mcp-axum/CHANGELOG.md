@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.3.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-axum-v2.2.0...rust-mcp-axum-v2.3.0) (2026-12-30)
+
+
+### 🚀 Features
+
+* **cloudflare:** Add runtime-free cloudflare workers support, starter, and JWT auth ([66a9067](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/66a9067480073cececf38d8c2ed3966bee7d68bf))
+* **sdk:** Add runtime-free server-stateless feature for wasm ([7c8b8af](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/7c8b8af2d7aff02c015bdbd4ccd6423e646ae272))
+
 ## [2.2.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-axum-v2.1.0...rust-mcp-axum-v2.2.0) (2026-12-25)
 
 

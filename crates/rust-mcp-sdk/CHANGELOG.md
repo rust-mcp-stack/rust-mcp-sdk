@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.4.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-sdk-v2.3.0...rust-mcp-sdk-v2.4.0) (2026-12-30)
+
+
+### 🚀 Features
+
+* **cloudflare:** Add runtime-free cloudflare workers support, starter, and JWT auth ([66a9067](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/66a9067480073cececf38d8c2ed3966bee7d68bf))
+* **cloudflare:** Add runtime-free Workers adapter and streaming MCP ([f754b57](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/f754b578aced4fa0d8de5ded5b32810bb940c65d))
+* **cloudflare:** Add stateless Worker adapter and HTTP service ([6d2da58](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/6d2da58fa98e5dab0cd6727e193ae5af977adde5))
+* **sdk:** Add runtime-free server-stateless feature for wasm ([7c8b8af](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/7c8b8af2d7aff02c015bdbd4ccd6423e646ae272))
+
+
+### 🚜 Code Refactoring
+
+* **cloudflare:** Harden JWT verifier, split adapter modules, and ([ba649fd](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/ba649fdef3ddda749e0ca4d4513a46b3aec249c0))
+
 ## [2.3.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-sdk-v2.2.0...rust-mcp-sdk-v2.3.0) (2026-12-25)
 
 
