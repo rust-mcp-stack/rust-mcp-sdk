@@ -29,7 +29,7 @@ The starter binds only to local hosts and origins and has no authentication. Bef
 For bearer JWTs, enable the optional `jwt` feature. It verifies asymmetric signatures with Web Crypto and fetches/caches JWKS with `worker::Fetch` without adding native crypto or HTTP crates to the wasm graph:
 
 ```toml
-rust-mcp-cloudflare = { version = "0.1.0", features = ["jwt"] }
+rust-mcp-cloudflare = { version = "0.2.0", features = ["jwt"] }
 ```
 
 ```rust,ignore

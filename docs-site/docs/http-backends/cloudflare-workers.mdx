@@ -69,8 +69,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 worker = { version = "=0.8.6", features = ["http"] }
 wasm-bindgen = "=0.2.131"
-rust-mcp-cloudflare = "0.1.0"
-rust-mcp-sdk = { version = "2.3.0", default-features = false, features = ["macros", "server-stateless"] }
+rust-mcp-cloudflare = "0.2.0"
+rust-mcp-sdk = { version = "2.4.0", default-features = false, features = ["macros", "server-stateless"] }
 ```
 
 ```rust title="src/lib.rs"
@@ -217,7 +217,7 @@ A deployed Worker is reachable on the public internet. The adapter does not prov
 Enable the optional `jwt` feature on `rust-mcp-cloudflare`. It adds no native crypto or HTTP crates to the wasm graph: signatures are verified with Web Crypto, and JWKS documents are fetched with `worker::Fetch`.
 
 ```toml title="Cargo.toml (change)"
-rust-mcp-cloudflare = { version = "0.1.0", features = ["jwt"] }
+rust-mcp-cloudflare = { version = "0.2.0", features = ["jwt"] }
 ```
 
 Configure bindings for the browser origin, Worker host, and identity provider:

@@ -105,6 +105,7 @@ For CLI agents or any runtime without WebMCP, fetch the static assets directly:
   - [Warp Backend (`rust-mcp-warp`)](#warp-backend-rust-mcp-warp)
   - [Rocket Backend (`rust-mcp-rocket`)](#rocket-backend-rust-mcp-rocket)
   - [Poem Backend (`rust-mcp-poem`)](#poem-backend-rust-mcp-poem)
+  - [Cloudflare Workers Backend (`rust-mcp-cloudflare`)](#cloudflare-workers-backend-rust-mcp-cloudflare)
   - [BYO-server: Embed MCP in your Existing App](#byo-server-embed-mcp-in-your-existing-app)
 - [Cargo features](#cargo-features)
 - [Handler Traits](#handler-traits)
@@ -350,6 +351,14 @@ let server = create_poem_server(server_details, handler, PoemServerOptions::defa
 server.run().await?;
 ```
 
+### Cloudflare Workers Backend (`rust-mcp-cloudflare`)
+
+Add [`rust-mcp-cloudflare`](https://crates.io/crates/rust-mcp-cloudflare) for runtime-free wasm MCP servers on Cloudflare Workers. It wraps the `server-stateless` core behind `McpWorker::handle_streaming` and needs no Tokio runtime or native HTTP stack; use `cf` + Vite to build and deploy.
+
+- [Adapter README](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-cloudflare/README.md)
+- [cf + Vite starter](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/cloudflare-worker)
+- [Cloudflare Workers guide](https://rust-mcp-stack.github.io/rust-mcp-sdk/docs/http-backends/cloudflare-workers)
+
 ### BYO-server: Embed MCP in your Existing App
 
 All backends support a **BYO-server** (Bring Your Own Server) mode, letting you mount MCP endpoints onto a router or app you already control - no need to hand over the server lifecycle.
@@ -573,6 +582,7 @@ Role features:
 - `client`: Activates MCP client capabilities
 - `macros`: Procedural macros for Tool, Elicit, Resource structures
 - `server-http`: Server-side HTTP support (`mcp_http`), including Streamable HTTP and the shared HTTP validation pipeline. No `reqwest`, no client transports.
+- `server-stateless`: Runtime-free `ServerHandler` dispatch and stateless HTTP service for wasm/edge hosts (Cloudflare Workers)
 - `server-sse`: Legacy server-side SSE routes (`/sse`, `/messages`); implies `server-http`
 - `transport-streamable-http-client`: Client Streamable HTTP transport APIs (inject a custom `HttpClient` or select a reqwest provider feature)
 - `transport-sse-client`: Client SSE transport APIs (inject a custom `HttpClient` or select a reqwest provider feature)
@@ -618,6 +628,15 @@ For an HTTP server with legacy SSE routes and local JWT verification (no `reqwes
 ```toml
 rust-mcp-sdk = { version = "2.2.0", default-features = false, features = ["server-http", "server-sse", "server-auth", "macros"] }
 ```
+
+For a runtime-free wasm/edge server (Cloudflare Workers):
+
+<!-- x-release-please-start-version -->
+
+```toml
+rust-mcp-sdk = { version = "2.4.0", default-features = false, features = ["server-stateless", "macros"] }
+```
+<!-- x-release-please-end -->
 
 ### Using Only the Client Features
 
