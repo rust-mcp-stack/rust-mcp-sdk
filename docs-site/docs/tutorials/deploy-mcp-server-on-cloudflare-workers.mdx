@@ -48,9 +48,13 @@ curl http://localhost:5173/health
 
 ## 2. Inspect the starter
 
-The starter has four pieces worth knowing before you edit it:
+The starter keeps Cloudflare concerns separate from the MCP surface:
 
-- `src/lib.rs`: the `#[mcp_tool]` `say_hello` definition, `HelloHandler`, and `McpWorker` configuration. `handle_streaming` is used so progress/log notifications and `subscriptions/listen` streams can flow over SSE.
+- `src/lib.rs`: the Worker entrypoint, environment bindings, CORS/DNS configuration, and `McpWorker::handle_streaming` wiring. No tool or prompt logic lives here.
+- `src/handler.rs`: `HelloHandler`, the advertised capabilities, and the MCP method dispatch.
+- `src/tools.rs`: the typed `say_hello` tool, including title, read-only/idempotent hints, an icon, and metadata.
+- `src/resources.rs`: the static `hello://greeting` resource with an explicit cache policy.
+- `src/prompts.rs`: the `friendly-greeting` prompt with a defaulted `name` argument.
 - `src/worker.js`: initializes the wasm-bindgen module once and forwards `fetch(request, env, ctx)` to the Rust entrypoint.
 - `cloudflare.config.ts`: declares Worker settings and the `ALLOWED_HOSTS` / `ALLOWED_ORIGINS` bindings used by the starter's CORS and DNS-rebinding config.
 - `vite.config.ts` and `package.json`: connect Vite to the Cloudflare plugin and define `dev`, `build`, and `deploy` scripts.
@@ -90,6 +94,36 @@ curl -sS -X POST http://localhost:5173/mcp \
 ```
 
 The result contains `Hello, Ada!`. Depending on your `Accept` header the response is JSON or an SSE stream. For interactive tool calls and stream notifications, use an MCP client or [MCP Inspector](/docs/deployment/mcp-inspector) against `http://localhost:5173/mcp`.
+
+The starter also exposes one static resource and one prompt. `Mcp-Name` matches the resource URI or prompt name:
+
+```bash
+# Read hello://greeting
+curl -sS -X POST http://localhost:5173/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: resources/read' -H 'Mcp-Name: hello://greeting' \
+  -d '{"jsonrpc":"2.0","id":3,"method":"resources/read",
+       "params":{"uri":"hello://greeting","_meta":{
+         "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+         "io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+```bash
+# Get the friendly-greeting prompt
+curl -sS -X POST http://localhost:5173/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: prompts/get' -H 'Mcp-Name: friendly-greeting' \
+  -d '{"jsonrpc":"2.0","id":4,"method":"prompts/get",
+       "params":{"name":"friendly-greeting","arguments":{"name":"Ada"},"_meta":{
+         "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+         "io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+When you add more tools, replace the manual one-tool dispatch in `src/handler.rs` with [`tool_box!`](/docs/macros/tool-box) so `tools/list` and argument decoding stay concise.
 
 ## 4. Harden before deploying
 

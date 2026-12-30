@@ -286,6 +286,13 @@ describe('recipe manifest and sources', () => {
     expect(source).toContain('DnsRebindingConfig');
     expect(source).not.toContain('CorsOrigins::Any');
     expect(source).toContain('handle_streaming');
+
+    for (const file of ['handler.rs', 'tools.rs', 'resources.rs', 'prompts.rs']) {
+      expect(fs.existsSync(path.join(dir, 'src', file)), `missing src/${file}`).toBe(true);
+    }
+    expect(fs.readFileSync(path.join(dir, 'src', 'tools.rs'), 'utf8')).toContain('mcp_tool');
+    expect(fs.readFileSync(path.join(dir, 'src', 'resources.rs'), 'utf8')).toContain('mcp_resource');
+    expect(fs.readFileSync(path.join(dir, 'src', 'prompts.rs'), 'utf8')).toContain('mcp_prompt');
   });
 
   it('webmcp-bridge script is valid JavaScript', () => {

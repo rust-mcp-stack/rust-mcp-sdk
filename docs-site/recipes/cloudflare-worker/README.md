@@ -32,9 +32,18 @@ npm run deploy
 
 `npm run deploy` rebuilds the wasm module and runs `cf deploy`.
 
+## Project layout
+
+- `src/lib.rs` - Worker entrypoint, bindings, and CORS/DNS configuration
+- `src/handler.rs` - capabilities and MCP handler dispatch
+- `src/tools.rs` - `say_hello` tool
+- `src/resources.rs` - `hello://greeting` static resource
+- `src/prompts.rs` - `friendly-greeting` prompt
+
 ## Next steps
 
-- Add tools in `src/lib.rs` with `#[mcp_tool]` and dispatch them in `HelloHandler`.
+- Add tools in `src/tools.rs`, resources in `src/resources.rs`, and prompts in `src/prompts.rs`; wire them in `src/handler.rs`.
+- When you add multiple tools, use `tool_box!` in `src/handler.rs` to generate dispatch instead of extending the manual match. See the [ToolBox guide](https://rust-mcp-stack.github.io/rust-mcp-sdk/docs/macros/tool-box).
 - Update `ALLOWED_HOSTS` and `ALLOWED_ORIGINS` in `cloudflare.config.ts` for your production host and browser origin.
 - This starter has no authentication and is configured for local origins only. Before exposing it publicly, add an auth hook and review the [Cloudflare Workers guide](https://rust-mcp-stack.github.io/rust-mcp-sdk/docs/http-backends/cloudflare-workers) production security checklist.
 - Worker memory is isolate-local. Use KV, D1, R2, Durable Objects, or an external service for durable state.

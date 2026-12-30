@@ -177,7 +177,7 @@
         "server"
       ],
       "use_case": "Deploying a stateless remote MCP server globally on Cloudflare Workers without running a native server.",
-      "architecture": "rust-mcp-cloudflare McpWorker + handle_streaming over the runtime-free server-stateless feature; Vite builds the Worker and wasm-bindgen initializes the WASM module at the edge.",
+      "architecture": "Cloudflare concerns live in src/lib.rs; MCP handler dispatch lives in src/handler.rs with sample tools, resources, and prompts in separate modules. rust-mcp-cloudflare McpWorker + handle_streaming runs over the runtime-free server-stateless feature; Vite builds the Worker and wasm-bindgen initializes the WASM module at the edge.",
       "commands": [
         "npm install",
         "npm run dev",
@@ -188,14 +188,17 @@
         "POST MCP requests to http://localhost:5173/mcp"
       ],
       "next_steps": [
-        "Add tools in src/lib.rs and dispatch them from HelloHandler.",
+        "Add tools in src/tools.rs, resources in src/resources.rs, and prompts in src/prompts.rs; wire them in src/handler.rs.",
+        "Use tool_box! in src/handler.rs when adding multiple tools.",
         "Update ALLOWED_HOSTS and ALLOWED_ORIGINS in cloudflare.config.ts for your production host and browser origin.",
         "Add an auth hook before exposing publicly; the Cloudflare Workers guide shows JwtVerifier with Web Crypto and handle_streaming_with_auth_hook.",
         "Use KV, D1, R2, Durable Objects, or an external service for durable state."
       ],
       "docs_links": [
         "/docs/http-backends/cloudflare-workers",
-        "/docs/getting-started/add-a-tool"
+        "/docs/tutorials/deploy-mcp-server-on-cloudflare-workers",
+        "/docs/getting-started/add-a-tool",
+        "/docs/macros/tool-box"
       ]
     },
     {
