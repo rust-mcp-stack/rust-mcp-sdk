@@ -127,6 +127,7 @@ const sidebars: SidebarsConfig = {
       collapsed: true,
       items: [
         'http-backends/overview',
+        'http-backends/cloudflare-workers',
         'http-backends/axum',
         'http-backends/actix',
         'http-backends/warp',

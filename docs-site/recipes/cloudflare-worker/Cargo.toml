@@ -1,0 +1,17 @@
+[package]
+name = "{{project_name}}"
+version = "0.1.0"
+edition = "2021"
+description = "{{description}}"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+worker = { version = "=0.8.6", features = ["http"] }
+wasm-bindgen = "=0.2.131"
+rust-mcp-cloudflare = "0.1.0"
+rust-mcp-sdk = { version = "2.3.0", default-features = false, features = ["macros", "server-stateless"] }

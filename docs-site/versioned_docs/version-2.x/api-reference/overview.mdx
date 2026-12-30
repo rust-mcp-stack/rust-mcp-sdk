@@ -17,6 +17,7 @@ The generated API reference for every published crate lives on docs.rs. The 2.x 
 | `rust-mcp-warp` | [docs.rs/rust-mcp-warp](https://docs.rs/rust-mcp-warp/latest) | Warp backend (`create_warp_server`, `mcp_filter`, `mcp_filter_with_sse`) |
 | `rust-mcp-rocket` | [docs.rs/rust-mcp-rocket](https://docs.rs/rust-mcp-rocket/latest) | Rocket backend (`create_rocket_server`, `mcp_routes`, `mcp_routes_with_sse`) |
 | `rust-mcp-poem` | [docs.rs/rust-mcp-poem](https://docs.rs/rust-mcp-poem/latest) | Poem backend (`create_poem_server`, `mcp_route`, `mcp_route_with_sse`) |
+| `rust-mcp-cloudflare` | [docs.rs/rust-mcp-cloudflare](https://docs.rs/rust-mcp-cloudflare/latest) | Cloudflare Workers adapter (`McpWorker`, `handle_streaming`, `McpWorkerConfig`) |
 
 Message types come from `rust-mcp-schema` ([latest](https://docs.rs/rust-mcp-schema/latest)), now a standalone crate: `rust-mcp-sdk::schema` re-exports its `mcp_2026_07_28` module (plus `schema_utils`), so all wire types - `ServerDetails`, `ServerResult`, `RequestMetaObject`, error codes - are one import away.
 
@@ -28,13 +29,14 @@ Message types come from `rust-mcp-schema` ([latest](https://docs.rs/rust-mcp-sch
 | `mcp_runtimes` | `ServerRuntime` / `ClientRuntime` and the `server_runtime` / `client_runtime` entry points |
 | `mcp_traits` | `McpServer`, `McpClient`, `McpDispatch`, `McpHttpServer` (default notification proxies), `RequestContext` |
 | `mcp_http` | Framework-agnostic HTTP layer: `McpHttpHandler`, `McpAppState`, `ListenHub`, middleware, DNS-rebinding guard, `HealthHandler` (needs the `sse`, `streamable-http` or `auth` feature) |
+| `stateless` | Runtime-free stateless dispatch and HTTP service (`StatelessHttpService`, `SubscriptionHub`) behind `server-stateless` |
 | `auth` | Client and server OAuth 2.0: discovery, DCR, PKCE, token stores, `RemoteAuthProvider` |
 | `id_generator` | `FastIdGenerator`, `UuidGenerator` and other ID strategies |
 | `schema` | Re-export of `rust-mcp-schema` 2.x (`mcp_2026_07_28` + `schema_utils`) |
 | `macros` | Re-export of `rust-mcp-macros` |
 | `error`, `tool_param_headers` | `SdkResult`/`SdkError`; SEP-2243 `x-mcp-header` support |
 
-Transports (`StdioTransport`, `StreamableTransport`, `ClientSseTransport`, ...) are re-exported at the crate root from `rust-mcp-transport`. Feature gates: `client`, `server`, `auth`, `macros`, `stdio`, `sse`, `streamable-http` - all on by default.
+Transports (`StdioTransport`, `StreamableTransport`, `ClientSseTransport`, ...) are re-exported at the crate root from `rust-mcp-transport`. Feature gates: `client`, `server`, `auth`, `macros`, `stdio`, `sse`, `streamable-http` - all on by default. `server-stateless` is opt-in for wasm/stateless hosts.
 
 For which protocol features these APIs implement, see the coverage matrix in [V2 Protocol Overview](/docs/core-concepts/v2-protocol-overview).
 

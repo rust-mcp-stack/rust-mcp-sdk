@@ -1,9 +1,9 @@
 use crate::auth::AuthInfo;
 use crate::mcp_http::types::GenericBody;
+use crate::mcp_http::{McpAppState, McpHttpError, McpHttpResult};
 use crate::schema::schema_utils::{ClientMessage, SdkError};
-use crate::{
-    error::{McpSdkError, SdkResult},
-    mcp_http::{McpAppState, McpHttpError, McpHttpResult},
+use crate::stateless::{
+    is_listen_message, status_for_rpc_error_code, StatelessResponse, StatelessServerState,
 };
 #[cfg(feature = "server")]
 use crate::{
@@ -11,21 +11,18 @@ use crate::{
     mcp_server::{server_runtime, ServerRuntime},
     mcp_traits::{IdGenerator, McpServerHandler},
 };
-use base64::Engine as _;
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use futures::stream;
 use http::{
-    header::{ACCEPT, CONNECTION, CONTENT_TYPE},
-    HeaderMap, StatusCode,
+    header::{CONNECTION, CONTENT_TYPE},
+    StatusCode,
 };
 use http_body::Frame;
 use http_body_util::{BodyExt, Full, StreamBody};
-use rust_mcp_transport::{
-    EventId, SessionId, SseEvent, SseTransport, StreamId, MCP_METHOD_HEADER, MCP_NAME_HEADER,
-    MCP_PROTOCOL_VERSION_HEADER,
-};
-use serde_json::{Map, Value};
-use std::borrow::Cow;
+use rust_mcp_transport::{EventId, SessionId, SseEvent, SseTransport, StreamId};
+#[cfg(feature = "server-auth")]
+use serde_json::Map;
+use serde_json::Value;
 use std::sync::Arc;
 use tokio::io::{duplex, AsyncBufReadExt, BufReader};
 use tokio_stream::StreamExt;
@@ -156,19 +153,12 @@ async fn create_sse_stream(
     runtime: Arc<ServerRuntime>,
     session_id: SessionId,
     state: Arc<McpAppState>,
-    payload: Option<&str>,
+    message: ClientMessage,
     standalone: bool,
     _last_event_id: Option<EventId>,
 ) -> McpHttpResult<http::Response<GenericBody>> {
-    let payload_string = payload.map(|p| p.to_string());
-
-    let payload_contains_request = payload_string
-        .as_ref()
-        .map(|json_str| contains_request(json_str))
-        .unwrap_or(Ok(false));
-    let Ok(payload_contains_request) = payload_contains_request else {
-        return error_response(StatusCode::BAD_REQUEST, SdkError::parse_error());
-    };
+    let payload_contains_request = matches!(message, ClientMessage::Request(_));
+    let is_listen = is_listen_message(&message);
 
     // readable stream of string to be used in transport
     let (read_tx, read_rx) = duplex(DUPLEX_BUFFER_SIZE);
@@ -200,10 +190,6 @@ async fn create_sse_stream(
 
     // Register long-lived `subscriptions/listen` streams so graceful shutdown
     // can close them; reject new listen streams at the configured ceiling.
-    let is_listen = payload_string
-        .as_deref()
-        .map(is_listen_request)
-        .unwrap_or(false);
     if is_listen && !state.register_listen_stream(transport.clone()).await {
         tracing::warn!("listen-stream ceiling reached; rejecting subscriptions/listen");
         let body = Full::new(Bytes::from(
@@ -226,7 +212,7 @@ async fn create_sse_stream(
                 transport_clone,
                 &stream_id_clone,
                 ping_interval,
-                payload_string,
+                Some(message),
                 is_listen,
             )
             .await
@@ -313,179 +299,73 @@ async fn create_sse_stream(
     Ok(response)
 }
 
-fn contains_request(json_str: &str) -> Result<bool, serde_json::Error> {
-    let value: serde_json::Value = serde_json::from_str(json_str)?;
-    match value {
-        serde_json::Value::Object(obj) => Ok(obj.contains_key("id") && obj.contains_key("method")),
-        serde_json::Value::Array(arr) => Ok(arr.iter().any(|item| {
-            item.as_object()
-                .map(|obj| obj.contains_key("id") && obj.contains_key("method"))
-                .unwrap_or(false)
-        })),
-        _ => Ok(false),
-    }
-}
-
-/// Returns `true` if the JSON payload is a `subscriptions/listen` request.
-///
-/// A listen request opens a long-lived SSE stream that has no natural end;
-/// the transport registry tracks it so graceful shutdown can close it.
 #[cfg(feature = "server")]
-fn is_listen_request(json_str: &str) -> bool {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(json_str) else {
-        return false;
-    };
-    match value {
-        serde_json::Value::Object(obj) => {
-            obj.get("method").and_then(|m| m.as_str()) == Some("subscriptions/listen")
-        }
-        serde_json::Value::Array(arr) => arr.iter().any(|item| {
-            item.as_object()
-                .and_then(|obj| obj.get("method"))
-                .and_then(|m| m.as_str())
-                == Some("subscriptions/listen")
-        }),
-        _ => false,
-    }
-}
-
-#[cfg(feature = "server")]
-async fn single_shot_stream(
-    runtime: Arc<ServerRuntime>,
-    _session_id: SessionId,
+pub(crate) async fn process_incoming_message_return_parsed(
     state: Arc<McpAppState>,
-    payload: Option<&str>,
-    standalone: bool,
-) -> McpHttpResult<http::Response<GenericBody>> {
-    // readable stream of string to be used in transport
-    let (read_tx, read_rx) = duplex(DUPLEX_BUFFER_SIZE);
-    // writable stream to deliver message to the client
-    let (write_tx, write_rx) = duplex(DUPLEX_BUFFER_SIZE);
-
-    let transport = SseTransport::<ClientMessage>::new(
-        read_rx,
-        write_tx,
-        read_tx,
-        Arc::clone(&state.transport_options),
-    )
-    .map_err(|err| McpHttpError::TransportError(err.to_string()))?;
-
-    let stream_id = if standalone {
-        DEFAULT_STREAM_ID.to_string()
-    } else {
-        state.id_generator.generate()
-    };
-    let ping_interval = state.ping_interval;
-    let runtime_clone = Arc::clone(&runtime);
-    let transport_arc = Arc::new(transport);
-    let transport_for_remove: crate::mcp_runtimes::server_runtime::TransportType =
-        transport_arc.clone();
-
-    let payload_string = payload.map(|p| p.to_string());
-
-    tokio::spawn(async move {
-        match runtime_clone
-            .start_stream(
-                transport_arc,
-                &stream_id,
-                ping_interval,
-                payload_string,
-                false,
-            )
-            .await
-        {
-            Ok(_) => tracing::info!("stream {} exited gracefully.", &stream_id),
-            Err(err) => tracing::info!("stream {} exited with error : {}", &stream_id, err),
-        }
-        let _ = runtime
-            .remove_transport(&stream_id, &transport_for_remove)
-            .await;
-    });
-
-    let mut reader = BufReader::new(write_rx);
-    let mut line = String::new();
-    let response = match reader.read_line(&mut line).await {
-        Ok(0) => None, // EOF
-        Ok(_) => {
-            let trimmed_line = line.trim_end_matches('\n').to_owned();
-            Some(Ok(trimmed_line))
-        }
-        Err(e) => Some(Err(e)),
-    };
-
-    match response {
-        Some(response_result) => match response_result {
-            Ok(response_str) => {
-                // Map JSON-RPC error codes to their SEP-2575 HTTP status.
-                let status = rpc_error_code_in_payload(&response_str)
-                    .map(status_for_rpc_error_code)
-                    .unwrap_or(StatusCode::OK);
-                let body = Full::new(Bytes::from(response_str))
-                    .map_err(|err| -> McpHttpError { match err {} })
-                    .boxed();
-
-                http::Response::builder()
-                    .status(status)
-                    .header(CONTENT_TYPE, "application/json")
-                    .body(body)
-                    .map_err(|err| McpHttpError::HttpError(err.to_string()))
-            }
-            Err(err) => {
-                let body = Full::new(Bytes::from(err.to_string()))
-                    .map_err(|err| -> McpHttpError { match err {} })
-                    .boxed();
-                http::Response::builder()
-                    .status(StatusCode::INTERNAL_SERVER_ERROR)
-                    .header(CONTENT_TYPE, "application/json")
-                    .body(body)
-                    .map_err(|err| McpHttpError::HttpError(err.to_string()))
-            }
-        },
-        None => {
-            let body = Full::new(Bytes::from(
-                "End of the transport stream reached.".to_string(),
-            ))
-            .map_err(|err| -> McpHttpError { match err {} })
-            .boxed();
-            http::Response::builder()
-                .status(StatusCode::UNPROCESSABLE_ENTITY)
-                .header(CONTENT_TYPE, "application/json")
-                .body(body)
-                .map_err(|err| McpHttpError::HttpError(err.to_string()))
-        }
-    }
-}
-
-#[cfg(feature = "server")]
-pub(crate) async fn process_incoming_message_return(
-    state: Arc<McpAppState>,
-    payload: &str,
+    parsed: crate::stateless::http::ParsedJsonRpc,
     auth_info: Option<AuthInfo>,
 ) -> McpHttpResult<http::Response<GenericBody>> {
-    let session_id: SessionId = state.id_generator.generate();
-    let h: Arc<dyn McpServerHandler> = state.handler.clone();
-    let runtime: Arc<ServerRuntime> = server_runtime::create_server_instance(
-        Arc::clone(&state.server_details),
-        h,
-        session_id.to_owned(),
-        auth_info,
-        state.message_observer.clone(),
-        Some(state.listen_hub.clone()),
-    );
-    single_shot_stream(
-        runtime.clone(),
-        session_id,
-        state.clone(),
-        Some(payload),
-        false,
+    let stateless_state = StatelessServerState::new(Arc::clone(&state.server_details))
+        .with_auth_info(auth_info)
+        .with_message_observer(state.message_observer.clone());
+
+    let message = match parsed.into_message() {
+        Ok(message) => message,
+        Err(error) => {
+            return stateless_response_to_http(crate::stateless::http::parse_error_response(
+                &error,
+            ));
+        }
+    };
+    let response = crate::stateless::dispatch_mcp_server_message(
+        state.handler.as_ref(),
+        message,
+        &stateless_state,
     )
-    .await
+    .await;
+    stateless_response_to_http(response)
+}
+
+#[cfg(feature = "server")]
+pub(crate) fn stateless_response_to_http(
+    response: StatelessResponse,
+) -> McpHttpResult<http::Response<GenericBody>> {
+    let (status, content_type, body) = match response {
+        StatelessResponse::Json { status, body } => (status, "application/json", body),
+        StatelessResponse::Sse { status, events } => {
+            let mut body = BytesMut::new();
+            for event in events {
+                body.extend_from_slice(&event);
+            }
+            (status, "text/event-stream", body.freeze())
+        }
+        StatelessResponse::Accepted => {
+            return http::Response::builder()
+                .status(StatusCode::ACCEPTED)
+                .body(
+                    Full::new(Bytes::new())
+                        .map_err(|err| -> McpHttpError { match err {} })
+                        .boxed(),
+                )
+                .map_err(|err| McpHttpError::HttpError(err.to_string()));
+        }
+        StatelessResponse::Error { status, body } => (status, "text/plain", body),
+    };
+
+    let body = Full::new(body)
+        .map_err(|err| -> McpHttpError { match err {} })
+        .boxed();
+    http::Response::builder()
+        .status(status)
+        .header(CONTENT_TYPE, content_type)
+        .body(body)
+        .map_err(|err| McpHttpError::HttpError(err.to_string()))
 }
 
 #[cfg(feature = "server")]
 pub(crate) async fn process_incoming_message(
     state: Arc<McpAppState>,
-    payload: &str,
+    message: ClientMessage,
     auth_info: Option<AuthInfo>,
 ) -> McpHttpResult<http::Response<GenericBody>> {
     let session_id: SessionId = state.id_generator.generate();
@@ -502,7 +382,7 @@ pub(crate) async fn process_incoming_message(
         runtime.clone(),
         session_id,
         state.clone(),
-        Some(payload),
+        message,
         false,
         None,
     )
@@ -511,454 +391,6 @@ pub(crate) async fn process_incoming_message(
 
 pub(crate) fn is_empty_sse_message(sse_payload: &str) -> bool {
     sse_payload.is_empty() || sse_payload.trim() == ":"
-}
-
-pub(crate) fn acceptable_content_type(headers: &HeaderMap) -> bool {
-    let accept_header = headers
-        .get("content-type")
-        .and_then(|val| val.to_str().ok())
-        .unwrap_or("");
-    accept_header
-        .split(',')
-        .any(|val| val.trim().starts_with("application/json"))
-}
-
-#[cfg(feature = "server")]
-pub(crate) fn validate_mcp_protocol_version_header(headers: &HeaderMap) -> SdkResult<()> {
-    let protocol_version_header = headers
-        .get(MCP_PROTOCOL_VERSION_HEADER)
-        .and_then(|val| val.to_str().ok())
-        .unwrap_or("");
-
-    // requests without protocol version header are acceptable
-    if protocol_version_header.is_empty() {
-        return Ok(());
-    }
-
-    // Only the header *form* is validated here: any non-empty printable value
-    // is a syntactically acceptable version string. Whether the version is
-    // actually supported is negotiated later (SEP-2575) and answered with an
-    // `UnsupportedProtocolVersionError` (-32022) — not a parse rejection.
-    if protocol_version_header
-        .chars()
-        .all(|c| matches!(c as u32, 0x21..=0x7E))
-    {
-        Ok(())
-    } else {
-        Err(McpSdkError::Protocol {
-            kind: crate::error::ProtocolErrorKind::IncompatibleVersion {
-                requested: protocol_version_header.to_string(),
-                current: crate::schema::ProtocolVersion::latest().to_string(),
-            },
-        })
-    }
-}
-
-/// Stateless-request validation gate (SEP-2575), applied to every JSON-RPC
-/// request received over HTTP before it is dispatched to a session.
-///
-/// Returns `Some((status, error, request_id))` when the request must be
-/// rejected, `None` when it may proceed. Notifications (no `id`) and
-/// unparsable payloads are passed through (the transport's own parse-error
-/// handling covers those).
-///
-/// Enforced rules:
-/// - the request's `params._meta` exists and carries
-///   `io.modelcontextprotocol/protocolVersion` and
-///   `io.modelcontextprotocol/clientCapabilities` — otherwise
-///   `Invalid params` (-32602) with HTTP 400,
-/// - the `MCP-Protocol-Version` header (when present) matches the `_meta`
-///   protocol version — otherwise `HeaderMismatch` (-32020) with HTTP 400,
-/// - the `_meta` protocol version is one the server supports — otherwise
-///   `UnsupportedProtocolVersion` (-32022) with HTTP 400, its data carrying
-///   the `supported` versions and echoing the `requested` version.
-#[cfg(feature = "server")]
-pub(crate) fn validate_stateless_request(
-    headers: &HeaderMap,
-    payload: &str,
-) -> Option<(StatusCode, SdkError, Option<Value>)> {
-    let payload_json: Value = serde_json::from_str(payload).ok()?;
-
-    let method = payload_json.get("method").and_then(|m| m.as_str());
-    method?;
-    let request_id = payload_json.get("id").cloned();
-    // Notifications (no id) pass through.
-    request_id.as_ref()?;
-
-    let meta = payload_json.get("params").and_then(|p| p.get("_meta"));
-
-    // Required `_meta` fields.
-    const PROTOCOL_VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
-    const CLIENT_CAPABILITIES_KEY: &str = "io.modelcontextprotocol/clientCapabilities";
-    let mut missing: Vec<&str> = Vec::new();
-    if meta
-        .and_then(|m| m.get(PROTOCOL_VERSION_KEY))
-        .and_then(|v| v.as_str())
-        .is_none()
-    {
-        missing.push(PROTOCOL_VERSION_KEY);
-    }
-    if meta.and_then(|m| m.get(CLIENT_CAPABILITIES_KEY)).is_none() {
-        missing.push(CLIENT_CAPABILITIES_KEY);
-    }
-    if !missing.is_empty() {
-        return Some((
-            StatusCode::BAD_REQUEST,
-            SdkError {
-                code: crate::schema::INVALID_PARAMS,
-                message: format!("Invalid params: missing _meta keys: {}", missing.join(", ")),
-                data: None,
-            },
-            request_id,
-        ));
-    }
-
-    let meta_version = meta
-        .and_then(|m| m.get(PROTOCOL_VERSION_KEY))
-        .and_then(|v| v.as_str())
-        .unwrap_or_default();
-
-    // Header vs `_meta` version match (when the header is present).
-    if let Some(header_val) = headers
-        .get(MCP_PROTOCOL_VERSION_HEADER)
-        .and_then(|v| v.to_str().ok())
-    {
-        if header_val != meta_version {
-            return Some((
-                StatusCode::BAD_REQUEST,
-                SdkError {
-                    code: crate::schema::HEADER_MISMATCH,
-                    message: format!(
-                        "Protocol version mismatch: header declares '{header_val}' but request _meta declares '{meta_version}'"
-                    ),
-                    data: None,
-                },
-                request_id,
-            ));
-        }
-    }
-
-    // Version support.
-    if !crate::utils::supported_protocol_versions().contains(&meta_version.to_string()) {
-        return Some((
-            StatusCode::BAD_REQUEST,
-            SdkError {
-                code: crate::schema::UNSUPPORTED_PROTOCOL_VERSION,
-                message: format!("Unsupported protocol version '{meta_version}'"),
-                data: Some(serde_json::json!({
-                    "supported": crate::utils::supported_protocol_versions(),
-                    "requested": meta_version,
-                })),
-            },
-            request_id,
-        ));
-    }
-
-    None
-}
-
-/// Standard-header validation (SEP-2243), applied to every JSON-RPC request
-/// after [`validate_stateless_request`]. Returns `Some((status, error, id))`
-/// when the request must be rejected.
-///
-/// Enforced rules (header names are matched case-insensitively by the HTTP
-/// layer; values are case-sensitive; surrounding whitespace is trimmed per
-/// RFC 9110 §5.5):
-/// - every request MUST carry an `Mcp-Method` header equal to the body's
-///   JSON-RPC method,
-/// - requests whose params identify a target — `tools/call` (`name`),
-///   `prompts/get` (`name`), `resources/read` (`uri`) — MUST carry an
-///   `Mcp-Name` header equal to that target.
-#[cfg(feature = "server")]
-pub(crate) fn validate_standard_headers(
-    headers: &HeaderMap,
-    payload: &str,
-) -> Option<(StatusCode, SdkError, Option<Value>)> {
-    let payload_json: Value = serde_json::from_str(payload).ok()?;
-    let method = payload_json.get("method").and_then(|m| m.as_str())?;
-    let request_id = payload_json.get("id").cloned();
-    // Notifications (no id) pass through.
-    request_id.as_ref()?;
-
-    let header_mismatch = |message: String| {
-        Some((
-            StatusCode::BAD_REQUEST,
-            SdkError {
-                code: crate::schema::HEADER_MISMATCH,
-                message,
-                data: None,
-            },
-            request_id.clone(),
-        ))
-    };
-
-    let method_header = headers
-        .get(MCP_METHOD_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim);
-
-    match method_header {
-        None => {
-            return header_mismatch(format!(
-                "Missing required Mcp-Method header for '{method}' request"
-            ));
-        }
-        Some(h) if h != method => {
-            return header_mismatch(format!(
-                "Mcp-Method header '{h}' does not match request method '{method}'"
-            ));
-        }
-        _ => {}
-    }
-
-    // Target name/uri for methods that address a specific object.
-    let target = match method {
-        "tools/call" | "prompts/get" => payload_json
-            .get("params")
-            .and_then(|p| p.get("name"))
-            .and_then(|n| n.as_str()),
-        "resources/read" => payload_json
-            .get("params")
-            .and_then(|p| p.get("uri"))
-            .and_then(|n| n.as_str()),
-        "tasks/get" | "tasks/update" | "tasks/cancel" => payload_json
-            .get("params")
-            .and_then(|p| p.get("taskId"))
-            .and_then(|n| n.as_str()),
-        _ => None,
-    };
-
-    if let Some(target) = target {
-        let name_header = headers
-            .get(MCP_NAME_HEADER)
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim);
-        match name_header {
-            None => {
-                return header_mismatch(format!(
-                    "Missing required Mcp-Name header for '{method}' request targeting '{target}'"
-                ));
-            }
-            Some(h) if h != target => {
-                return header_mismatch(format!(
-                    "Mcp-Name header '{h}' does not match request target '{target}'"
-                ));
-            }
-            _ => {}
-        }
-    }
-
-    None
-}
-
-/// SEP-2243 custom-header validation (`Mcp-Param-*`). For `tools/call`
-/// on a tool that carries `x-mcp-header` annotations, the server MUST:
-/// - verify a matching `Mcp-Param-<HeaderName>` header exists for every
-///   annotated argument present in the body,
-/// - decode `=?base64?…?=` wrappers with strict Base64 (reject invalid
-///   padding or non-alphabet characters),
-/// - treat unwrapped values as literal (compare directly),
-/// - reject the request with HTTP 400 and `-32020` when validation fails.
-#[cfg(feature = "server")]
-pub(crate) fn validate_custom_headers(
-    headers: &HeaderMap,
-    payload: &str,
-    state: &McpAppState,
-) -> Option<(StatusCode, SdkError, Option<Value>)> {
-    let payload_json: Value = serde_json::from_str(payload).ok()?;
-    if payload_json.get("method").and_then(|m| m.as_str()) != Some("tools/call") {
-        return None;
-    }
-    let request_id = payload_json.get("id").cloned();
-    request_id.as_ref()?;
-
-    let tool_name = payload_json
-        .get("params")
-        .and_then(|p| p.get("name"))
-        .and_then(|n| n.as_str())?;
-
-    let annotations = state.handler.tool_header_annotations(tool_name);
-    if annotations.is_empty() {
-        return None;
-    }
-
-    let empty = Map::new();
-    let arguments = payload_json
-        .get("params")
-        .and_then(|p| p.get("arguments"))
-        .and_then(|a| a.as_object())
-        .unwrap_or(&empty);
-
-    for annotation in &annotations {
-        let Some(body_value) = arguments.get(&annotation.param_name) else {
-            continue;
-        };
-
-        // Per SEP-2243, null or absent values MUST NOT produce a header.
-        if body_value.is_null() {
-            continue;
-        }
-
-        // Annotations only allow primitives; arrays and objects can never be
-        // mirrored in a header, so reject them outright.
-        let body_str: Cow<'_, str> = match body_value {
-            Value::String(s) => Cow::Borrowed(s.as_str()),
-            Value::Bool(b) => Cow::Borrowed(if *b { "true" } else { "false" }),
-            // Numbers are compared numerically below.
-            Value::Number(_) => Cow::Borrowed(""),
-            _ => {
-                return Some((
-                    StatusCode::BAD_REQUEST,
-                    SdkError {
-                        code: crate::schema::HEADER_MISMATCH,
-                        message: format!(
-                            "Body argument '{}' is not a primitive and cannot be mirrored in Mcp-Param-{}",
-                            annotation.param_name, annotation.header_name
-                        ),
-                        data: None,
-                    },
-                    request_id,
-                ));
-            }
-        };
-
-        let header_name = format!("mcp-param-{}", annotation.header_name.to_ascii_lowercase());
-        let header_value = headers
-            .get(&header_name)
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim);
-
-        let Some(hdr_val) = header_value else {
-            return Some((
-                StatusCode::BAD_REQUEST,
-                SdkError {
-                    code: crate::schema::HEADER_MISMATCH,
-                    message: format!(
-                        "Missing required Mcp-Param-{} header for tool '{tool_name}'; body argument '{}' is present",
-                        annotation.header_name, annotation.param_name
-                    ),
-                    data: None,
-                },
-                request_id,
-            ));
-        };
-
-        // =?base64?…?= wrapper → strict decode; else literal.
-        let expected = if let Some(b64) = hdr_val
-            .strip_prefix("=?base64?")
-            .and_then(|rest| rest.strip_suffix("?="))
-        {
-            match base64::engine::general_purpose::STANDARD.decode(b64) {
-                Ok(decoded) => match std::str::from_utf8(&decoded) {
-                    Ok(s) => s.to_string(),
-                    Err(_) => {
-                        return Some((
-                            StatusCode::BAD_REQUEST,
-                            SdkError {
-                                code: crate::schema::HEADER_MISMATCH,
-                                message: format!(
-                                    "Invalid Base64+UTF-8 value in Mcp-Param-{} header",
-                                    annotation.header_name
-                                ),
-                                data: None,
-                            },
-                            request_id,
-                        ));
-                    }
-                },
-                Err(_) => {
-                    return Some((
-                        StatusCode::BAD_REQUEST,
-                        SdkError {
-                            code: crate::schema::HEADER_MISMATCH,
-                            message: format!(
-                                "Invalid Base64 in Mcp-Param-{} header",
-                                annotation.header_name
-                            ),
-                            data: None,
-                        },
-                        request_id,
-                    ));
-                }
-            }
-        } else {
-            hdr_val.to_string()
-        };
-
-        let matches = match body_value {
-            Value::Number(n) => number_matches_header(n, &expected),
-            _ => expected == body_str.as_ref(),
-        };
-
-        if !matches {
-            return Some((
-                StatusCode::BAD_REQUEST,
-                SdkError {
-                    code: crate::schema::HEADER_MISMATCH,
-                    message: format!(
-                        "Mcp-Param-{} value does not match body argument '{}'",
-                        annotation.header_name, annotation.param_name
-                    ),
-                    data: None,
-                },
-                request_id,
-            ));
-        }
-    }
-
-    None
-}
-
-/// Compares a JSON number with a header value numerically: exact integer
-/// comparison first (`i64`/`u64`), then an `f64` fallback for fractional or
-/// exponent forms. Integers above 2^53 never go through a lossy conversion.
-#[cfg(feature = "server")]
-fn number_matches_header(n: &serde_json::Number, header: &str) -> bool {
-    // Above 2^53 an f64 can no longer tell neighbouring integers apart, so a
-    // fractional/exponent header (e.g. `42.0`) only matches an integer body
-    // below that bound; larger integers must be sent in integer form.
-    const TWO_POW_53: f64 = 9_007_199_254_740_992.0;
-    let integral_header = || {
-        header
-            .parse::<f64>()
-            .ok()
-            .filter(|h| h.is_finite() && h.fract() == 0.0 && h.abs() < TWO_POW_53)
-    };
-    if let Some(i) = n.as_i64() {
-        if let Ok(h) = header.parse::<i64>() {
-            return i == h;
-        }
-        return integral_header().is_some_and(|h| h as i64 == i);
-    }
-    if let Some(u) = n.as_u64() {
-        if let Ok(h) = header.parse::<u64>() {
-            return u == h;
-        }
-        return integral_header().is_some_and(|h| h >= 0.0 && h as u64 == u);
-    }
-    // Fractional or exponent body value.
-    match (n.as_f64(), header.parse::<f64>()) {
-        (Some(b), Ok(h)) => h.is_finite() && b == h,
-        _ => false,
-    }
-}
-
-/// Maps a JSON-RPC error code to the HTTP status the stateless transport
-/// prescribes for it (SEP-2575): `-32601` → 404; `-32602`, `-32020`,
-/// `-32021`, `-32022` → 400; everything else → 200.
-#[cfg(feature = "server")]
-pub(crate) fn status_for_rpc_error_code(code: i64) -> StatusCode {
-    match code {
-        c if c == crate::schema::METHOD_NOT_FOUND => StatusCode::NOT_FOUND,
-        c if c == crate::schema::INVALID_PARAMS
-            || c == crate::schema::HEADER_MISMATCH
-            || c == crate::schema::MISSING_REQUIRED_CLIENT_CAPABILITY
-            || c == crate::schema::UNSUPPORTED_PROTOCOL_VERSION =>
-        {
-            StatusCode::BAD_REQUEST
-        }
-        _ => StatusCode::OK,
-    }
 }
 
 /// Best-effort extraction of the JSON-RPC error code from an outgoing
@@ -971,19 +403,6 @@ pub(crate) fn rpc_error_code_in_payload(payload: &str) -> Option<i64> {
         .get("error")
         .and_then(|e| e.get("code"))
         .and_then(|c| c.as_i64())
-}
-
-pub(crate) fn valid_streaming_http_accept_header(headers: &HeaderMap) -> bool {
-    let accept_header = headers
-        .get(ACCEPT)
-        .and_then(|val| val.to_str().ok())
-        .unwrap_or("");
-
-    let types: Vec<_> = accept_header.split(',').map(|v| v.trim()).collect();
-
-    let has_event_stream = types.iter().any(|v| v.starts_with("text/event-stream"));
-    let has_json = types.iter().any(|v| v.starts_with("application/json"));
-    has_event_stream && has_json
 }
 
 pub fn error_response(
@@ -1156,6 +575,32 @@ pub(crate) async fn handle_sse_connection(
 #[cfg(all(test, feature = "server"))]
 mod tests {
     use super::*;
+    use crate::stateless::http::ParsedJsonRpc;
+    use http::HeaderMap;
+
+    async fn process_payload(
+        state: Arc<McpAppState>,
+        payload: &str,
+        auth_info: Option<AuthInfo>,
+    ) -> McpHttpResult<http::Response<GenericBody>> {
+        match ParsedJsonRpc::parse(payload) {
+            Ok(parsed) => process_incoming_message_return_parsed(state, parsed, auth_info).await,
+            Err(error) => {
+                stateless_response_to_http(crate::stateless::http::parse_error_response(&error))
+            }
+        }
+    }
+
+    fn validate_custom_headers(
+        headers: &HeaderMap,
+        payload: &str,
+        state: &McpAppState,
+    ) -> Option<(StatusCode, SdkError, Option<Value>)> {
+        let parsed = ParsedJsonRpc::parse(payload).ok()?;
+        crate::stateless::http::validate_custom_headers(headers, &parsed, &|tool_name| {
+            state.handler.tool_header_annotations(tool_name)
+        })
+    }
 
     use crate::{
         id_generator::{FastIdGenerator, UuidGenerator},
@@ -1293,29 +738,76 @@ mod tests {
     }
 
     #[test]
-    fn is_listen_request_detects_listen() {
-        let listen = r#"{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{}}"#;
-        assert!(is_listen_request(listen));
+    fn is_listen_message_detects_listen() {
+        let listen: ClientMessage = serde_json::from_str(
+            r#"{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{"notifications":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}"#,
+        )
+        .expect("listen message");
+        assert!(is_listen_message(&listen));
     }
 
     #[test]
-    fn is_listen_request_rejects_other_methods() {
-        let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}"#;
-        assert!(!is_listen_request(call));
+    fn is_listen_message_rejects_other_methods() {
+        let call: ClientMessage = serde_json::from_str(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}"#,
+        )
+        .expect("call message");
+        assert!(!is_listen_message(&call));
 
-        let discover = r#"{"jsonrpc":"2.0","id":2,"method":"server/discover","params":{}}"#;
-        assert!(!is_listen_request(discover));
+        let discover: ClientMessage = serde_json::from_str(
+            r#"{"jsonrpc":"2.0","id":2,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}"#,
+        )
+        .expect("discover message");
+        assert!(!is_listen_message(&discover));
     }
 
-    #[test]
-    fn is_listen_request_handles_batch() {
-        let batch = r#"[{"jsonrpc":"2.0","id":1,"method":"tools/list"},{"jsonrpc":"2.0","id":2,"method":"subscriptions/listen"}]"#;
-        assert!(is_listen_request(batch));
+    #[tokio::test]
+    async fn json_response_mode_notification_is_accepted() {
+        let response = process_payload(
+            header_state(),
+            r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}"#,
+            None,
+        )
+        .await
+        .expect("response");
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .expect("body")
+            .to_bytes();
+        assert!(body.is_empty());
     }
 
-    #[test]
-    fn is_listen_request_handles_invalid_json() {
-        assert!(!is_listen_request("not json"));
+    #[tokio::test]
+    async fn json_response_mode_returns_json_result() {
+        let response = process_payload(
+            header_state(),
+            r#"{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}"#,
+            None,
+        )
+        .await
+        .expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok()),
+            Some("application/json")
+        );
+        let value: Value = serde_json::from_slice(
+            &response
+                .into_body()
+                .collect()
+                .await
+                .expect("body")
+                .to_bytes(),
+        )
+        .expect("valid JSON");
+        assert_eq!(value["id"], 1);
+        assert_eq!(value["result"]["resultType"], "complete");
     }
 }
 

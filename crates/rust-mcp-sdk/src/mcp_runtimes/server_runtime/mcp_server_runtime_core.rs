@@ -1,17 +1,16 @@
 use super::ServerRuntime;
 use crate::error::SdkResult;
 use crate::mcp_handlers::mcp_server_handler_core::ServerHandlerCore;
-use crate::mcp_runtimes::server_runtime::mcp_server_runtime::method_name_for_request;
 use crate::mcp_runtimes::server_runtime::McpServerOptions;
 use crate::mcp_traits::{McpServer, McpServerHandler, RequestContext};
 use crate::schema::schema_utils::{ClientMessage, MessageFromServer, ServerMessage};
 use crate::schema::{
     schema_utils::{ClientMessages, ServerMessages},
-    RequestMetaObject, RpcError, ServerResult,
+    RpcError, ServerResult,
 };
+use crate::stateless::{method_name_for_request, request_meta};
 use async_trait::async_trait;
 use rust_mcp_schema::schema_utils::{ClientJsonrpcNotification, ClientJsonrpcRequest};
-use rust_mcp_schema::ClientRequest;
 use rust_mcp_transport::TransportDispatcher;
 use std::sync::Arc;
 
@@ -98,21 +97,5 @@ impl McpServerHandler for RuntimeCoreInternalHandler<Box<dyn ServerHandlerCore>>
             .handle_notification(client_jsonrpc_notification.into(), runtime)
             .await?;
         Ok(())
-    }
-}
-
-fn request_meta(request: &ClientRequest) -> &RequestMetaObject {
-    use rust_mcp_schema::ClientRequest::*;
-    match request {
-        DiscoverRequest(r) => &r.params.meta,
-        ListResourcesRequest(r) => &r.params.meta,
-        ListResourceTemplatesRequest(r) => &r.params.meta,
-        ReadResourceRequest(r) => &r.params.meta,
-        SubscriptionsListenRequest(r) => &r.params.meta,
-        ListPromptsRequest(r) => &r.params.meta,
-        GetPromptRequest(r) => &r.params.meta,
-        ListToolsRequest(r) => &r.params.meta,
-        CallToolRequest(r) => &r.params.meta,
-        CompleteRequest(r) => &r.params.meta,
     }
 }

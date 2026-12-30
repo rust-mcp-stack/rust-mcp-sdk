@@ -72,9 +72,12 @@ rust-mcp-actix = "2.0.0"
 rust-mcp-warp = "0.2"
 rust-mcp-rocket = "0.2"
 rust-mcp-poem = "0.2"
+
+# ...or Cloudflare Workers (wasm)
+rust-mcp-cloudflare = "0.1"
 ```
 
-These are pure additions - no features need to be toggled in `rust-mcp-sdk` itself. `rust-mcp-axum` additionally offers `ssl` and `tls-no-provider` features for TLS termination; `rust-mcp-actix`, `rust-mcp-warp`, `rust-mcp-rocket`, and `rust-mcp-poem` offer `ssl`. See [HTTP Backends](/docs/http-backends/overview) and [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http).
+These are pure additions - no features need to be toggled in `rust-mcp-sdk` itself. `rust-mcp-axum` additionally offers `ssl` and `tls-no-provider` features for TLS termination; `rust-mcp-actix`, `rust-mcp-warp`, `rust-mcp-rocket`, and `rust-mcp-poem` offer `ssl`. `rust-mcp-cloudflare` targets `wasm32-unknown-unknown` and uses the runtime-free `server-stateless` feature. See [HTTP Backends](/docs/http-backends/overview), [Cloudflare Workers](/docs/http-backends/cloudflare-workers), and [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http).
 
 ## Macros crate (optional)
 

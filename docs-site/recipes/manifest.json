@@ -161,6 +161,44 @@
       ]
     },
     {
+      "id": "cloudflare-worker",
+      "title": "MCP server on Cloudflare Workers (cf + Vite)",
+      "summary": "Runtime-free rust-mcp-sdk 2.x MCP server running on Cloudflare Workers with cf, Vite, wasm-bindgen, and a typed tool.",
+      "sdk_version": "2.x",
+      "transport": "http",
+      "auth": "none",
+      "tags": [
+        "cf",
+        "cloudflare",
+        "workers",
+        "wasm",
+        "http",
+        "streamable-http",
+        "server"
+      ],
+      "use_case": "Deploying a stateless remote MCP server globally on Cloudflare Workers without running a native server.",
+      "architecture": "rust-mcp-cloudflare McpWorker + handle_streaming over the runtime-free server-stateless feature; Vite builds the Worker and wasm-bindgen initializes the WASM module at the edge.",
+      "commands": [
+        "npm install",
+        "npm run dev",
+        "npm run deploy"
+      ],
+      "verify": [
+        "curl http://localhost:5173/health",
+        "POST MCP requests to http://localhost:5173/mcp"
+      ],
+      "next_steps": [
+        "Add tools in src/lib.rs and dispatch them from HelloHandler.",
+        "Update ALLOWED_HOSTS and ALLOWED_ORIGINS in cloudflare.config.ts for your production host and browser origin.",
+        "Add an auth hook before exposing publicly; the Cloudflare Workers guide shows JwtVerifier with Web Crypto and handle_streaming_with_auth_hook.",
+        "Use KV, D1, R2, Durable Objects, or an external service for durable state."
+      ],
+      "docs_links": [
+        "/docs/http-backends/cloudflare-workers",
+        "/docs/getting-started/add-a-tool"
+      ]
+    },
+    {
       "id": "webmcp-bridge",
       "title": "WebMCP browser bridge (plain JS + HTTP)",
       "summary": "Static HTML + plain JavaScript that registers MCP tools with WebMCP and forwards tool calls to a same-origin /mcp endpoint.",

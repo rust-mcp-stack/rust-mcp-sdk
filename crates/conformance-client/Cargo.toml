@@ -14,7 +14,7 @@ path = "src/bin/conformance-client.rs"
 rust-mcp-sdk = { workspace = true, features = ["client", "macros", "transport-streamable-http-client-reqwest", "auth-client-reqwest"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
 async-trait = { workspace = true }
 reqwest = { workspace = true, default-features = false, features = ["json", "rustls-tls"] }
 url = { workspace = true }

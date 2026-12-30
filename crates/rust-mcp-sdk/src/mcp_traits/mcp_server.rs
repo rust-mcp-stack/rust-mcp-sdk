@@ -44,8 +44,32 @@ pub(crate) fn notification_matches_filter(
     }
 }
 
-#[async_trait]
-pub trait McpServer: Sync + Send {
+/// Whether a notification is meaningful only within a subscription relationship
+/// (`subscriptions/listen`), as opposed to being tied to an in-flight request.
+///
+/// - **Subscription-scoped**: resource list/updates, tool/prompt list changes,
+///   the `subscriptions/acknowledged` handshake, and custom notifications
+///   (conservatively treated as subscription traffic so they are never leaked
+///   to clients that did not ask for them).
+/// - **Request-scoped** (returns `false`): progress, log messages, and
+///   cancellation, which the client requests per request via `_meta`.
+pub(crate) fn is_subscription_scoped(notification: &NotificationFromServer) -> bool {
+    match notification {
+        NotificationFromServer::ResourceUpdatedNotification(_)
+        | NotificationFromServer::ResourceListChangedNotification(_)
+        | NotificationFromServer::PromptListChangedNotification(_)
+        | NotificationFromServer::ToolListChangedNotification(_)
+        | NotificationFromServer::SubscriptionsAcknowledgedNotification(_)
+        | NotificationFromServer::CustomNotification(_) => true,
+        NotificationFromServer::ProgressNotification(_)
+        | NotificationFromServer::LoggingMessageNotification(_)
+        | NotificationFromServer::CancelledNotification(_) => false,
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+pub trait McpServer: super::MaybeSendSync {
     async fn start(self: Arc<Self>) -> SdkResult<()>;
 
     async fn auth_info(&self) -> RwLockReadGuard<'_, Option<AuthInfo>>;

@@ -28,7 +28,7 @@ function walk(dir) {
   if (!fs.existsSync(dir)) return [];
   const out = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+    if ((entry.name.startsWith('.') && entry.name !== '.gitignore') || entry.name === 'node_modules') continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) out.push(...walk(full));
     else if (entry.isFile()) out.push(full);
@@ -204,6 +204,14 @@ function substitute(template, vars) {
     out = out.replaceAll(`{{${key}}}`, value);
   }
   return out;
+}
+
+function recipeVars(projectName, description) {
+  return {
+    project_name: projectName,
+    crate_name: projectName.replaceAll('-', '_'),
+    description,
+  };
 }
 
 function generatedAgentsMd(recipe, files) {
@@ -389,7 +397,7 @@ function buildRecipes() {
     // Deterministic tarball with placeholders filled with recipe defaults.
     const renderedFiles = sourceFiles.map((f) => ({
       path: f.path,
-      content: substitute(f.content, { project_name: recipe.id, description: recipe.summary }),
+      content: substitute(f.content, recipeVars(recipe.id, recipe.summary)),
     }));
     writeFile(path.join(OUT_DIR, 'downloads', 'recipes', `${recipe.id}.tar.gz`), makeTarGz(recipe.id, renderedFiles));
   }

@@ -87,7 +87,8 @@ fn inject_json_schema_2020_12_keywords(tool: &mut rust_mcp_sdk::schema::Tool) {
 
 pub struct ConformanceHandler;
 
-#[async_trait]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl ServerHandler for ConformanceHandler {
     fn required_capabilities_for_tool_call(
         &self,

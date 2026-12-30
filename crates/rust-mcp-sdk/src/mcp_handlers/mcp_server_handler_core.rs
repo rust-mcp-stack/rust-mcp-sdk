@@ -1,8 +1,9 @@
+#[cfg(feature = "server")]
 use crate::mcp_server::server_runtime_core::RuntimeCoreInternalHandler;
 use crate::mcp_traits::McpServer;
-use crate::mcp_traits::{
-    McpServerHandler, RequestContext, RequiredClientCapability, ToMcpServerHandlerCore,
-};
+use crate::mcp_traits::{MaybeSendSyncStatic, RequestContext, RequiredClientCapability};
+#[cfg(feature = "server")]
+use crate::mcp_traits::{McpServerHandler, ToMcpServerHandlerCore};
 use crate::schema::*;
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -10,8 +11,9 @@ use std::sync::Arc;
 /// Defines the `ServerHandlerCore` trait for handling Model Context Protocol (MCP) server operations.
 /// Unlike `ServerHandler`, this trait offers no default implementations, providing full control over MCP message handling
 /// while ensures type-safe processing of the messages through three distinct handlers for requests, notifications, and errors.
-#[async_trait]
-pub trait ServerHandlerCore: Send + Sync + 'static {
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+pub trait ServerHandlerCore: MaybeSendSyncStatic {
     /// Returns the set of client capabilities this handler requires for
     /// the given method. Before dispatching a request the runtime calls
     /// this method and rejects the request with
@@ -55,6 +57,7 @@ pub trait ServerHandlerCore: Send + Sync + 'static {
     ) -> std::result::Result<(), RpcError>;
 }
 
+#[cfg(feature = "server")]
 impl<T: ServerHandlerCore + 'static> ToMcpServerHandlerCore for T {
     fn to_mcp_server_handler(self) -> Arc<dyn McpServerHandler + 'static> {
         Arc::new(RuntimeCoreInternalHandler::new(Box::new(self)))

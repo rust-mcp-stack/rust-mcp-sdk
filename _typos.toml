@@ -19,4 +19,7 @@ extend-ignore-re = [
   # Release Please changelog links embed commit SHAs whose letter runs can
   # tokenize into dictionary words (e.g. "0ba2b89" -> "ba").
   '\[[0-9a-f]{7,40}\]\(https://github\.com/rust-mcp-stack/rust-mcp-sdk/commit/[0-9a-f]{40}\)',
+  # Base64url JWK test fixtures contain letter runs that look like words.
+  '2xn09ylz4v42MJDt0957l7R1aZwYtoPcIIv1OHnZCBLq5OBzyElKxnndEIlAJ8cnMKpvgoGxm8cba-GbQdROewuzEGcOKuv2vAvGoHC4i0SyfKkyMo2TO-9kgyavSV3CY9l_A9bG8dtk4119qpKapozXzgPxJzckJ-D1M5uU-2XDx-78YVQn4J0NPd4qgXCrpVjApRIqlKqhl_vLaH1BOti-tTLJ7ZDxMhLls2vhhXS89N0zP5ytzfamPMUbMyt9D6eXtjebFLYRewNmlJy79jMJkR6iguPJhvDVrxClkOvx36a5ymV1w-NGU9DZ_umzFIYO_KvqbQ1GKw2nu26XQQ',
+  'oCfmA7Fw41I2PnDjaG1uaZvF6npMfWExNfaE8yFgNEIMALV1xftNPDRCeBth1dMV',
 ]

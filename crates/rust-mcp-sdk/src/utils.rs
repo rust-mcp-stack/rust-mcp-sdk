@@ -141,7 +141,7 @@ pub fn ensure_server_protocol_compatibility(
 ///     if requested == "2026-07-28" && current == "2025-11-25"
 /// ));
 /// ```
-#[cfg(feature = "server")]
+#[cfg(any(feature = "server", feature = "server-stateless"))]
 pub fn enforce_compatible_protocol_version(
     client_protocol_version: &str,
     server_protocol_version: &str,
@@ -179,6 +179,11 @@ fn parse_version(raw: &str) -> Option<ProtocolVersion> {
 
 pub fn supported_protocol_versions() -> Vec<String> {
     vec![ProtocolVersion::latest().to_string()]
+}
+
+#[cfg(any(feature = "server", feature = "server-stateless"))]
+pub(crate) fn is_supported_protocol_version(version: &str) -> bool {
+    ProtocolVersion::try_from(version).is_ok_and(|parsed| parsed == ProtocolVersion::latest())
 }
 
 /// Removes query string and hash fragment from a URL, returning the base path.

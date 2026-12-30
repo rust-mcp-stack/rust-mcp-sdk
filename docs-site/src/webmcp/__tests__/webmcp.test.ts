@@ -242,6 +242,16 @@ describe('agent identity & scaffolding tools', () => {
     expect(local.recommended_recipe).toBe('stdio-server');
     const web = JSON.parse(await recommendArchitecture({ use_case: 'webmcp browser tools', needs_browser_webmcp: true }, makeCtx()));
     expect(web.recommended_recipe).toBe('webmcp-bridge');
+    const workers = JSON.parse(await recommendArchitecture({ use_case: 'deploy MCP server on Cloudflare Workers' }, makeCtx()));
+    expect(workers.recommended_recipe).toBe('cloudflare-worker');
+    expect(workers.docs_links).toContain('/rust-mcp-sdk/docs/http-backends/cloudflare-workers');
+    const legacy = JSON.parse(
+      await recommendArchitecture({ use_case: 'deploy MCP server on Cloudflare Workers', version: '1.x' }, makeCtx()),
+    );
+    expect(legacy.version).toBe('1.x');
+    expect(legacy.docs_links.every((link: string) => !link.includes('cloudflare-workers'))).toBe(true);
+    const knowledge = JSON.parse(await recommendArchitecture({ use_case: 'add a knowledge base search tool' }, makeCtx()));
+    expect(knowledge.recommended_recipe).toBe('http-axum');
     const defaults = JSON.parse(await recommendArchitecture({}, makeCtx()));
     expect(defaults.recommended_recipe).toBe('http-axum');
     expect(defaults.version).toBe('2.x');

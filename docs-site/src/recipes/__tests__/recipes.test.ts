@@ -52,15 +52,24 @@ const versions: string[] = JSON.parse(fs.readFileSync(path.join(DOCS_SITE, 'vers
 
 const REQUIRED_FILES: Record<string, string[]> = {
   rust: ['Cargo.toml', 'src/main.rs'],
+  cloudflare: ['Cargo.toml', 'src/lib.rs', 'src/worker.js', 'cloudflare.config.ts', 'vite.config.ts', 'package.json'],
   webmcp: ['web/index.html', 'web/webmcp.js'],
 };
 
-const RUST_SDK_CRATES = ['rust-mcp-sdk', 'rust-mcp-axum', 'rust-mcp-actix', 'rust-mcp-warp', 'rust-mcp-rocket', 'rust-mcp-poem'] as const;
+const RUST_SDK_CRATES = [
+  'rust-mcp-sdk',
+  'rust-mcp-axum',
+  'rust-mcp-actix',
+  'rust-mcp-warp',
+  'rust-mcp-rocket',
+  'rust-mcp-poem',
+  'rust-mcp-cloudflare',
+] as const;
 
 function listFiles(dir: string, base = dir): string[] {
   const out: string[] = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name.startsWith('.')) continue;
+    if (entry.name.startsWith('.') && entry.name !== '.gitignore') continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) out.push(...listFiles(full, base));
     else if (entry.isFile()) out.push(path.relative(base, full).split(path.sep).join('/'));
@@ -172,7 +181,12 @@ describe('recipe manifest and sources', () => {
   it('each recipe has the required files for its kind', () => {
     for (const recipe of manifest.recipes) {
       const files = listFiles(path.join(RECIPES_DIR, recipe.id));
-      const required = recipe.id === 'webmcp-bridge' ? REQUIRED_FILES.webmcp : REQUIRED_FILES.rust;
+      const required =
+        recipe.id === 'webmcp-bridge'
+          ? REQUIRED_FILES.webmcp
+          : recipe.id === 'cloudflare-worker'
+            ? REQUIRED_FILES.cloudflare
+            : REQUIRED_FILES.rust;
       for (const file of required) {
         expect(files, `${recipe.id} is missing ${file}`).toContain(file);
       }
@@ -192,9 +206,10 @@ describe('recipe manifest and sources', () => {
       for (const file of listFiles(path.join(RECIPES_DIR, recipe.id))) {
         const content = fs.readFileSync(path.join(RECIPES_DIR, recipe.id, file), 'utf8');
         for (const match of content.matchAll(/\{\{([^}]+)\}\}/g)) {
-          expect(['project_name', 'description'], `${recipe.id}/${file} has unknown placeholder {{${match[1]}}}`).toContain(
-            match[1],
-          );
+          expect(
+            ['project_name', 'crate_name', 'description'],
+            `${recipe.id}/${file} has unknown placeholder {{${match[1]}}}`,
+          ).toContain(match[1]);
         }
       }
     }
@@ -208,6 +223,7 @@ describe('recipe manifest and sources', () => {
       'rust-mcp-warp': crateVersion('rust-mcp-warp'),
       'rust-mcp-rocket': crateVersion('rust-mcp-rocket'),
       'rust-mcp-poem': crateVersion('rust-mcp-poem'),
+      'rust-mcp-cloudflare': crateVersion('rust-mcp-cloudflare'),
     };
     for (const recipe of rustRecipes()) {
       const toml = readCargoToml(recipe.id);
@@ -215,11 +231,12 @@ describe('recipe manifest and sources', () => {
       for (const crate of RUST_SDK_CRATES) {
         const dependency = toml.dependencies?.[crate];
         if (dependency === undefined) continue;
-        expect(typeof dependency, `${recipe.id} ${crate} should be a version string`).toBe('string');
-        const requirement = dependency as string;
+        const requirement =
+          typeof dependency === 'string' ? dependency : (dependency as { version?: string }).version;
+        expect(typeof requirement, `${recipe.id} ${crate} should declare a version`).toBe('string');
         expect(requirement, `${recipe.id} ${crate} must not use path/git deps`).not.toMatch(/path\s*=|git\s*=/);
         expect(
-          semver.satisfies(workspaceVersions[crate], cargoRequirementToRange(requirement)),
+          semver.satisfies(workspaceVersions[crate], cargoRequirementToRange(requirement as string)),
           `${recipe.id}: ${crate} = "${requirement}" does not accept workspace version ${workspaceVersions[crate]}`,
         ).toBe(true);
       }
@@ -255,6 +272,22 @@ describe('recipe manifest and sources', () => {
     }
   });
 
+  it('cloudflare-worker starter wires explicit CORS and DNS allowlists from config bindings', () => {
+    const dir = path.join(RECIPES_DIR, 'cloudflare-worker');
+    const config = fs.readFileSync(path.join(dir, 'cloudflare.config.ts'), 'utf8');
+    expect(config).toContain('bindings.text');
+    expect(config).toContain('ALLOWED_HOSTS');
+    expect(config).toContain('ALLOWED_ORIGINS');
+
+    const source = fs.readFileSync(path.join(dir, 'src/lib.rs'), 'utf8');
+    expect(source).toContain('var_list(env, "ALLOWED_HOSTS")');
+    expect(source).toContain('var_list(env, "ALLOWED_ORIGINS")');
+    expect(source).toContain('CorsOrigins::List');
+    expect(source).toContain('DnsRebindingConfig');
+    expect(source).not.toContain('CorsOrigins::Any');
+    expect(source).toContain('handle_streaming');
+  });
+
   it('webmcp-bridge script is valid JavaScript', () => {
     const result = spawnSync(process.execPath, ['--check', path.join(RECIPES_DIR, 'webmcp-bridge', 'web', 'webmcp.js')], {
       encoding: 'utf8',
@@ -276,7 +309,13 @@ describe('generated recipe assets', () => {
         fs.readFileSync(path.join(GENERATED_DIR, 'recipes', `${recipe.id}.json`), 'utf8'),
       ) as GeneratedRecipe;
       const paths = generated.files.map((file) => file.path).sort();
-      expect(paths).toEqual([...listFiles(path.join(RECIPES_DIR, recipe.id)), 'AGENTS.md', 'README.md'].sort());
+      const sourcePaths = listFiles(path.join(RECIPES_DIR, recipe.id));
+      const expectedPaths = [
+        ...sourcePaths,
+        ...(sourcePaths.includes('AGENTS.md') ? [] : ['AGENTS.md']),
+        ...(sourcePaths.includes('README.md') ? [] : ['README.md']),
+      ];
+      expect(paths).toEqual(expectedPaths.sort());
       expect(paths).toContain('AGENTS.md');
       expect(paths).toContain('README.md');
       expect(fs.existsSync(path.join(GENERATED_DIR, 'recipes', `${recipe.id}.md`))).toBe(true);
@@ -296,7 +335,11 @@ describe('generated recipe assets', () => {
       const tar = parseTarGz(
         fs.readFileSync(path.join(GENERATED_DIR, 'downloads', 'recipes', `${recipe.id}.tar.gz`)),
       );
-      const expectedVars = { project_name: recipe.id, description: recipe.summary };
+      const expectedVars = {
+        project_name: recipe.id,
+        crate_name: recipe.id.replaceAll('-', '_'),
+        description: recipe.summary,
+      };
       expect([...tar.keys()].sort()).toEqual(generated.files.map((file) => `${recipe.id}/${file.path}`).sort());
       for (const file of generated.files) {
         const content = tar.get(`${recipe.id}/${file.path}`);
@@ -331,7 +374,7 @@ describe('scaffold_project with each recipe', () => {
       expect(out.files.map((file) => file.path).sort()).toEqual(generated.files.map((file) => file.path).sort());
       expect(out.download_url).toBe(`/rust-mcp-sdk/downloads/recipes/${recipe.id}.tar.gz`);
       expect(out.docs_links.every((link) => link.startsWith('/rust-mcp-sdk/docs/'))).toBe(true);
-      const vars = { project_name: 'test-app', description: 'Test app' };
+      const vars = { project_name: 'test-app', crate_name: 'test_app', description: 'Test app' };
       for (const file of generated.files) {
         const rendered = out.files.find((item) => item.path === file.path)!;
         expect(rendered.content).toBe(substitute(file.content, vars));

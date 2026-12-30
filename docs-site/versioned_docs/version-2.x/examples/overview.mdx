@@ -28,6 +28,8 @@ Each HTTP adapter crate ships the same three example targets:
 | `rust-mcp-rocket` | `rocket-mcp-hello-world` | `rocket-mcp-standalone` | `rocket-mcp-byo` |
 | `rust-mcp-poem` | `poem-mcp-hello-world` | `poem-mcp-standalone` | `poem-mcp-byo` |
 
+`rust-mcp-cloudflare` ships a `conformance` Worker example (`crates/rust-mcp-cloudflare/examples/conformance`) exercised by the official MCP conformance CI; for a starter project use the `cloudflare-worker` recipe in the [Cloudflare Workers guide](/docs/http-backends/cloudflare-workers).
+
 The hello-world targets expose a single `say_hello` tool. The notes targets expose an in-memory notes collection with `create_note`, `update_note`, `delete_note`, and `search_notes`; `notes://guide`, `notes://notes`, `notes://notes/{id}`, and `notes://assets/notes-badge.png` resources; `subscriptions/listen` resource updates; the `summarize_notes` prompt; and completions. Each standalone/BYO directory includes a README and smoke tests runnable with `cargo test -p rust-mcp-<adapter> --example <target>`. The BYO variants also serve `GET /api/notes` and `GET /api/notes/{id}` from the same `Arc<NoteStore>` as MCP.
 
 ## Running examples

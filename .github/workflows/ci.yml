@@ -77,7 +77,7 @@ jobs:
         uses: davidB/rust-cargo-make@v1
         with:
           # Pin until 0.37.25 ships its Linux musl release archive.
-          version: "0.37.24"        
+          version: "0.37.24"
 
       - name: Install nextest
         if: ${{ github.event_name != 'pull_request' || inputs.run_code_checks != false }}

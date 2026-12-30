@@ -1,22 +1,12 @@
 #![allow(clippy::enum_variant_names)]
 
-mod handler;
-mod mrtr_tools;
-mod prompts;
-mod resources;
-mod tools;
-
 use axum::{routing::get, Router};
-use handler::ConformanceHandler;
+use conformance_server::{server_details, ConformanceHandler};
 use rust_mcp_axum::{mcp_routes, McpMountOptions};
 use rust_mcp_sdk::{
     id_generator::{FastIdGenerator, UuidGenerator},
     mcp_http::{resolve_dns_middleware, DnsRebindingOptions, McpAppState, McpHttpHandler},
-    schema::{
-        Implementation, ServerCapabilities, ServerCapabilitiesPrompts, ServerCapabilitiesResources,
-        ServerCapabilitiesTools,
-    },
-    ServerDetails, ToMcpServerHandler,
+    ToMcpServerHandler,
 };
 use std::sync::Arc;
 
@@ -33,33 +23,7 @@ async fn main() -> std::io::Result<()> {
     let state = Arc::new(McpAppState {
         id_generator: Arc::new(UuidGenerator {}),
         stream_id_gen: Arc::new(FastIdGenerator::new(Some("s_"))),
-        server_details: Arc::new(ServerDetails {
-            server_info: Implementation {
-                name: "conformance-server".into(),
-                version: "0.1.0".into(),
-                title: Some("MCP Conformance Test Server".into()),
-                description: Some(
-                    "Implements all MCP conformance test scenarios for the 2026-07-28 spec.".into(),
-                ),
-                icons: vec![],
-                website_url: None,
-            },
-            capabilities: ServerCapabilities {
-                tools: Some(ServerCapabilitiesTools {
-                    list_changed: Some(true),
-                }),
-                resources: Some(ServerCapabilitiesResources {
-                    list_changed: Some(true),
-                    subscribe: Some(true),
-                }),
-                prompts: Some(ServerCapabilitiesPrompts {
-                    list_changed: Some(true),
-                }),
-                ..ServerCapabilities::default()
-            },
-            meta: None,
-            instructions: None,
-        }),
+        server_details: Arc::new(server_details()),
         handler: ConformanceHandler.to_mcp_server_handler(),
         ping_interval: std::time::Duration::from_secs(12),
         transport_options: Default::default(),

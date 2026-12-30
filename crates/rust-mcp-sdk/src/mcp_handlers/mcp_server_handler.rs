@@ -1,13 +1,14 @@
+#[cfg(feature = "server")]
+use crate::mcp_server::server_runtime::ServerRuntimeInternalHandler;
+use crate::mcp_traits::MaybeSendSyncStatic;
 use crate::mcp_traits::McpServer;
 use crate::mcp_traits::RequestContext;
 use crate::mcp_traits::RequiredClientCapability;
-use crate::{
-    mcp_server::server_runtime::ServerRuntimeInternalHandler,
-    mcp_traits::{McpServerHandler, ToMcpServerHandler},
-    schema::{
-        schema_utils::{CallToolError, CustomNotification, CustomRequest},
-        *,
-    },
+#[cfg(feature = "server")]
+use crate::mcp_traits::{McpServerHandler, ToMcpServerHandler};
+use crate::schema::{
+    schema_utils::{CallToolError, CustomNotification, CustomRequest},
+    *,
 };
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -16,8 +17,9 @@ use std::sync::Arc;
 /// It provides default implementations for request , notification and error handlers, and must be extended or
 /// overridden by developers to customize server behavior.
 #[allow(unused)]
-#[async_trait]
-pub trait ServerHandler: Send + Sync + 'static {
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+pub trait ServerHandler: MaybeSendSyncStatic {
     /// Returns the set of client capabilities this handler requires for
     /// the given method.  Before dispatching a request the runtime calls
     /// this method and rejects the request with
@@ -313,6 +315,7 @@ pub trait ServerHandler: Send + Sync + 'static {
     }
 }
 
+#[cfg(feature = "server")]
 impl<T: ServerHandler + 'static> ToMcpServerHandler for T {
     fn to_mcp_server_handler(self) -> Arc<dyn McpServerHandler + 'static> {
         Arc::new(ServerRuntimeInternalHandler::new(Box::new(self)))

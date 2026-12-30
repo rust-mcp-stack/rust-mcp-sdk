@@ -1,7 +1,7 @@
 ---
 id: overview
 title: HTTP Backends Overview
-description: Framework-agnostic mcp_http core, turnkey Axum/Actix/Warp/Rocket/Poem adapters, and bring-your-own-server wiring.
+description: Framework-agnostic mcp_http core, turnkey Axum/Actix/Warp/Rocket/Poem adapters, Cloudflare Workers wasm support, and bring-your-own-server wiring.
 ---
 
 import Tabs from '@theme/Tabs';
@@ -91,11 +91,14 @@ let router = axum::Router::new().merge(rust_mcp_axum::mcp_routes(
 
 The turnkey factories (`create_axum_server`, `create_actix_server`, `create_warp_server`, `create_rocket_server`, `create_poem_server`) build the listener, body limits, TLS (feature `ssl`), DNS-rebinding protection, shutdown signal handling and the `McpHttpServer` runtime for you, and serve a route set with `POST /mcp` as the Streamable HTTP endpoint, the legacy `/sse` and `/messages` routes for old clients when `sse_support` is enabled, and an optional `/health` probe. The BYO builders — `mcp_routes` / `mcp_routes_without_fallback` (Axum), `mcp_scope` / `mcp_configure` (Actix), `mcp_filter` / `mcp_filter_with_sse` (Warp), `mcp_routes` / `mcp_routes_with_sse` (Rocket), and `mcp_route` / `mcp_route_with_sse` (Poem) — return the same route set so you can merge it into an existing application, which is the path to take when the web server already exists. In both styles the protocol logic is identical because it all lives in the shared core.
 
+For Cloudflare Workers, `rust-mcp-cloudflare` wraps the runtime-free `StatelessHttpService` (`server-stateless`) behind `McpWorker::handle_streaming`; it needs no Tokio runtime or native listener. See [Cloudflare Workers](/docs/http-backends/cloudflare-workers).
+
 A final note on features: the backend crates require the `streamable-http` (or `sse`) feature of `rust-mcp-sdk` to compile `mcp_http` at all, and HTTPS support comes from their own `ssl` feature. See [Installation](/docs/getting-started/installation) for the exact feature matrix.
 
 ## Which page to read
 
 - Running a plain MCP server? [Axum backend](/docs/http-backends/axum) or [Actix backend](/docs/http-backends/actix) is all you need.
+- Deploying to Cloudflare Workers? [Cloudflare Workers backend](/docs/http-backends/cloudflare-workers) covers `cf`, Vite, and the starter recipe.
 - Adding auth, CORS, logging, or a custom middleware chain? [Middleware](/docs/http-backends/middleware).
 - Embedding MCP into an existing web app? [BYO server](/docs/http-backends/byo-server) and [HTTP mounting](/docs/http-backends/http-mounting).
 - Serving on another framework? [Custom HTTP framework integration](/docs/http-backends/custom-framework-integration).
@@ -103,6 +106,7 @@ A final note on features: the backend crates require the `streamable-http` (or `
 
 ## Related pages
 
+- [Cloudflare Workers backend](/docs/http-backends/cloudflare-workers)
 - [Axum backend](/docs/http-backends/axum)
 - [Actix backend](/docs/http-backends/actix)
 - [Warp backend](/docs/http-backends/warp)

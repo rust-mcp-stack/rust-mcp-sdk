@@ -18,7 +18,7 @@ async-trait = { workspace = true }
 axum = { workspace = true }
 axum-server = { workspace = true, features = [] }
 rustls = { workspace = true, optional = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
 futures = { workspace = true }
 tracing = { workspace = true }
 http = { workspace = true }

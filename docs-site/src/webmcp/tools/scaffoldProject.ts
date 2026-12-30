@@ -86,6 +86,7 @@ export async function scaffoldProject(args: Record<string, unknown>, ctx: ToolCo
 
   const vars = {
     project_name: projectName,
+    crate_name: projectName.replaceAll('-', '_'),
     description: description || recipe.summary,
   };
   const files = recipe.files.map((file) => ({

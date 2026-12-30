@@ -17,5 +17,5 @@
       "@site/*": ["./*"]
     }
   },
-  "exclude": [".docusaurus", "build"]
+  "exclude": [".docusaurus", "build", "recipes/cloudflare-worker"]
 }

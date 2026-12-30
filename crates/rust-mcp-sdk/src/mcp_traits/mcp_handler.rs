@@ -1,12 +1,12 @@
 use async_trait::async_trait;
 
-#[cfg(feature = "server")]
+#[cfg(any(feature = "server", feature = "server-stateless"))]
 use rust_mcp_schema::schema_utils::{ClientJsonrpcNotification, ClientJsonrpcRequest};
 
 #[cfg(feature = "client")]
 use rust_mcp_schema::schema_utils::ServerJsonrpcRequest;
 
-#[cfg(feature = "server")]
+#[cfg(any(feature = "server", feature = "server-stateless"))]
 use crate::schema::ServerResult;
 
 #[cfg(feature = "client")]
@@ -14,17 +14,20 @@ use crate::schema::schema_utils::{NotificationFromServer, ResultFromClient};
 
 use crate::error::SdkResult;
 use crate::schema::RpcError;
-#[cfg(feature = "server")]
+#[cfg(any(feature = "server", feature = "server-stateless"))]
 use std::sync::Arc;
 
 #[cfg(feature = "client")]
 use super::mcp_client::McpClient;
-#[cfg(feature = "server")]
+#[cfg(any(feature = "server", feature = "server-stateless"))]
 use super::mcp_server::McpServer;
+#[cfg(any(feature = "server", feature = "server-stateless"))]
+use super::MaybeSendSync;
 
-#[cfg(feature = "server")]
-#[async_trait]
-pub trait McpServerHandler: Send + Sync {
+#[cfg(any(feature = "server", feature = "server-stateless"))]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+pub trait McpServerHandler: MaybeSendSync {
     async fn handle_request(
         &self,
         client_jsonrpc_request: ClientJsonrpcRequest,

@@ -1,0 +1,108 @@
+name: ☁️ Cloudflare Workers Conformance (2026-07-28)
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/cloudflare.yml'
+  pull_request:
+    branches:
+      - "**"
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/cloudflare.yml'
+
+concurrency:
+  group: cloudflare-${{ github.event.pull_request.number || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  cloudflare-conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CONFORMANCE_VERSION: "0.2.0-alpha.12"
+      CLOUDFLARE_PORT: "8787"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/rust-mcp-cloudflare/examples/conformance/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cloudflare
+
+      - name: Check WASM adapter
+        run: |
+          cargo check -p rust-mcp-cloudflare --target wasm32-unknown-unknown
+          cargo check -p rust-mcp-cloudflare --features jwt --target wasm32-unknown-unknown
+          if cargo tree -p rust-mcp-cloudflare --features jwt --target wasm32-unknown-unknown -e normal --prefix none \
+            | grep -Eq '^(reqwest|rustls|native-tls|openssl|aws-lc-rs|jsonwebtoken|ring|uuid|getrandom) v'; then
+            echo "::error::Forbidden native dependency in wasm graph"
+            exit 1
+          fi
+
+      - name: Test adapter and JWT parsing (native)
+        run: cargo test -p rust-mcp-cloudflare --features jwt --lib
+
+      - name: Install wasm-bindgen CLI
+        run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
+
+      - name: Test JWT Web Crypto verification (wasm)
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: cargo test -p rust-mcp-cloudflare --features jwt --target wasm32-unknown-unknown --lib
+
+      - name: Install Worker tooling
+        working-directory: crates/rust-mcp-cloudflare/examples/conformance
+        run: npm ci
+
+      - name: Build conformance Worker
+        working-directory: crates/rust-mcp-cloudflare/examples/conformance
+        run: npm run build:wasm
+
+      - name: Validate production Worker build
+        working-directory: crates/rust-mcp-cloudflare/examples/conformance
+        run: npx --no-install cf build
+
+      - name: Start local Worker
+        working-directory: crates/rust-mcp-cloudflare/examples/conformance
+        run: |
+          setsid npx --no-install cf dev --port "$CLOUDFLARE_PORT" --host 127.0.0.1 > /tmp/cf-dev.log 2>&1 &
+          echo $! > /tmp/cf-dev.pid
+          timeout 90 bash -c 'until curl -sf http://127.0.0.1:8787/health; do sleep 0.5; done'
+
+      - name: Run full MCP 2026-07-28 conformance
+        run: |
+          npx --yes @modelcontextprotocol/conformance@${CONFORMANCE_VERSION} server \
+            --url http://127.0.0.1:8787/mcp \
+            --spec-version 2026-07-28 \
+            --suite all
+          npx --yes @modelcontextprotocol/conformance@${CONFORMANCE_VERSION} server \
+            --url http://127.0.0.1:8787/mcp \
+            --requirements 2026-07-28
+
+      - name: Stop local Worker
+        if: always()
+        run: |
+          pid="$(cat /tmp/cf-dev.pid 2>/dev/null || true)"
+          if [ -n "$pid" ]; then
+            kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+          fi

@@ -1,0 +1,374 @@
+---
+id: cloudflare-workers
+title: Cloudflare Workers
+description: Run a runtime-free stateless MCP 2026-07-28 server on Cloudflare Workers with rust-mcp-cloudflare, cf, and Vite
+---
+
+`rust-mcp-cloudflare` runs `rust-mcp-sdk` on `wasm32-unknown-unknown` without a Tokio runtime, native HTTP stack, or long-lived server process. Workers use the same `ServerHandler` API as native servers, with `?Send` futures and isolate-local state.
+
+## Scaffold a starter
+
+Download the [cloudflare-worker starter](https://rust-mcp-stack.github.io/rust-mcp-sdk/downloads/recipes/cloudflare-worker.tar.gz) or use the docs `scaffold_project` tool with `recipe_id: "cloudflare-worker"`. It includes a typed `say_hello` tool, the wasm-bindgen entrypoint, `cloudflare.config.ts`, and Vite configuration.
+
+```sh
+# one-time prerequisites
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.131 --locked
+
+cd my-mcp-worker
+npm install
+npm run dev
+```
+
+`cf dev` prints the local URL (Vite defaults to `http://localhost:5173/`). Check `GET /health`, then point an MCP client at `POST /mcp`.
+
+```sh
+curl http://localhost:5173/health
+```
+
+The starter has no authentication and binds only to local hosts and origins. Review [Production security](#production-security) before deploying it publicly.
+
+## Build and deploy
+
+```sh
+npm run build       # build wasm + validate the production Worker bundle
+npx cf auth login   # first deploy only
+npm run deploy      # build wasm + cf deploy
+```
+
+The template installs `cf`, `vite`, and `@cloudflare/vite-plugin` locally, so a global `cf` install is optional. The Cloudflare Vite plugin imports `.wasm` files as `WebAssembly.Module`, matching the wasm-bindgen wrapper in `src/worker.js`; no Wrangler config or `CompiledWasm` rule is needed.
+
+## Minimal setup
+
+The starter's `package.json` wires the wasm build and `cf` commands; `src/worker.js` initializes the wasm-bindgen module before calling the Rust `fetch` handler.
+
+```json title="package.json"
+{
+  "name": "my-mcp-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:wasm": "cargo build --release --target wasm32-unknown-unknown --target-dir target && wasm-bindgen --target web --no-typescript --out-dir pkg target/wasm32-unknown-unknown/release/my_mcp_worker.wasm",
+    "check": "cargo check --target wasm32-unknown-unknown --target-dir target",
+    "dev": "npm run build:wasm && cf dev",
+    "build": "npm run build:wasm && cf build",
+    "deploy": "npm run build:wasm && cf deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.0",
+    "cf": "^1.4.0",
+    "vite": "^8.0.0"
+  }
+}
+```
+
+```toml title="Cargo.toml"
+[dependencies]
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+worker = { version = "=0.8.6", features = ["http"] }
+wasm-bindgen = "=0.2.131"
+rust-mcp-cloudflare = "0.1.0"
+rust-mcp-sdk = { version = "2.3.0", default-features = false, features = ["macros", "server-stateless"] }
+```
+
+```rust title="src/lib.rs"
+use async_trait::async_trait;
+use rust_mcp_cloudflare::{
+    CorsConfig, CorsOrigins, DnsRebindingConfig, McpWorker, McpWorkerConfig,
+    WorkerStreamingResponse,
+};
+use rust_mcp_sdk::{
+    mcp_server::ServerHandler,
+    schema::{Implementation, ServerCapabilities},
+    ServerDetails,
+};
+use std::sync::{Arc, OnceLock};
+use worker::{event, Context, Env, HttpRequest};
+
+struct HelloHandler;
+
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+impl ServerHandler for HelloHandler {}
+
+fn server_details() -> ServerDetails {
+    ServerDetails {
+        server_info: Implementation {
+            name: "my-mcp-worker".to_string(),
+            version: "0.1.0".to_string(),
+            ..Implementation::default()
+        },
+        capabilities: ServerCapabilities::default(),
+        instructions: None,
+        meta: None,
+    }
+}
+
+static WORKER: OnceLock<McpWorker> = OnceLock::new();
+
+fn var_list(env: &Env, name: &str) -> Vec<String> {
+    env.var(name)
+        .map(|value| {
+            value
+                .to_string()
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn worker(env: &Env) -> &'static McpWorker {
+    WORKER.get_or_init(|| {
+        let allowed_hosts = var_list(env, "ALLOWED_HOSTS");
+        let allowed_origins = var_list(env, "ALLOWED_ORIGINS");
+        McpWorker::with_config(
+            Arc::new(server_details()),
+            McpWorkerConfig {
+                health_path: Some("/health".to_string()),
+                cors: Some(CorsConfig {
+                    allow_origins: CorsOrigins::List(allowed_origins.clone()),
+                    ..CorsConfig::default()
+                }),
+                dns_rebinding: Some(DnsRebindingConfig {
+                    allowed_hosts,
+                    allowed_origins,
+                }),
+                ..McpWorkerConfig::default()
+            },
+        )
+    })
+}
+
+#[event(fetch)]
+pub async fn fetch(
+    req: HttpRequest,
+    env: Env,
+    _ctx: Context,
+) -> worker::Result<WorkerStreamingResponse> {
+    Ok(worker(&env).handle_streaming(req, HelloHandler).await)
+}
+```
+
+```ts title="cloudflare.config.ts"
+import { bindings, defineConfig } from "cf/config";
+
+export default defineConfig({
+  worker: {
+    name: "my-mcp-worker",
+    entrypoint: "src/worker.js",
+    compatibilityDate: "2026-12-26",
+    env: {
+      ALLOWED_HOSTS: bindings.text("localhost,127.0.0.1"),
+      ALLOWED_ORIGINS: bindings.text("http://localhost:5173"),
+    },
+  },
+});
+```
+
+```ts title="vite.config.ts"
+import { cloudflare } from "@cloudflare/vite-plugin";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [cloudflare()],
+});
+```
+
+```js title="src/worker.js"
+import { fetch as wasmFetch, initSync } from "../pkg/my_mcp_worker.js";
+import wasmModule from "../pkg/my_mcp_worker_bg.wasm";
+
+let initialized = false;
+
+export default {
+  async fetch(request, env, ctx) {
+    if (!initialized) {
+      initSync({ module: wasmModule });
+      initialized = true;
+    }
+    return wasmFetch(request, env, ctx);
+  },
+};
+```
+
+## Production security
+
+A deployed Worker is reachable on the public internet. The adapter does not provide authentication, an OAuth authorization server, or rate limiting, and `McpWorkerConfig::default()` leaves CORS and DNS allowlists disabled. Before exposing a Worker publicly:
+
+- **Add authentication.** Wire `handle_with_auth`, `handle_with_auth_hook`, or their streaming variants and reject requests without valid credentials. The optional `jwt` feature verifies asymmetric bearer JWTs against a JWKS using Web Crypto.
+- **Set explicit CORS origins.** Use `CorsConfig { allow_origins: CorsOrigins::list([...]), ..CorsConfig::default() }`. `CorsConfig::default()` fails closed with an empty origin list; use `CorsOrigins::Any` only for intentionally public, unauthenticated endpoints.
+- **Set explicit DNS allowlists.** Use `DnsRebindingConfig { allowed_hosts: [...], allowed_origins: [...] }` with your exact public host and browser origin. The checks run before `/health`, path lookup, CORS preflight, and the auth hook.
+- **Keep credentials in bindings.** Declare non-secret configuration with `bindings.text(...)` and secrets with `bindings.secret()` in `cloudflare.config.ts`; never commit secret values or put secrets in text bindings.
+- **Enforce authorization and limits.** The auth hook only establishes identity and scopes. Check ownership/scopes in tools and resources, and add rate limiting or abuse controls at Cloudflare or in your app. `subscriptions/listen` and the JWKS cache are isolate-local; `tasks-*` (SEP-2663) is not implemented.
+
+### CORS and DNS checks
+
+`CorsConfig::allow_origins` accepts an exact origin list or `Any`. For `OPTIONS` preflight, a list policy returns `400` when `Origin` is missing, `403` for a disallowed origin, `405` for a disallowed `Access-Control-Request-Method`, and `400` for a requested header not covered by `allow_headers` (entries ending in `*`, such as `mcp-param-*`, match by prefix; allowed requested headers are echoed in `Access-Control-Allow-Headers`). List responses include `Vary: Origin`. Normal responses echo an allowed `Origin` and omit `Access-Control-Allow-Origin` for disallowed or missing origins; `Any` sends `*` when an `Origin` is present.
+
+`DnsRebindingConfig` matches `allowed_hosts` as exact `host[:port]` (or host-only to allow any port) and `allowed_origins` as exact `scheme://host[:port]` (or scheme+host to allow any port). An empty list skips that half of the check, so configure both for production. CORS does not replace authentication or server-side origin checks: non-browser clients do not enforce CORS.
+
+### Verify bearer JWTs with Web Crypto
+
+Enable the optional `jwt` feature on `rust-mcp-cloudflare`. It adds no native crypto or HTTP crates to the wasm graph: signatures are verified with Web Crypto, and JWKS documents are fetched with `worker::Fetch`.
+
+```toml title="Cargo.toml (change)"
+rust-mcp-cloudflare = { version = "0.1.0", features = ["jwt"] }
+```
+
+Configure bindings for the browser origin, Worker host, and identity provider:
+
+```ts title="cloudflare.config.ts (production)"
+import { bindings, defineConfig } from "cf/config";
+
+export default defineConfig((ctx) => ({
+  worker: {
+    name: "my-mcp-worker",
+    entrypoint: "src/worker.js",
+    compatibilityDate: "2026-12-26",
+    env: {
+      AUTH_ISSUER: bindings.text("https://auth.example.com"),
+      AUTH_AUDIENCE: bindings.text("https://mcp.example.com/mcp"),
+      AUTH_JWKS_URL: bindings.text("https://auth.example.com/.well-known/jwks.json"),
+      ALLOWED_HOSTS: bindings.text(
+        ctx.mode === "production" ? "mcp.example.com" : "localhost,127.0.0.1",
+      ),
+      ALLOWED_ORIGINS: bindings.text(
+        ctx.mode === "production" ? "https://app.example.com" : "http://localhost:5173",
+      ),
+      // Put credentials, signing keys, or API tokens in secrets, not text bindings:
+      // API_TOKEN: bindings.secret(),
+    },
+  },
+}));
+```
+
+Wire the verifier into `handle_streaming_with_auth_hook`. `JwtVerifier` clones share a per-isolate JWKS cache, so reuse it through a `OnceLock`. The example fails startup with a Worker error if bindings are missing or invalid, while token failures return `401 Unauthorized`:
+
+```rust title="src/lib.rs (with server_details() and HelloHandler from above)"
+use rust_mcp_cloudflare::jwt::{JwtVerifier, JwtVerifierConfig};
+use rust_mcp_cloudflare::{
+    CorsConfig, CorsOrigins, DnsRebindingConfig, McpWorker, McpWorkerConfig,
+    WorkerStreamingResponse,
+};
+use rust_mcp_sdk::schema::schema_utils::SdkError;
+use std::sync::{Arc, OnceLock};
+use worker::{event, Context, Env, HttpRequest};
+
+static WORKER: OnceLock<Result<McpWorker, String>> = OnceLock::new();
+static VERIFIER: OnceLock<Result<JwtVerifier, String>> = OnceLock::new();
+
+fn required(env: &Env, name: &str) -> Result<String, String> {
+    env.var(name)
+        .map(|value| value.to_string())
+        .map_err(|error| format!("missing binding {name}: {error}"))
+}
+
+fn split_list(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn worker_config(env: &Env) -> Result<McpWorkerConfig, String> {
+    let allowed_hosts = split_list(&required(env, "ALLOWED_HOSTS")?);
+    let allowed_origins = split_list(&required(env, "ALLOWED_ORIGINS")?);
+    if allowed_hosts.is_empty() || allowed_origins.is_empty() {
+        return Err("ALLOWED_HOSTS and ALLOWED_ORIGINS must not be empty".to_string());
+    }
+    Ok(McpWorkerConfig {
+        health_path: Some("/health".to_string()),
+        cors: Some(CorsConfig {
+            allow_origins: CorsOrigins::List(allowed_origins.clone()),
+            ..CorsConfig::default()
+        }),
+        dns_rebinding: Some(DnsRebindingConfig {
+            allowed_hosts,
+            allowed_origins,
+        }),
+        ..McpWorkerConfig::default()
+    })
+}
+
+fn worker(env: &Env) -> Result<&'static McpWorker, String> {
+    WORKER
+        .get_or_init(|| {
+            worker_config(env)
+                .map(|config| McpWorker::with_config(Arc::new(server_details()), config))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+fn verifier(env: &Env) -> Result<&'static JwtVerifier, String> {
+    VERIFIER
+        .get_or_init(|| {
+            let config = JwtVerifierConfig::new(
+                required(env, "AUTH_JWKS_URL")?,
+                required(env, "AUTH_ISSUER")?,
+                split_list(&required(env, "AUTH_AUDIENCE")?),
+            );
+            JwtVerifier::new(config).map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+#[event(fetch)]
+pub async fn fetch(
+    req: HttpRequest,
+    env: Env,
+    _ctx: Context,
+) -> worker::Result<WorkerStreamingResponse> {
+    let worker = worker(&env).map_err(worker::Error::from)?;
+    let verifier = verifier(&env).map_err(worker::Error::from)?;
+    Ok(worker
+        .handle_streaming_with_auth_hook(
+            req,
+            &env,
+            HelloHandler,
+            async |headers, _env| {
+                verifier
+                    .authenticate(headers)
+                    .await
+                    .map(Some)
+                    .map_err(SdkError::from)
+            },
+        )
+        .await)
+}
+```
+
+`JwtVerifier::new` requires an HTTPS JWKS URL, a non-empty exact issuer, and one or more audiences (comma-separated in the binding above). The verifier:
+
+- Accepts only asymmetric algorithms (`RS256`/`384`/`512`, `PS256`/`384`/`512`, `ES256`/`384`, `EdDSA`) and rejects `HS*` and `none`.
+- Requires a `kid`, fetches the JWKS with `worker::Fetch`, caches keys per isolate for five minutes by default, and refreshes on cache expiry or an unknown `kid` (key rotation). Fetch or parse failures fail closed.
+- Verifies the signature before building `AuthInfo`. It requires `exp`, validates `exp`/`nbf` with 60 seconds of leeway, checks exact `iss` and `aud` intersection, and maps `sub`, `azp`/`client_id`/`application_id`, `scope`, `jti`, and `aud` into `AuthInfo`.
+- Rejects `crit`, unsupported `b64`, malformed tokens, and tokens longer than 8 KiB. The JWKS cache is not shared across isolates.
+
+For opaque tokens or a non-JWKS provider, use `handle_streaming_with_auth_hook` with your own verification logic and return `AuthInfo`; the hook runs after DNS/CORS preflight checks and its `SdkError` is returned as `401 Unauthorized`.
+
+## Supported surface and limits
+
+- `POST /mcp` over MCP `2026-07-28`, including `server/discover`, tools, resources, prompts, MRTR, header validation, progress/log SSE, and `subscriptions/listen`.
+- `OPTIONS`/CORS is opt-in; `CorsConfig::default()` fails closed with an empty origin list. `GET /health`, DNS Host/Origin allowlists via `DnsRebindingConfig`, and auth via `handle*_with_auth` / `handle*_with_auth_hook` (plus the optional `jwt` verifier) are explicit configuration.
+- `GET`/`DELETE` return `405`. There are no sessions or legacy SSE endpoints.
+- Subscriptions and the JWKS cache use isolate-local state. Cross-isolate notification delivery needs Durable Objects or an external broker.
+- Worker memory is isolate-local and can disappear; use KV, D1, R2, Durable Objects, or an external service for durable state.
+- Optional `tasks-*` (SEP-2663) extension methods are not implemented.
+
+## Related pages
+
+- [Axum Backend](/docs/http-backends/axum)
+- [DNS Rebinding](/docs/http-backends/dns-rebinding)
+- [Health Checks](/docs/http-backends/health-checks)
+- [Production Checklist](/docs/deployment/production-checklist)
+- [Authentication Overview](/docs/auth/overview)
+- [Server Subscriptions](/docs/servers/subscriptions)

@@ -17,6 +17,7 @@ Role features:
 | Feature | Enables | Notes |
 |---------|---------|-------|
 | `server` | `mcp_server` module: runtimes, `ServerHandler`, `McpServerOptions` | required for servers |
+| `server-stateless` | runtime-free `ServerHandler` dispatch and `stateless` HTTP service for wasm/edge hosts | no Tokio runtime/IO or `reqwest`; pair with `macros` when using macros |
 | `client` | `mcp_client` module: runtimes, `ClientHandler` | required for clients |
 | `macros` | re-exports `rust-mcp-macros` as `rust_mcp_sdk::macros` | pulls `rust-mcp-macros/sdk`; `tool_box!`/`mcp_icon!` do **not** need it |
 | `server-http` | server HTTP core (`mcp_http`): Streamable HTTP + shared header/body validation | pulls `http-body*`, `tokio-stream`; **no `reqwest`** |
@@ -46,6 +47,8 @@ Sensible starting points:
 rust-mcp-sdk = { version = "2.0.0", default-features = false, features = ["server", "macros", "stdio"] }
 # HTTP server (no reqwest)
 rust-mcp-sdk = { version = "2.0.0", default-features = false, features = ["server-http", "macros"] }
+# Runtime-free wasm server (Cloudflare Workers)
+rust-mcp-sdk = { version = "2.3.0", default-features = false, features = ["server-stateless", "macros"] }
 # HTTP client only
 rust-mcp-sdk = { version = "2.0.0", default-features = false, features = ["client", "transport-streamable-http-client-reqwest"] }
 ```
@@ -61,10 +64,12 @@ touch it directly.
 |-------|----------|
 | `rust-mcp-axum` | `ssl` — rustls via `axum-server`; `tls-no-provider` — TLS types without a default crypto provider (you install one, e.g. in a cloud build) |
 | `rust-mcp-actix` | `ssl` — rustls 0.23 for `actix-web` |
+| `rust-mcp-cloudflare` | No features; wasm-only `McpWorker` over `rust-mcp-sdk/server-stateless`, built with `cf` and Vite |
 
-All backend crates depend on `rust-mcp-sdk` with `server-http`. Their default `sse` and `auth` features remain
+The native backend crates depend on `rust-mcp-sdk` with `server-http`. Their default `sse` and `auth` features remain
 backward-compatible umbrellas mapping to SDK `sse`/`auth`; opt into `server-sse`, `server-auth`, and
-`server-auth-remote` with `default-features = false` for `reqwest`-free server builds. Enabling `ssl` and then calling `axum_server::...` without a process-wide crypto provider
+`server-auth-remote` with `default-features = false` for `reqwest`-free server builds. `rust-mcp-cloudflare` uses
+`server-stateless` instead, keeping a Tokio-runtime-free wasm graph. Enabling `ssl` and then calling `axum_server::...` without a process-wide crypto provider
 is the classic "no process-level CryptoProvider" panic — setup is on
 [TLS](/docs/http-backends/tls).
 

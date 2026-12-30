@@ -2,30 +2,30 @@ use super::http_utils::error_response;
 #[cfg(feature = "server-sse")]
 use super::http_utils::handle_sse_connection;
 #[cfg(feature = "server")]
-use super::http_utils::validate_custom_headers;
-#[cfg(feature = "server")]
-use super::http_utils::{
-    jsonrpc_error_response, validate_mcp_protocol_version_header, validate_standard_headers,
-    validate_stateless_request,
-};
+use super::http_utils::jsonrpc_error_response;
 use super::types::GenericBody;
 use crate::auth::AuthInfo;
 #[cfg(feature = "server-auth")]
 use crate::auth::AuthProvider;
 #[cfg(all(feature = "server", feature = "server-http"))]
-use crate::mcp_http::http_utils::{process_incoming_message, process_incoming_message_return};
+use crate::mcp_http::http_utils::{
+    process_incoming_message, process_incoming_message_return_parsed, stateless_response_to_http,
+};
 #[cfg(any(feature = "server-auth", feature = "server-sse"))]
 use crate::mcp_http::middleware::compose;
 #[cfg(feature = "server-auth")]
 use crate::mcp_http::McpHttpError;
-#[cfg(feature = "server-http")]
-use crate::mcp_http::{
-    http_utils::{acceptable_content_type, valid_streaming_http_accept_header},
-    McpAppState, McpHttpResult,
-};
 use crate::mcp_http::{BoxFutureResponse, Middleware, RequestHandler};
 use crate::mcp_http::{GenericBodyExt, HealthHandler, RequestExt};
+#[cfg(feature = "server-http")]
+use crate::mcp_http::{McpAppState, McpHttpResult};
 use crate::schema::schema_utils::SdkError;
+#[cfg(feature = "server")]
+use crate::stateless::http::{
+    acceptable_content_type, valid_accept_header, validate_custom_headers,
+    validate_mcp_protocol_version_header, validate_standard_headers, validate_stateless_request,
+    ParsedJsonRpc,
+};
 use http::{self, HeaderMap, Method, StatusCode, Uri};
 use std::sync::Arc;
 
@@ -368,7 +368,7 @@ impl McpHttpHandler {
     ) -> McpHttpResult<http::Response<GenericBody>> {
         let headers = request.headers();
 
-        if !valid_streaming_http_accept_header(headers) {
+        if !valid_accept_header(headers, false) {
             let error = SdkError::bad_request()
                 .with_message(r#"Client must accept both application/json and text/event-stream"#);
             return error_response(StatusCode::NOT_ACCEPTABLE, error);
@@ -387,33 +387,47 @@ impl McpHttpHandler {
         }
 
         let payload = request.body();
+        let parsed = ParsedJsonRpc::parse(payload);
 
-        // SEP-2575 stateless-request gate: validate per-request `_meta`,
-        // header/`_meta` version agreement, and version support before any
-        // dispatching.
-        if let Some((status, error, request_id)) = validate_stateless_request(headers, payload) {
-            return jsonrpc_error_response(status, error, request_id);
+        if let Ok(parsed) = &parsed {
+            // SEP-2575 stateless-request gate: validate per-request `_meta`,
+            // header/`_meta` version agreement, and version support before any
+            // dispatching.
+            if let Some((status, error, request_id)) = validate_stateless_request(headers, parsed) {
+                return jsonrpc_error_response(status, error, request_id);
+            }
+
+            // SEP-2243 standard-header gate: `Mcp-Method` must match the request
+            // method and `Mcp-Name` must match the target name/uri.
+            if let Some((status, error, request_id)) = validate_standard_headers(headers, parsed) {
+                return jsonrpc_error_response(status, error, request_id);
+            }
+
+            // SEP-2243 custom-header gate: for tools with `x-mcp-header`
+            // annotations, validate `Mcp-Param-*` headers against the body.
+            if let Some((status, error, request_id)) =
+                validate_custom_headers(headers, parsed, &|tool_name| {
+                    state.handler.tool_header_annotations(tool_name)
+                })
+            {
+                return jsonrpc_error_response(status, error, request_id);
+            }
         }
 
-        // SEP-2243 standard-header gate: `Mcp-Method` must match the request
-        // method and `Mcp-Name` must match the target name/uri.
-        if let Some((status, error, request_id)) = validate_standard_headers(headers, payload) {
-            return jsonrpc_error_response(status, error, request_id);
-        }
-
-        // SEP-2243 custom-header gate: for tools with `x-mcp-header`
-        // annotations, validate `Mcp-Param-*` headers against the body.
-        if let Some((status, error, request_id)) = validate_custom_headers(headers, payload, &state)
-        {
-            return jsonrpc_error_response(status, error, request_id);
-        }
-
-        let response = if state.enable_json_response {
-            process_incoming_message_return(state, payload, auth_info).await
+        if state.enable_json_response {
+            match parsed {
+                Ok(parsed) => {
+                    process_incoming_message_return_parsed(state, parsed, auth_info).await
+                }
+                Err(error) => {
+                    stateless_response_to_http(crate::stateless::http::parse_error_response(&error))
+                }
+            }
         } else {
-            process_incoming_message(state, payload, auth_info).await
-        };
-
-        response
+            match parsed.and_then(|parsed| parsed.into_message()) {
+                Ok(message) => process_incoming_message(state, message, auth_info).await,
+                Err(_) => error_response(StatusCode::BAD_REQUEST, SdkError::parse_error()),
+            }
+        }
     }
 }

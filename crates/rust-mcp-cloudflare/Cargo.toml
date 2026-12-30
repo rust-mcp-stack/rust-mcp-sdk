@@ -1,0 +1,46 @@
+[package]
+name = "rust-mcp-cloudflare"
+version = "0.1.0"
+authors = ["Ali Hashemi"]
+categories = ["web-programming", "asynchronous", "network-programming"]
+description = "Cloudflare Workers adapter for runtime-free stateless MCP servers"
+repository = "https://github.com/rust-mcp-stack/rust-mcp-sdk"
+documentation = "https://docs.rs/rust-mcp-cloudflare"
+keywords = ["rust-mcp-stack", "MCP", "mcp-server", "cloudflare", "workers"]
+license = "MIT"
+edition = "2021"
+rust-version = { workspace = true }
+publish=false
+
+[dependencies]
+rust-mcp-sdk = { workspace = true, default-features = false, features = ["macros", "server-stateless"] }
+worker = { version = "=0.8.6", features = ["http"] }
+# Pin the companion crates: 0.8.7+ requires Rust 1.91 (workspace MSRV is 1.89).
+worker-sys = "=0.8.6"
+worker-macros = "=0.8.6"
+bytes = { workspace = true }
+http = { workspace = true }
+http-body = { workspace = true }
+http-body-util = { workspace = true }
+serde_json = { workspace = true }
+base64 = { workspace = true, optional = true }
+sha2 = { version = "0.11", optional = true }
+web-time = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+futures = { workspace = true, optional = true }
+web-sys = { version = "0.3", optional = true, features = [
+    "Crypto",
+    "CryptoKey",
+    "SubtleCrypto",
+] }
+
+[dev-dependencies]
+wasm-bindgen-test = "0.3.81"
+
+[features]
+default = []
+jwt = ["dep:base64", "dep:futures", "dep:sha2", "dep:web-time", "dep:web-sys"]
+
+[lints]
+workspace = true

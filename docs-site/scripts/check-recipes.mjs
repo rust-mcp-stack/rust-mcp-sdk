@@ -39,7 +39,7 @@ const META = {
 function walk(dir) {
   const out = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name.startsWith('.')) continue;
+    if (entry.name.startsWith('.') && entry.name !== '.gitignore') continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) out.push(...walk(full));
     else if (entry.isFile()) out.push(full);
@@ -55,16 +55,24 @@ function prepareRecipe(recipe) {
   fs.cpSync(srcDir, destDir, { recursive: true });
 
   const projectName = `check-${recipe.id}`;
+  const crateName = projectName.replaceAll('-', '_');
   const description = `Smoke-check project for the ${recipe.id} recipe`;
   for (const file of walk(destDir)) {
     let content = fs.readFileSync(file, 'utf8');
-    content = content.replaceAll('{{project_name}}', projectName).replaceAll('{{description}}', description);
+    content = content
+      .replaceAll('{{project_name}}', projectName)
+      .replaceAll('{{crate_name}}', crateName)
+      .replaceAll('{{description}}', description);
     if (path.basename(file) === 'Cargo.toml') {
       if (!registry) {
-        content = content.replace(/^(rust-mcp-(?:sdk|axum|actix|warp|rocket|poem))\s*=\s*"[^"]*"\s*$/gm, (_, crate) => {
+        content = content.replace(/^(rust-mcp-(?:sdk|axum|actix|warp|rocket|poem|cloudflare))\s*=\s*"[^"]*"\s*$/gm, (_, crate) => {
           const cratePath = path.join(REPO_ROOT, 'crates', crate);
           return `${crate} = { path = ${JSON.stringify(cratePath)} }`;
         });
+        content = content.replace(
+          /^rust-mcp-sdk\s*=\s*\{\s*version\s*=\s*"[^"]*"\s*,\s*(.*)\}\s*$/gm,
+          (_, rest) => `rust-mcp-sdk = { path = ${JSON.stringify(path.join(REPO_ROOT, 'crates', 'rust-mcp-sdk'))}, ${rest}}`,
+        );
       }
       if (!/^\[workspace\]/m.test(content)) content = `${content.trimEnd()}\n\n[workspace]\n`;
     }
@@ -176,6 +184,78 @@ function startServer(binPath, extraEnv) {
     stderr += chunk.toString();
   });
   return { child, getStderr: () => stderr.trim() };
+}
+
+function killProcessGroup(child) {
+  if (child.exitCode !== null) return;
+  if (process.platform !== 'win32' && child.pid) {
+    try {
+      process.kill(-child.pid, 'SIGTERM');
+      return;
+    } catch {
+      // Fall back to killing only the direct child.
+    }
+  }
+  child.kill('SIGTERM');
+}
+
+function runCommand(command, args, cwd, env = {}) {
+  const result = spawnSync(command, args, {
+    cwd,
+    env: { ...process.env, ...env },
+    encoding: 'utf8',
+  });
+  if (result.error) {
+    throw new Error(`failed to run ${command}: ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const output = `${result.stdout || ''}${result.stderr || ''}`.trim();
+    throw new Error(`${command} ${args.join(' ')} failed\n${output}`);
+  }
+}
+
+async function smokeCloudflare(recipeDir) {
+  runCommand('npm', ['install', '--no-audit', '--no-fund'], recipeDir, { CI: '1' });
+  runCommand('npm', ['run', 'build:wasm'], recipeDir, { CI: '1' });
+
+  const port = await freePort();
+  const cfBin = path.join(
+    recipeDir,
+    'node_modules',
+    '.bin',
+    process.platform === 'win32' ? 'cf.cmd' : 'cf',
+  );
+  const child = spawn(cfBin, ['dev', '--port', String(port), '--host', '127.0.0.1'], {
+    cwd: recipeDir,
+    env: { ...process.env, CI: '1', NO_COLOR: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32',
+  });
+  let logs = '';
+  child.stdout.on('data', (chunk) => {
+    logs += chunk.toString();
+  });
+  child.stderr.on('data', (chunk) => {
+    logs += chunk.toString();
+  });
+  try {
+    await waitForHealth(port, child, () => logs.trim(), 60000);
+    const discover = await rpcRequest(port, 'server/discover');
+    check(
+      Array.isArray(discover?.supportedVersions) && discover.supportedVersions.includes('2026-07-28'),
+      `server/discover did not advertise 2026-07-28: ${JSON.stringify(discover)}`,
+    );
+    const call = await rpcRequest(
+      port,
+      'tools/call',
+      { name: 'say_hello', arguments: { name: 'smoke' } },
+      'say_hello',
+    );
+    const text = (call?.content || []).map((item) => item.text || '').join('\n');
+    check(text.includes('Hello, smoke!'), `unexpected say_hello result: ${JSON.stringify(call)}`);
+  } finally {
+    killProcessGroup(child);
+  }
 }
 
 async function smokeHttp(binPath, recipeId) {
@@ -342,6 +422,19 @@ async function checkRecipe(recipe) {
   }
 
   const { destDir, projectName } = prepareRecipe(recipe);
+  if (recipe.id === 'cloudflare-worker') {
+    if (!runtime) {
+      runCommand(
+        'cargo',
+        ['check', '--target', 'wasm32-unknown-unknown', '--target-dir', 'target'],
+        destDir,
+      );
+      return registry ? 'cargo check wasm (registry)' : 'cargo check wasm';
+    }
+    await smokeCloudflare(destDir);
+    return 'npm build + cf dev smoke';
+  }
+
   cargoBuild(destDir);
   if (!runtime) return registry ? 'cargo check (registry)' : 'cargo check';
 

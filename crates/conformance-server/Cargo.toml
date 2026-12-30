@@ -9,17 +9,28 @@ publish = false
 [[bin]]
 name = "conformance-server"
 path = "src/main.rs"
+required-features = ["native"]
 
 [dependencies]
-rust-mcp-sdk = { workspace = true, features = ["macros", "server-http"] }
-rust-mcp-axum = { workspace = true, features = ["sse"] }
+rust-mcp-sdk = { workspace = true, default-features = false, features = ["macros", "server-stateless"] }
 rust-mcp-macros = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true }
 async-trait = { workspace = true }
-base64 = { workspace = true }
-tracing-subscriber = { workspace = true }
-tracing = { workspace = true }
-axum = { workspace = true }
-axum-server = { workspace = true }
+tokio = { workspace = true, features = ["full"], optional = true }
+rust-mcp-axum = { workspace = true, features = ["sse"], optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
+axum-server = { workspace = true, optional = true }
+
+[features]
+default = ["native"]
+native = [
+    "dep:tokio",
+    "dep:rust-mcp-axum",
+    "dep:tracing-subscriber",
+    "dep:axum",
+    "dep:axum-server",
+    "rust-mcp-axum/sse",
+    "rust-mcp-sdk/server-http",
+]

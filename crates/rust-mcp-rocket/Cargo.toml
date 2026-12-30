@@ -14,7 +14,7 @@ rust-version = { workspace = true }
 [dependencies]
 rust-mcp-sdk = { workspace = true, features = ["server", "server-http"] }
 rocket = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "rt", "sync"] }
+tokio = { workspace = true, features = ["full"] }
 futures = { workspace = true }
 bytes = { workspace = true }
 http = { workspace = true }

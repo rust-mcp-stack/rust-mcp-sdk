@@ -5,7 +5,8 @@ use crate::auth::AuthInfo;
 use crate::error::SdkResult;
 use crate::mcp_traits::ServerDetails;
 use crate::mcp_traits::{
-    McpObserver, McpServer, McpServerHandler, RequestIdGen, RequestIdGenNumeric,
+    is_subscription_scoped, McpObserver, McpServer, McpServerHandler, RequestIdGen,
+    RequestIdGenNumeric,
 };
 #[cfg(feature = "server-http")]
 use crate::schema::schema_utils::SdkError;
@@ -531,30 +532,6 @@ impl ServerRuntime {
     }
 }
 
-/// Whether a notification is meaningful only within a subscription
-/// relationship (`subscriptions/listen`), as opposed to being tied to an
-/// in-flight request.
-///
-/// - **Subscription-scoped**: resource list/updates, tool/prompt list
-///   changes, the `subscriptions/acknowledged` handshake, and custom
-///   notifications (conservatively treated as subscription traffic so they
-///   are never leaked to clients that did not ask for them).
-/// - **Request-scoped** (returns `false`): progress, log messages and
-///   cancellation, which the client requests per request via `_meta`.
-fn is_subscription_scoped(notification: &NotificationFromServer) -> bool {
-    match notification {
-        NotificationFromServer::ResourceUpdatedNotification(_)
-        | NotificationFromServer::ResourceListChangedNotification(_)
-        | NotificationFromServer::PromptListChangedNotification(_)
-        | NotificationFromServer::ToolListChangedNotification(_)
-        | NotificationFromServer::SubscriptionsAcknowledgedNotification(_)
-        | NotificationFromServer::CustomNotification(_) => true,
-        NotificationFromServer::ProgressNotification(_)
-        | NotificationFromServer::LoggingMessageNotification(_)
-        | NotificationFromServer::CancelledNotification(_) => false,
-    }
-}
-
 impl ServerRuntime {
     fn active_request_allows_logging(&self) -> bool {
         self.active_log_level
@@ -562,20 +539,6 @@ impl ServerRuntime {
             .ok()
             .and_then(|g| g.clone())
             .is_some()
-    }
-
-    #[allow(dead_code)]
-    pub(crate) async fn consume_payload_string(&self, payload: &str) -> SdkResult<()> {
-        let transport_map = self.transport_map.read().await;
-
-        let transport = transport_map.as_ref().ok_or(
-            RpcError::internal_error()
-                .with_message("stream id does not exists or is closed!".to_string()),
-        )?;
-
-        transport.consume_string_payload(payload).await?;
-
-        Ok(())
     }
 
     pub(crate) async fn handle_message(
@@ -786,7 +749,7 @@ impl ServerRuntime {
         >,
         stream_id: &str,
         ping_interval: Duration,
-        payload: Option<String>,
+        parsed_payload: Option<ClientMessage>,
         keep_open: bool,
     ) -> SdkResult<()> {
         let mut stream = transport.start().await?;
@@ -808,22 +771,20 @@ impl ServerRuntime {
             handle: abort_alive_task,
         };
 
-        // in case there is a payload, we consume it by transport to get processed
-        // payload would be message payload coming from the client
-        if let Some(payload) = payload {
-            if let Err(err) = transport.consume_string_payload(&payload).await {
-                let _ = self.remove_transport(stream_id, &transport).await;
-                self.end_notification_stream_if_matches(&transport).await;
-                return Err(err.into());
-            }
-        }
-
         // Create a channel to collect results from spawned tasks
         let (tx, mut rx) = mpsc::channel(TASK_CHANNEL_CAPACITY);
+        let mut initial_message = parsed_payload.map(ClientMessages::Single);
 
         loop {
+            let next_message = async {
+                if let Some(message) = initial_message.take() {
+                    Some(message)
+                } else {
+                    stream.next().await
+                }
+            };
             tokio::select! {
-                Some(mcp_messages) = stream.next() =>{
+                Some(mcp_messages) = next_message =>{
 
                     match mcp_messages {
                         ClientMessages::Single(client_message) => {
