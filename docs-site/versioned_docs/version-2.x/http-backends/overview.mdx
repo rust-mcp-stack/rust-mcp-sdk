@@ -7,20 +7,38 @@ description: Framework-agnostic mcp_http core, turnkey Axum/Actix/Warp/Rocket/Po
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 
-The SDK ships its HTTP transport as two layers: a framework-agnostic core (`mcp_http` inside `rust-mcp-sdk`) that owns all protocol logic, and thin backend adapters that glue that core into a specific web framework. Every page in this section builds on that split.
+The SDK ships its HTTP transport as two layers:
 
-## The core: McpHttpHandler
+- A framework-agnostic core (`mcp_http` inside `rust-mcp-sdk`) that owns the protocol logic.
+- Thin backend adapters that connect that core to a specific web framework or runtime.
 
-`McpHttpHandler` (compiled into `rust-mcp-sdk` with the `streamable-http` feature) is framework-neutral: it accepts an `http::Request<&str>` and an `Arc<McpAppState>` and returns an `http::Response<GenericBody>`. The backend adapters pick which of its endpoint methods to call from the request path, and inside `handle_streamable_http` it dispatches by HTTP method; it also enforces the header gates described in [Transports overview](/docs/transports/overview). Nothing in it imports axum or actix types, which is why one handler can serve any framework.
+Every page in this section builds on that split.
 
-`McpAppState` carries everything the handler needs: the server handler, server details, id generators, transport options, ping interval, the listen-stream registry (`active_listen_streams`, `listen_hub`, `max_listen_streams`), and an optional message observer.
+## The core: `McpHttpHandler`
 
-The protocol (`2026-07-28`) is fully stateless: every request is handled on its own, with no handshake, session identifier, or server-side event retention. The backends below reflect that — none of them configure session or event stores; `listen_hub` routes subscription-scoped notifications between requests, and graceful shutdown closes open `subscriptions/listen` streams before draining in-flight responses.
+`McpHttpHandler` is compiled into `rust-mcp-sdk` with the `streamable-http` feature. It is framework-neutral: it accepts an `http::Request<&str>` and an `Arc<McpAppState>`, and returns an `http::Response<GenericBody>`.
 
-## Two ways in
+The backend adapters choose which endpoint methods to call based on the request path. Inside `handle_streamable_http`, the handler dispatches by HTTP method and enforces the header gates described in [Transports overview](/docs/transports/overview). Nothing in the core imports Axum or Actix types, which is why one handler can serve any framework.
+
+`McpAppState` carries everything the handler needs:
+
+- the server handler and server details
+- ID generators and transport options
+- ping interval
+- the listen-stream registry (`active_listen_streams`, `listen_hub`, `max_listen_streams`)
+- an optional message observer
+
+Protocol `2026-07-28` is fully stateless: every request is handled independently, with no handshake, session identifier, or server-side event retention. The backends reflect that - none of them configure session or event stores. `listen_hub` routes subscription-scoped notifications between requests, and graceful shutdown closes open `subscriptions/listen` streams before draining in-flight responses.
+
+## Integration styles
+
+There are two ways to wire an HTTP backend:
+
+- **Turnkey adapters** create and run the HTTP server for you.
+- **BYO mounting** returns the MCP routes so you can merge them into an existing application.
 
 <Tabs groupId="backend">
-<TabItem value="axum" label="Axum (turnkey)">
+<TabItem value="axum" label="Axum">
 
 ```rust
 use rust_mcp_axum::{create_axum_server, AxumServerOptions};
@@ -35,8 +53,9 @@ let server = create_axum_server(
 );
 server.start().await?;
 ```
+
 </TabItem>
-<TabItem value="actix" label="Actix (turnkey)">
+<TabItem value="actix" label="Actix">
 
 ```rust
 use rust_mcp_actix::{create_actix_server, ActixServerOptions};
@@ -51,58 +70,120 @@ let server = create_actix_server(
 );
 server.start().await?;
 ```
+
 </TabItem>
 <TabItem value="warp" label="Warp">
 
 ```rust
 use rust_mcp_warp::{create_warp_server, WarpServerOptions};
-let server = create_warp_server(server_details, handler, WarpServerOptions::default());
+
+let server = create_warp_server(
+    server_details,
+    handler,
+    WarpServerOptions::default(),
+);
 server.run().await?;
 ```
+
 </TabItem>
 <TabItem value="rocket" label="Rocket">
 
 ```rust
 use rust_mcp_rocket::{create_rocket_server, RocketServerOptions};
-let server = create_rocket_server(server_details, handler, RocketServerOptions::default());
+
+let server = create_rocket_server(
+    server_details,
+    handler,
+    RocketServerOptions::default(),
+);
 server.run().await?;
 ```
+
 </TabItem>
 <TabItem value="poem" label="Poem">
 
 ```rust
 use rust_mcp_poem::{create_poem_server, PoemServerOptions};
-let server = create_poem_server(server_details, handler, PoemServerOptions::default());
+
+let server = create_poem_server(
+    server_details,
+    handler,
+    PoemServerOptions::default(),
+);
 server.run().await?;
 ```
+
 </TabItem>
-<TabItem value="byo" label="Bring your own server">
+<TabItem value="byo" label="BYO">
 
 ```rust
-// Inside an existing axum Router, mount the MCP routes yourself:
+use rust_mcp_axum::McpMountOptions;
+
+// Inside an existing Axum router:
 let router = axum::Router::new().merge(rust_mcp_axum::mcp_routes(
     app_state,
     &McpMountOptions::default(),
     http_handler,
 ));
 ```
+
 </TabItem>
 </Tabs>
 
-The turnkey factories (`create_axum_server`, `create_actix_server`, `create_warp_server`, `create_rocket_server`, `create_poem_server`) build the listener, body limits, TLS (feature `ssl`), DNS-rebinding protection, shutdown signal handling and the `McpHttpServer` runtime for you, and serve a route set with `POST /mcp` as the Streamable HTTP endpoint, the legacy `/sse` and `/messages` routes for old clients when `sse_support` is enabled, and an optional `/health` probe. The BYO builders — `mcp_routes` / `mcp_routes_without_fallback` (Axum), `mcp_scope` / `mcp_configure` (Actix), `mcp_filter` / `mcp_filter_with_sse` (Warp), `mcp_routes` / `mcp_routes_with_sse` (Rocket), and `mcp_route` / `mcp_route_with_sse` (Poem) — return the same route set so you can merge it into an existing application, which is the path to take when the web server already exists. In both styles the protocol logic is identical because it all lives in the shared core.
+### Turnkey adapters
 
-For Cloudflare Workers, `rust-mcp-cloudflare` wraps the runtime-free `StatelessHttpService` (`server-stateless`) behind `McpWorker::handle_streaming`; it needs no Tokio runtime or native listener. See [Cloudflare Workers](/docs/http-backends/cloudflare-workers).
+The turnkey factories build the HTTP server for you. They configure:
 
-A final note on features: the backend crates require the `streamable-http` (or `sse`) feature of `rust-mcp-sdk` to compile `mcp_http` at all, and HTTPS support comes from their own `ssl` feature. See [Installation](/docs/getting-started/installation) for the exact feature matrix.
+- the listener and body limits
+- TLS when the backend's `ssl` feature is enabled
+- DNS-rebinding protection
+- graceful shutdown
+- `POST /mcp` as the Streamable HTTP endpoint
+- legacy `/sse` and `/messages` routes when `sse_support` is enabled
+- an optional `/health` probe
+
+| Backend | Turnkey factory |
+|---|---|
+| Axum | `create_axum_server` |
+| Actix | `create_actix_server` |
+| Warp | `create_warp_server` |
+| Rocket | `create_rocket_server` |
+| Poem | `create_poem_server` |
+
+### BYO mounting
+
+The BYO builders return the same route set, so you can mount MCP inside a server that already exists:
+
+| Backend | BYO builders |
+|---|---|
+| Axum | `mcp_routes`, `mcp_routes_without_fallback` |
+| Actix | `mcp_scope`, `mcp_configure` |
+| Warp | `mcp_filter`, `mcp_filter_with_sse` |
+| Rocket | `mcp_routes`, `mcp_routes_with_sse` |
+| Poem | `mcp_route`, `mcp_route_with_sse` |
+
+In both styles, the protocol logic is identical because it lives in the shared core. Use BYO mounting when your web server already exists, or use a turnkey adapter when you want the crate to own the server lifecycle.
+
+## Cloudflare Workers
+
+For Cloudflare Workers, `rust-mcp-cloudflare` wraps the runtime-free `StatelessHttpService` (`server-stateless`) behind `McpWorker::handle_streaming`. It needs no Tokio runtime or native listener.
+
+See [Cloudflare Workers](/docs/http-backends/cloudflare-workers) for the full adapter guide and [Deploy an MCP Server on Cloudflare Workers](/docs/tutorials/deploy-mcp-server-on-cloudflare-workers) for the step-by-step starter tutorial.
+
+## Feature requirements
+
+The native backend crates require the `streamable-http` feature (or `sse`) of `rust-mcp-sdk` to compile `mcp_http`. HTTPS support comes from each backend's own `ssl` feature.
+
+See [Installation](/docs/getting-started/installation) for the full feature matrix.
 
 ## Which page to read
 
-- Running a plain MCP server? [Axum backend](/docs/http-backends/axum) or [Actix backend](/docs/http-backends/actix) is all you need.
-- Deploying to Cloudflare Workers? [Cloudflare Workers backend](/docs/http-backends/cloudflare-workers) covers `cf`, Vite, and the starter recipe.
-- Adding auth, CORS, logging, or a custom middleware chain? [Middleware](/docs/http-backends/middleware).
-- Embedding MCP into an existing web app? [BYO server](/docs/http-backends/byo-server) and [HTTP mounting](/docs/http-backends/http-mounting).
-- Serving on another framework? [Custom HTTP framework integration](/docs/http-backends/custom-framework-integration).
-- Production hardening? [DNS rebinding](/docs/http-backends/dns-rebinding), [Health checks](/docs/http-backends/health-checks), [TLS](/docs/http-backends/tls).
+- Running a plain MCP server? See [Axum backend](/docs/http-backends/axum) or [Actix backend](/docs/http-backends/actix).
+- Deploying to Cloudflare Workers? See [Cloudflare Workers backend](/docs/http-backends/cloudflare-workers) for `cf`, Vite, and the starter recipe.
+- Adding auth, CORS, logging, or middleware? See [Middleware](/docs/http-backends/middleware).
+- Embedding MCP into an existing app? See [BYO server](/docs/http-backends/byo-server) and [HTTP mounting](/docs/http-backends/http-mounting).
+- Using another framework? See [Custom HTTP framework integration](/docs/http-backends/custom-framework-integration).
+- Hardening for production? See [DNS rebinding](/docs/http-backends/dns-rebinding), [Health checks](/docs/http-backends/health-checks), and [TLS](/docs/http-backends/tls).
 
 ## Related pages
 
