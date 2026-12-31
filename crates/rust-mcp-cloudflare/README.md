@@ -6,6 +6,8 @@ It runs on `wasm32-unknown-unknown` without a Tokio runtime, native HTTP/TLS, or
 
 ## Quickstart
 
+Try the live demo at [cloudflare.rustmcpstack.workers.dev](https://cloudflare.rustmcpstack.workers.dev/health) (MCP endpoint: `https://cloudflare.rustmcpstack.workers.dev/mcp`).
+
 Use the `cloudflare-worker` starter from the [Cloudflare Workers guide](https://rust-mcp-stack.github.io/rust-mcp-sdk/docs/http-backends/cloudflare-workers), or copy `examples/conformance` and replace the conformance handler with your own.
 
 ```sh

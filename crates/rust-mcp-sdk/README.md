@@ -49,6 +49,7 @@ Focus on your application logic, rust-mcp-sdk handles the protocol, transports, 
   - ✅ [Cloudflare Workers](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-cloudflare)
     - [cf + Vite starter](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/cloudflare-worker)
     - [Cloudflare Workers docs](https://rust-mcp-stack.github.io/rust-mcp-sdk/docs/http-backends/cloudflare-workers)
+    - [Live demo](https://cloudflare.rustmcpstack.workers.dev/health) (`https://cloudflare.rustmcpstack.workers.dev/mcp`)
     - Runtime-free `wasm32` servers with streaming SSE, `server-stateless`, and optional Web Crypto JWT/JWKS auth
   - ✅ BYO Server mounting for existing applications
 - ✅ MRTR (Mid-Request Turn-Around) for server→client input requests

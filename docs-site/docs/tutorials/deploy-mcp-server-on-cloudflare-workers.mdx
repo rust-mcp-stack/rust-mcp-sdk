@@ -90,12 +90,12 @@ curl -sS -X POST http://localhost:5173/mcp \
   -H 'MCP-Protocol-Version: 2026-07-28' \
   -H 'Mcp-Method: tools/call' -H 'Mcp-Name: say_hello' \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call",
-       "params":{"name":"say_hello","arguments":{"name":"Ada"},"_meta":{
+       "params":{"name":"say_hello","arguments":{"name":"Sophia"},"_meta":{
          "io.modelcontextprotocol/protocolVersion":"2026-07-28",
          "io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
-The result contains `Hello, Ada!`. Depending on your `Accept` header the response is JSON or an SSE stream. For interactive tool calls and stream notifications, use an MCP client or [MCP Inspector](/docs/deployment/mcp-inspector) against `http://localhost:5173/mcp`.
+The result contains `Hello, Sophia!`. Depending on your `Accept` header the response is JSON or an SSE stream. For interactive tool calls and stream notifications, use an MCP client or [MCP Inspector](/docs/deployment/mcp-inspector) against `http://localhost:5173/mcp`.
 
 The starter also exposes one static resource and one prompt. `Mcp-Name` matches the resource URI or prompt name:
 
@@ -120,7 +120,7 @@ curl -sS -X POST http://localhost:5173/mcp \
   -H 'MCP-Protocol-Version: 2026-07-28' \
   -H 'Mcp-Method: prompts/get' -H 'Mcp-Name: friendly-greeting' \
   -d '{"jsonrpc":"2.0","id":4,"method":"prompts/get",
-       "params":{"name":"friendly-greeting","arguments":{"name":"Ada"},"_meta":{
+       "params":{"name":"friendly-greeting","arguments":{"name":"Sophia"},"_meta":{
          "io.modelcontextprotocol/protocolVersion":"2026-07-28",
          "io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
@@ -129,7 +129,18 @@ When you add more tools, replace the manual one-tool dispatch in `src/handler.rs
 
 ## Try it in MCP Inspector
 
-The official [MCP Inspector](/docs/deployment/mcp-inspector) is the easiest way to exercise the deployed Worker interactively. Launch it directly against the live MCP endpoint:
+The official [MCP Inspector](/docs/deployment/mcp-inspector) is the easiest way to exercise the Worker interactively.
+
+Against your local dev server:
+
+```bash
+npx @modelcontextprotocol/inspector@latest \
+  --transport streamable-http \
+  --server-url http://localhost:5173/mcp \
+  --protocol-era auto
+```
+
+The starter is also deployed at [cloudflare.rustmcpstack.workers.dev](https://cloudflare.rustmcpstack.workers.dev/health) as a live demo. To inspect the deployed example instead:
 
 ```bash
 npx @modelcontextprotocol/inspector@latest \
@@ -138,13 +149,13 @@ npx @modelcontextprotocol/inspector@latest \
   --protocol-era auto
 ```
 
-For local dev, replace `--server-url` with `http://localhost:5173/mcp`.
+After you deploy your own Worker, use your own Worker URL in place of the demo URL.
 
 Then try:
 
-1. **Tools → `say_hello`** with `{ "name": "Ada" }`
+1. **Tools → `say_hello`** with `{ "name": "Sophia" }`
 2. **Resources → `hello://greeting`** and the `hello://greeting/{language}` template, e.g. `hello://greeting/fr`
-3. **Prompts → `friendly-greeting`** with `{ "name": "Ada" }`
+3. **Prompts → `friendly-greeting`** with `{ "name": "Sophia" }`
 
 <video controls autoPlay loop muted playsInline width="100%" style={{ borderRadius: '12px' }}>
   <source src={useBaseUrl('/img/examples/cloudflare-worker-inspector.mp4')} type="video/mp4" />
