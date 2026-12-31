@@ -39,7 +39,7 @@ npm run deploy
 - `src/lib.rs` - Worker entrypoint, bindings, and CORS/DNS configuration
 - `src/handler.rs` - capabilities and MCP handler dispatch
 - `src/tools.rs` - `say_hello` tool
-- `src/resources.rs` - `hello://greeting` static resource
+- `src/resources.rs` - `hello://greeting` static resource and `hello://greeting/{language}` template
 - `src/prompts.rs` - `friendly-greeting` prompt
 
 ## Next steps

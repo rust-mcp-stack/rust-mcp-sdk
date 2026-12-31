@@ -4,9 +4,11 @@ title: Deploy an MCP Server on Cloudflare Workers
 description: Scaffold and deploy a minimal runtime-free MCP 2026-07-28 server on Cloudflare Workers with cf, Vite, wasm-bindgen, and rust-mcp-cloudflare.
 ---
 
+import useBaseUrl from '@docusaurus/useBaseUrl';
+
 # Deploy an MCP Server on Cloudflare Workers
 
-This tutorial takes the [cloudflare-worker starter](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/cloudflare-worker) from local dev to a deployed Worker. The starter is a minimal stateless MCP `2026-07-28` server with a typed `say_hello` tool, a static `hello://greeting` resource, and a `friendly-greeting` prompt, built with `rust-mcp-sdk` and `rust-mcp-cloudflare` on `wasm32-unknown-unknown`.
+This tutorial takes the [cloudflare-worker starter](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/cloudflare-worker) from local dev to a deployed Worker. The starter is a minimal stateless MCP `2026-07-28` server with a typed `say_hello` tool, a static `hello://greeting` resource, a localized `hello://greeting/{language}` resource template, and a `friendly-greeting` prompt, built with `rust-mcp-sdk` and `rust-mcp-cloudflare` on `wasm32-unknown-unknown`.
 
 There is no Tokio runtime, native HTTP stack, or long-lived server process: the Worker entrypoint initializes the wasm-bindgen module and delegates each fetch to `McpWorker::handle_streaming`. For the full adapter, CORS/DNS, and JWT reference, see [Cloudflare Workers](/docs/http-backends/cloudflare-workers).
 
@@ -53,7 +55,7 @@ The starter keeps Cloudflare concerns separate from the MCP surface:
 - `src/lib.rs`: the Worker entrypoint, environment bindings, CORS/DNS configuration, and `McpWorker::handle_streaming` wiring. No tool or prompt logic lives here.
 - `src/handler.rs`: `HelloHandler`, the advertised capabilities, and the MCP method dispatch.
 - `src/tools.rs`: the typed `say_hello` tool, including title, read-only/idempotent hints, an icon, and metadata.
-- `src/resources.rs`: the static `hello://greeting` resource with an explicit cache policy.
+- `src/resources.rs`: the static `hello://greeting` resource and `hello://greeting/{language}` resource template with an explicit cache policy.
 - `src/prompts.rs`: the `friendly-greeting` prompt with a defaulted `name` argument.
 - `src/worker.js`: initializes the wasm-bindgen module once and forwards `fetch(request, env, ctx)` to the Rust entrypoint.
 - `cloudflare.config.ts`: declares Worker settings and mode-aware `ALLOWED_HOSTS` / `ALLOWED_ORIGINS` bindings. Local dev uses localhost values; production defaults to empty allowlists so the starter works immediately after deploy.
@@ -124,6 +126,32 @@ curl -sS -X POST http://localhost:5173/mcp \
 ```
 
 When you add more tools, replace the manual one-tool dispatch in `src/handler.rs` with [`tool_box!`](/docs/macros/tool-box) so `tools/list` and argument decoding stay concise.
+
+## Try it in MCP Inspector
+
+The official [MCP Inspector](/docs/deployment/mcp-inspector) is the easiest way to exercise the deployed Worker interactively. Launch it directly against the live MCP endpoint:
+
+```bash
+npx @modelcontextprotocol/inspector@latest \
+  --transport streamable-http \
+  --server-url https://cloudflare.rustmcpstack.workers.dev/mcp \
+  --protocol-era auto
+```
+
+For local dev, replace `--server-url` with `http://localhost:5173/mcp`.
+
+Then try:
+
+1. **Tools → `say_hello`** with `{ "name": "Ada" }`
+2. **Resources → `hello://greeting`** and the `hello://greeting/{language}` template, e.g. `hello://greeting/fr`
+3. **Prompts → `friendly-greeting`** with `{ "name": "Ada" }`
+
+<video controls autoPlay loop muted playsInline width="100%" style={{ borderRadius: '12px' }}>
+  <source src={useBaseUrl('/img/examples/cloudflare-worker-inspector.mp4')} type="video/mp4" />
+  Your browser does not support embedded video.
+</video>
+
+*Demo: calling the tool, reading the resource, and rendering the prompt in MCP Inspector.*
 
 ## 4. Harden before deploying
 

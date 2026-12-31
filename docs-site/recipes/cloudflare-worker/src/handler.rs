@@ -5,16 +5,20 @@ use rust_mcp_sdk::{
     mcp_server::ServerHandler,
     schema::{
         schema_utils::CallToolError, CallToolRequestParams, GetPromptRequestParams, Implementation,
-        ListPromptsResult, ListPromptsResultCacheScope, ListResourcesResult,
-        ListResourcesResultCacheScope, ListToolsResult, ListToolsResultCacheScope,
-        PaginatedRequestParams, ReadResourceRequestParams, RpcError, ServerCapabilities,
-        ServerCapabilitiesPrompts, ServerCapabilitiesResources, ServerCapabilitiesTools,
-        ServerResult,
+        ListPromptsResult, ListPromptsResultCacheScope, ListResourceTemplatesResult,
+        ListResourceTemplatesResultCacheScope, ListResourcesResult, ListResourcesResultCacheScope,
+        ListToolsResult, ListToolsResultCacheScope, PaginatedRequestParams,
+        ReadResourceRequestParams, RpcError, ServerCapabilities, ServerCapabilitiesPrompts,
+        ServerCapabilitiesResources, ServerCapabilitiesTools, ServerResult,
     },
     McpServer, RequestContext, ServerDetails,
 };
 
-use crate::{prompts::FriendlyGreeting, resources::GreetingResource, tools::SayHelloTool};
+use crate::{
+    prompts::FriendlyGreeting,
+    resources::{GreetingResource, LocalizedGreetingResource},
+    tools::SayHelloTool,
+};
 
 pub(crate) struct HelloHandler;
 
@@ -68,6 +72,22 @@ impl ServerHandler for HelloHandler {
         })
     }
 
+    async fn handle_list_resource_templates_request(
+        &self,
+        _params: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ListResourceTemplatesResult, RpcError> {
+        Ok(ListResourceTemplatesResult {
+            resource_templates: vec![LocalizedGreetingResource::resource_template()],
+            cache_scope: ListResourceTemplatesResultCacheScope::Private,
+            result_type: "complete".to_string(),
+            ttl_ms: 0,
+            meta: None,
+            next_cursor: None,
+        })
+    }
+
     async fn handle_read_resource_request(
         &self,
         params: ReadResourceRequestParams,
@@ -76,6 +96,11 @@ impl ServerHandler for HelloHandler {
     ) -> Result<ServerResult, RpcError> {
         if params.uri == GreetingResource::resource_uri() {
             return GreetingResource::get_resource().await.map(Into::into);
+        }
+        if LocalizedGreetingResource::matches_url(&params.uri) {
+            return LocalizedGreetingResource::get_resource(&params.uri)
+                .await
+                .map(Into::into);
         }
         Err(RpcError::invalid_request()
             .with_message(format!("No resource was found for '{}'.", params.uri)))
