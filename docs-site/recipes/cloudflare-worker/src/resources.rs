@@ -1,7 +1,12 @@
 use rust_mcp_sdk::{
     macros::{mcp_resource, mcp_resource_template},
-    schema::{ReadResourceResult, ReadResourceResultCacheScope, RpcError, TextResourceContents},
+    schema::{
+        CompleteResultCompletion, ReadResourceResult, ReadResourceResultCacheScope, RpcError,
+        TextResourceContents,
+    },
 };
+
+const SUPPORTED_LANGUAGES: &[&str] = &["en", "fr", "de", "es"];
 
 #[mcp_resource(
     name = "greeting",
@@ -42,6 +47,19 @@ pub(crate) struct LocalizedGreetingResource {}
 impl LocalizedGreetingResource {
     pub(crate) fn matches_url(uri: &str) -> bool {
         uri.starts_with("hello://greeting/")
+    }
+
+    pub(crate) fn completion(language: &str) -> CompleteResultCompletion {
+        let values: Vec<String> = SUPPORTED_LANGUAGES
+            .iter()
+            .filter(|code| code.starts_with(language))
+            .map(|code| (*code).to_string())
+            .collect();
+        CompleteResultCompletion {
+            has_more: Some(false),
+            total: (!values.is_empty()).then_some(values.len() as i64),
+            values,
+        }
     }
 
     pub(crate) async fn get_resource(uri: &str) -> Result<ReadResourceResult, RpcError> {

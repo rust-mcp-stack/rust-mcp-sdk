@@ -39,12 +39,13 @@ npm run deploy
 - `src/lib.rs` - Worker entrypoint, bindings, and CORS/DNS configuration
 - `src/handler.rs` - capabilities and MCP handler dispatch
 - `src/tools.rs` - `say_hello` tool
-- `src/resources.rs` - `hello://greeting` static resource and `hello://greeting/{language}` template
+- `src/resources.rs` - `hello://greeting` static resource and `hello://greeting/{language}` template with language completions
 - `src/prompts.rs` - `friendly-greeting` prompt
 
 ## Next steps
 
 - Add tools in `src/tools.rs`, resources in `src/resources.rs`, and prompts in `src/prompts.rs`; wire them in `src/handler.rs`.
+- Extend `handle_complete_request` in `src/handler.rs` when adding prompt or resource-template argument completions.
 - When you add multiple tools, use `tool_box!` in `src/handler.rs` to generate dispatch instead of extending the manual match. See the [ToolBox guide](https://rust-mcp-stack.github.io/rust-mcp-sdk/docs/macros/tool-box).
 - Set explicit production `ALLOWED_HOSTS` and `ALLOWED_ORIGINS` in `cloudflare.config.ts` before exposing real traffic.
 - This starter has no authentication; production defaults to empty allowlists so it works after deploy. Add an auth hook and review the [Cloudflare Workers guide](https://rust-mcp-stack.github.io/rust-mcp-sdk/docs/http-backends/cloudflare-workers) production security checklist before exposure.

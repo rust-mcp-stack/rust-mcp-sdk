@@ -295,9 +295,9 @@ describe('recipe manifest and sources', () => {
     expect(fs.readFileSync(path.join(dir, 'src', 'resources.rs'), 'utf8')).toContain('mcp_resource');
     expect(fs.readFileSync(path.join(dir, 'src', 'resources.rs'), 'utf8')).toContain('mcp_resource_template');
     expect(fs.readFileSync(path.join(dir, 'src', 'prompts.rs'), 'utf8')).toContain('mcp_prompt');
-    expect(fs.readFileSync(path.join(dir, 'src', 'handler.rs'), 'utf8')).toContain(
-      'handle_list_resource_templates_request',
-    );
+    const handler = fs.readFileSync(path.join(dir, 'src', 'handler.rs'), 'utf8');
+    expect(handler).toContain('handle_list_resource_templates_request');
+    expect(handler).toContain('handle_complete_request');
   });
 
   it('webmcp-bridge script is valid JavaScript', () => {

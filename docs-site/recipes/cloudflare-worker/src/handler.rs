@@ -4,8 +4,9 @@ use async_trait::async_trait;
 use rust_mcp_sdk::{
     mcp_server::ServerHandler,
     schema::{
-        schema_utils::CallToolError, CallToolRequestParams, GetPromptRequestParams, Implementation,
-        ListPromptsResult, ListPromptsResultCacheScope, ListResourceTemplatesResult,
+        schema_utils::CallToolError, CallToolRequestParams, CompleteRequestParams, CompleteRequestRef,
+        CompleteResult, GetPromptRequestParams, Implementation, JsonObject, ListPromptsResult,
+        ListPromptsResultCacheScope, ListResourceTemplatesResult,
         ListResourceTemplatesResultCacheScope, ListResourcesResult, ListResourcesResultCacheScope,
         ListToolsResult, ListToolsResultCacheScope, PaginatedRequestParams,
         ReadResourceRequestParams, RpcError, ServerCapabilities, ServerCapabilitiesPrompts,
@@ -136,6 +137,30 @@ impl ServerHandler for HelloHandler {
                 .with_message(format!("Unknown prompt: '{}'", params.name))),
         }
     }
+
+    async fn handle_complete_request(
+        &self,
+        params: CompleteRequestParams,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<CompleteResult, RpcError> {
+        let is_greeting_template = matches!(
+            &params.ref_,
+            CompleteRequestRef::ResourceTemplateReference(reference)
+                if reference.uri.starts_with("hello://greeting")
+        );
+        if is_greeting_template && params.argument.name == "language" {
+            return Ok(CompleteResult {
+                completion: LocalizedGreetingResource::completion(&params.argument.value),
+                result_type: "complete".to_string(),
+                meta: None,
+            });
+        }
+        Err(RpcError::method_not_found().with_message(format!(
+            "No completion handler for '{}'",
+            params.argument.name
+        )))
+    }
 }
 
 pub(crate) fn server_details() -> ServerDetails {
@@ -156,6 +181,7 @@ pub(crate) fn server_details() -> ServerDetails {
             prompts: Some(ServerCapabilitiesPrompts {
                 list_changed: Some(false),
             }),
+            completions: Some(JsonObject(std::collections::BTreeMap::new())),
             ..ServerCapabilities::default()
         },
         instructions: Some("Minimal MCP server running on Cloudflare Workers.".to_string()),

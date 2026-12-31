@@ -17,6 +17,7 @@ There is no Tokio runtime, native HTTP stack, or long-lived server process: the 
 - `POST /mcp` with stateless MCP `2026-07-28` discovery, tools, resources, prompts, and streaming notifications.
 - `GET /health` for local checks and Worker probes.
 - One typed tool: `say_hello(name)`.
+- A static resource, a localized resource template with language completion, and one prompt.
 - A `cf` + Vite project with no Wrangler configuration file.
 
 ## Prerequisites
@@ -53,9 +54,9 @@ curl http://localhost:5173/health
 The starter keeps Cloudflare concerns separate from the MCP surface:
 
 - `src/lib.rs`: the Worker entrypoint, environment bindings, CORS/DNS configuration, and `McpWorker::handle_streaming` wiring. No tool or prompt logic lives here.
-- `src/handler.rs`: `HelloHandler`, the advertised capabilities, and the MCP method dispatch.
+- `src/handler.rs`: `HelloHandler`, advertised capabilities, method dispatch, and `language` argument completions for the resource template.
 - `src/tools.rs`: the typed `say_hello` tool, including title, read-only/idempotent hints, an icon, and metadata.
-- `src/resources.rs`: the static `hello://greeting` resource and `hello://greeting/{language}` resource template with an explicit cache policy.
+- `src/resources.rs`: the static `hello://greeting` resource and `hello://greeting/{language}` resource template with an explicit cache policy and language completions.
 - `src/prompts.rs`: the `friendly-greeting` prompt with a defaulted `name` argument.
 - `src/worker.js`: initializes the wasm-bindgen module once and forwards `fetch(request, env, ctx)` to the Rust entrypoint.
 - `cloudflare.config.ts`: declares Worker settings and mode-aware `ALLOWED_HOSTS` / `ALLOWED_ORIGINS` bindings. Local dev uses localhost values; production defaults to empty allowlists so the starter works immediately after deploy.
@@ -154,7 +155,7 @@ After you deploy your own Worker, use your own Worker URL in place of the demo U
 Then try:
 
 1. **Tools → `say_hello`** with `{ "name": "Sophia" }`
-2. **Resources → `hello://greeting`** and the `hello://greeting/{language}` template, e.g. `hello://greeting/fr`
+2. **Resources → `hello://greeting`** and the `hello://greeting/{language}` template, e.g. `hello://greeting/fr` (typing `f` in the language field suggests `fr`)
 3. **Prompts → `friendly-greeting`** with `{ "name": "Sophia" }`
 
 <video controls autoPlay loop muted playsInline width="100%" style={{ borderRadius: '12px' }}>
