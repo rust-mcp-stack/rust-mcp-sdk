@@ -1,7 +1,7 @@
 ---
 id: deploy-your-server-over-http
 title: Deploy Your Server over HTTP
-description: Put your stdio MCP server behind Streamable HTTP with Axum or Actix - turnkey main, DNS rebinding, health checks, TLS at the proxy, stateless scaling, and curl smoke tests
+description: Put your stdio MCP server behind Streamable HTTP with Axum, Actix, Warp, Rocket, or Poem - turnkey main, DNS rebinding, health checks, TLS at the proxy, stateless scaling, and curl smoke tests
 ---
 
 import Tabs from '@theme/Tabs';
@@ -15,12 +15,19 @@ Stdio ties your server to whoever launched the process. To reach agents across a
 Move the handler section of the tutorial server from `src/main.rs` into `src/lib.rs` (`cargo new` projects can do both), so the stdio binary and this HTTP binary share it via `use hello_mcp::HelloMcpHandler;`. Nothing else changes.
 :::
 
-:::note Using Warp, Rocket, or Poem?
-The handler and deployment flow are the same. See the [HTTP Backends overview](/docs/http-backends/overview) and the matching recipes: [Warp](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-warp), [Rocket](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-rocket), and [Poem](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-poem).
-:::
+The detailed tabs below use Axum and Actix. The handler, security, and deployment flow are the same for every native HTTP backend; use the matching reference and recipe for the others:
+
+| Backend | Crate | Turnkey entry point | Reference | Recipe |
+|---|---|---|---|---|
+| Axum | `rust-mcp-axum` | `create_axum_server` | [Axum](/docs/http-backends/axum) | [`http-axum`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-axum) |
+| Actix | `rust-mcp-actix` | `create_actix_server` | [Actix](/docs/http-backends/actix) | [`http-actix`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-actix) |
+| Warp | `rust-mcp-warp` | `create_warp_server` | [Warp](/docs/http-backends/warp) | [`http-warp`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-warp) |
+| Rocket | `rust-mcp-rocket` | `create_rocket_server` | [Rocket](/docs/http-backends/rocket) | [`http-rocket`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-rocket) |
+| Poem | `rust-mcp-poem` | `create_poem_server` | [Poem](/docs/http-backends/poem) | [`http-poem`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-poem) |
+| BYO | `rust-mcp-axum` / `rust-mcp-actix` | `mcp_routes` / `mcp_scope` | [BYO server](/docs/http-backends/byo-server) | - |
 
 <Tabs groupId="backend">
-<TabItem value="axum" label="Axum (recommended)" default>
+<TabItem value="axum" label="Axum" default>
 
 Add to `Cargo.toml` (the `rust-mcp-sdk` dependency stays):
 
@@ -93,7 +100,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 rust-mcp-actix = { version = "2.0.0", features = ["ssl"] }
 ```
 
-Identical shape, `create_actix_server` + `ActixServerOptions` (same field names as the table below). The `use hello_mcp::HelloMcpHandler;` import and the `server_details` construction are identical to the Axum tab above — only the backend call changes:
+Identical shape, `create_actix_server` + `ActixServerOptions` (same field names as the table below). The `use hello_mcp::HelloMcpHandler;` import and the `server_details` construction are identical to the Axum tab above - only the backend call changes:
 
 ```rust title="src/bin/http-server.rs"
 use hello_mcp::HelloMcpHandler;

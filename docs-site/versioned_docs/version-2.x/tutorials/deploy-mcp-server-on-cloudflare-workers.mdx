@@ -150,7 +150,7 @@ npm run deploy
 curl https://<worker>.<your-subdomain>.workers.dev/health
 ```
 
-Repeat the discovery and `say_hello` smoke tests against the live `/mcp` URL, and verify that a request with a disallowed `Host` or `Origin` is rejected.
+Repeat the discovery and `say_hello` smoke tests against the live `/mcp` URL. If you configured explicit production allowlists in step 4, also verify that a request with a disallowed `Host` or `Origin` is rejected.
 
 ## Next steps
 
