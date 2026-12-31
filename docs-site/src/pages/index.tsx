@@ -3,50 +3,71 @@ import { useHistory } from '@docusaurus/router';
 import Layout from '@theme/Layout';
 import Link from '@docusaurus/Link';
 import CodeBlock from '@theme/CodeBlock';
+import AdapterGrid from '@site/src/components/AdapterGrid';
+import styles from './index.module.css';
+
+type CSSPropertiesWithVars = React.CSSProperties & {
+  '--feature-accent'?: string;
+};
 
 const features = [
   {
     title: '100% Conformance',
     emoji: '🎯',
+    tag: 'Tier 1',
+    accent: '#10b981',
     description: 'Passes the official server and client MCP conformance tests for protocol 2026-07-28.',
   },
   {
     title: 'All Transports',
     emoji: '🔌',
+    tag: 'Stdio · HTTP · SSE',
+    accent: '#0072e5',
     description: 'Stdio, stateless Streamable HTTP, and legacy SSE compatibility. One handler works across all transports.',
   },
   {
     title: 'Framework Agnostic',
     emoji: '🧩',
-    description: 'Native Axum and Actix-web integrations, plus BYO-server mode for existing apps.',
+    tag: 'Multi-backend',
+    accent: '#6f42c1',
+    description: 'Native Axum, Actix, Warp, Rocket, Poem, and Cloudflare Workers integrations, plus BYO-server mode.',
   },
   {
     title: 'Production Ready',
     emoji: '🏭',
+    tag: 'Secure by default',
+    accent: '#ef4444',
     description: 'DNS rebinding protection, health checks, OAuth 2.1, TLS, and SEP-2549 response caching.',
   },
   {
     title: 'Powerful Macros',
     emoji: '✨',
+    tag: 'Type-safe',
+    accent: '#f59e0b',
     description: 'mcp_tool, tool_box!, mcp_elicit - generate MCP schemas directly from your Rust structs.',
   },
   {
     title: 'Open & Free',
     emoji: '🦀',
+    tag: 'MIT licensed',
+    accent: '#f38020',
     description: 'MIT licensed. Part of the rust-mcp-stack ecosystem with rust-mcp-filesystem and mcp-discovery.',
   },
 ];
 
-function Feature({ emoji, title, description }: { emoji: string; title: string; description: string }) {
+function Feature({ emoji, title, tag, accent, description }: { emoji: string; title: string; tag: string; accent: string; description: string }) {
   return (
-    <Link className="col col--4 margin-bottom--lg" to="/docs/getting-started/welcome">
-      <div className="card" style={{ height: '100%' }}>
-        <div className="card__body">
-          <div style={{ fontSize: '1.75rem', marginBottom: '0.75rem' }}>{emoji}</div>
-          <h3 style={{ fontSize: '1rem', fontWeight: 600, marginBottom: '0.5rem' }}>{title}</h3>
-          <p style={{ fontSize: '0.8125rem', color: 'var(--content-secondary-color)', lineHeight: 1.6 }}>{description}</p>
-        </div>
+    <Link
+      className={styles.featureCard}
+      to="/docs/getting-started/welcome"
+      style={{ '--feature-accent': accent } as CSSPropertiesWithVars}
+    >
+      <div className={styles.featureTop}>
+        <span className={styles.featureBadge} aria-hidden="true">{emoji}</span>
+        <span className={styles.featureTag}>{tag}</span>
       </div>
+      <h3 className={styles.featureTitle}>{title}</h3>
+      <p className={styles.featureDescription}>{description}</p>
     </Link>
   );
 }
@@ -57,7 +78,7 @@ export default function Home() {
       {/* Hero */}
       <header className="hero" style={{ }}>
         <div className="container">
-          <img src='img/rust-mcp-sdk.png' width={148} style={{borderRadius:"0.75rem"}}/>
+          <img src="img/rust-mcp-sdk.png" width={148} className="hero__logo" alt="Rust MCP SDK" />
           <h1 className="hero__title" style={{ fontSize: 'clamp(2rem, 5vw, 3.5rem)' }}>
             Rust MCP SDK
           </h1>
@@ -87,13 +108,15 @@ export default function Home() {
           <h2 style={{ textAlign: 'center', fontSize: '1.5rem', fontWeight: 700, marginBottom: '3rem' }}>
             Everything you need for MCP in Rust
           </h2>
-          <div className="row">
+          <div className={styles.featureGrid}>
             {features.map((props, idx) => (
               <Feature key={idx} {...props} />
             ))}
           </div>
         </div>
       </main>
+
+      <AdapterGrid />
 
       {/* Quickstart snippet */}
       <div style={{ background: 'var(--ifm-background-surface-color)', padding: '64px 0' }}>

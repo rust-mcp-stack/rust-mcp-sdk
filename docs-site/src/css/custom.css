@@ -747,14 +747,43 @@ td {
 
 /* ─── HERO / HOME PAGE ──────────────────────────────────────────────────────── */
 .hero {
-  background: linear-gradient(
-    135deg,
-    var(--ifm-color-primary-darkest) 0%,
-    var(--ifm-color-primary) 100%
-  );
-  color: #fff;
-  padding: 2.5rem 2rem 4rem;
+  position: relative;
+  width: 100%;
+  margin: 0;
+  padding: 3rem 2rem 3.25rem;
+  border: 0;
+  border-bottom: 1px solid var(--ifm-table-border-color);
+  border-radius: 0;
+  overflow: hidden;
   text-align: center;
+  color: var(--content-text-color);
+  background:
+    radial-gradient(
+      circle at 8% 0%,
+      color-mix(in srgb, var(--ifm-color-primary) 16%, transparent),
+      transparent 42%
+    ),
+    radial-gradient(
+      circle at 92% 0%,
+      color-mix(in srgb, #f38020 13%, transparent),
+      transparent 40%
+    ),
+    var(--ifm-background-surface-color);
+}
+
+.hero::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+  background: linear-gradient(90deg, var(--ifm-color-primary), #6f42c1, #f38020);
+  opacity: 0.9;
+}
+
+.hero__logo {
+  border-radius: 1rem;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.16);
+  margin-bottom: 0.75rem;
 }
 
 .hero__title {
@@ -762,15 +791,15 @@ td {
   font-weight: 700;
   letter-spacing: -0.03em;
   line-height: 1.1;
+  color: var(--content-text-color);
 }
 
 .hero__subtitle {
-  font-size: 1.25rem;
-  opacity: 0.85;
-  margin: 16px 0 32px;
-  max-width: 600px;
-  margin-inline: auto;
-  line-height: 1.5;
+  font-size: 1.125rem;
+  color: var(--content-secondary-color);
+  margin: 16px auto 32px;
+  max-width: 640px;
+  line-height: 1.55;
 }
 
 .hero__buttons {
@@ -780,38 +809,40 @@ td {
   flex-wrap: wrap;
 }
 
-.button.button--primary {
-  background: #fff;
-  color: var(--ifm-color-primary-darkest);
-  border: none;
-  border-radius: 8px;
+.hero .button.button--primary {
+  background: var(--ifm-color-primary);
+  color: #fff;
+  border: 1px solid var(--ifm-color-primary);
+  border-radius: 10px;
   font-weight: 600;
-  padding: 12px 28px;
-  font-size: 1rem;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  padding: 11px 24px;
+  font-size: 0.95rem;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
 
-.button.button--primary:hover {
+.hero .button.button--primary:hover {
   transform: translateY(-1px);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
-  color: var(--ifm-color-primary-darkest);
+  background: var(--ifm-color-primary-dark);
+  color: #fff;
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--ifm-color-primary) 30%, transparent);
 }
 
-.button.button--secondary {
-  background: rgba(255, 255, 255, 0.15);
-  color: #fff;
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  border-radius: 8px;
+.hero .button.button--secondary {
+  background: var(--ifm-background-color);
+  color: var(--content-text-color);
+  border: 1px solid var(--ifm-table-border-color);
+  border-radius: 10px;
   font-weight: 500;
-  padding: 12px 28px;
-  font-size: 1rem;
-  backdrop-filter: blur(4px);
-  transition: background 0.15s ease;
+  padding: 11px 24px;
+  font-size: 0.95rem;
+  transition: border-color 0.15s ease, transform 0.15s ease;
 }
 
-.button.button--secondary:hover {
-  background: rgba(255, 255, 255, 0.25);
-  color: #fff;
+.hero .button.button--secondary:hover {
+  transform: translateY(-1px);
+  border-color: var(--ifm-color-primary);
+  background: var(--ifm-background-color);
+  color: var(--content-text-color);
 }
 
 /* ─── SEARCH ────────────────────────────────────────────────────────────────── */
@@ -836,6 +867,18 @@ td {
 @media (max-width: 996px) {
   .navbar {
     padding: 0 16px;
+  }
+
+  .hero {
+    width: 100%;
+    margin: 0;
+    padding: 2.25rem 1.15rem 2.5rem;
+    border-radius: 0;
+  }
+
+  .hero__logo {
+    width: 120px;
+    height: auto;
   }
 
   .hero__title {

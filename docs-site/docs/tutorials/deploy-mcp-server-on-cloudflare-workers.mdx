@@ -6,7 +6,7 @@ description: Scaffold and deploy a minimal runtime-free MCP 2026-07-28 server on
 
 # Deploy an MCP Server on Cloudflare Workers
 
-This tutorial takes the [cloudflare-worker starter](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/cloudflare-worker) from local dev to a deployed Worker. The starter is a minimal stateless MCP `2026-07-28` server with one typed `say_hello` tool, built with `rust-mcp-sdk` and `rust-mcp-cloudflare` on `wasm32-unknown-unknown`.
+This tutorial takes the [cloudflare-worker starter](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/cloudflare-worker) from local dev to a deployed Worker. The starter is a minimal stateless MCP `2026-07-28` server with a typed `say_hello` tool, a static `hello://greeting` resource, and a `friendly-greeting` prompt, built with `rust-mcp-sdk` and `rust-mcp-cloudflare` on `wasm32-unknown-unknown`.
 
 There is no Tokio runtime, native HTTP stack, or long-lived server process: the Worker entrypoint initializes the wasm-bindgen module and delegates each fetch to `McpWorker::handle_streaming`. For the full adapter, CORS/DNS, and JWT reference, see [Cloudflare Workers](/docs/http-backends/cloudflare-workers).
 
