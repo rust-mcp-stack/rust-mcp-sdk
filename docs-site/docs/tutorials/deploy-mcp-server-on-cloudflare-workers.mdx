@@ -91,12 +91,12 @@ curl -sS -X POST http://localhost:5173/mcp \
   -H 'MCP-Protocol-Version: 2026-07-28' \
   -H 'Mcp-Method: tools/call' -H 'Mcp-Name: say_hello' \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call",
-       "params":{"name":"say_hello","arguments":{"name":"Sophia"},"_meta":{
+       "params":{"name":"say_hello","arguments":{"name":"Chandler"},"_meta":{
          "io.modelcontextprotocol/protocolVersion":"2026-07-28",
          "io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
-The result contains `Hello, Sophia!`. Depending on your `Accept` header the response is JSON or an SSE stream. For interactive tool calls and stream notifications, use an MCP client or [MCP Inspector](/docs/deployment/mcp-inspector) against `http://localhost:5173/mcp`.
+The result contains `Hello, Chandler!`. Depending on your `Accept` header the response is JSON or an SSE stream. For interactive tool calls and stream notifications, use an MCP client or [MCP Inspector](/docs/deployment/mcp-inspector) against `http://localhost:5173/mcp`.
 
 The starter also exposes one static resource and one prompt. `Mcp-Name` matches the resource URI or prompt name:
 
@@ -121,7 +121,7 @@ curl -sS -X POST http://localhost:5173/mcp \
   -H 'MCP-Protocol-Version: 2026-07-28' \
   -H 'Mcp-Method: prompts/get' -H 'Mcp-Name: friendly-greeting' \
   -d '{"jsonrpc":"2.0","id":4,"method":"prompts/get",
-       "params":{"name":"friendly-greeting","arguments":{"name":"Sophia"},"_meta":{
+       "params":{"name":"friendly-greeting","arguments":{"name":"Chandler"},"_meta":{
          "io.modelcontextprotocol/protocolVersion":"2026-07-28",
          "io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
@@ -154,12 +154,12 @@ After you deploy your own Worker, use your own Worker URL in place of the demo U
 
 Then try:
 
-1. **Tools → `say_hello`** with `{ "name": "Sophia" }`
+1. **Tools → `say_hello`** with `{ "name": "Chandler" }`
 2. **Resources → `hello://greeting`** and the `hello://greeting/{language}` template, e.g. `hello://greeting/fr` (typing `f` in the language field suggests `fr`)
-3. **Prompts → `friendly-greeting`** with `{ "name": "Sophia" }`
+3. **Prompts → `friendly-greeting`** with `{ "name": "Chandler" }`
 
 <video controls autoPlay loop muted playsInline width="100%" style={{ borderRadius: '12px' }}>
-  <source src={useBaseUrl('/img/examples/cloudflare-worker-inspector.mp4')} type="video/mp4" />
+  <source src={useBaseUrl('/img/examples/rust-mcp-cloudflare.mp4')} type="video/mp4" />
   Your browser does not support embedded video.
 </video>
 
