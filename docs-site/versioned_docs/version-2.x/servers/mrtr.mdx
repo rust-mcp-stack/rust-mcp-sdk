@@ -36,12 +36,11 @@ async fn handle_call_tool_request_mrtr(
         let mut requests = std::collections::BTreeMap::new();
         // elicit_input() builds an InputRequest::ElicitRequest — see Elicitation page
         requests.insert("user_name".to_string(), elicit_input());
-        return Ok(ServerResult::InputRequiredResult(InputRequiredResult {
-            input_requests: Some(InputRequests(requests)),
-            request_state: Some(state),
-            result_type: "input_required".to_string(),
-            meta: None,
-        }));
+        return Ok(ServerResult::InputRequiredResult(
+            InputRequiredResult::new()
+                .with_input_requests(InputRequests(requests))
+                .with_request_state(state),
+        ));
     }
     // verify and decode params.request_state, read params.input_responses
     Ok(ServerResult::from(CallToolResult::text_content(vec!["done".into()])))

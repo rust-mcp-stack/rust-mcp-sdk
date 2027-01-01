@@ -15,9 +15,7 @@ The `#[mcp_resource]` macro builds a static `Resource` definition and exposes `r
 
 ```rust
 use rust_mcp_sdk::macros::mcp_resource;
-use rust_mcp_sdk::schema::{
-    ReadResourceResult, ReadResourceResultCacheScope, RpcError, TextResourceContents,
-};
+use rust_mcp_sdk::schema::{ReadResourceResult, RpcError, TextResourceContents};
 
 #[mcp_resource(
     name = "quotes",
@@ -30,19 +28,13 @@ pub struct PlainTextResource {}
 
 impl PlainTextResource {
     pub fn get_resource() -> std::result::Result<ReadResourceResult, RpcError> {
-        Ok(ReadResourceResult {
-            contents: vec![TextResourceContents {
-                uri: Self::resource_uri().to_string(),
-                mime_type: Some("text/plain".to_string()),
-                text: "I'm gonna need a bigger boat".to_string(),
-                meta: None,
-            }
-            .into()],
-            cache_scope: ReadResourceResultCacheScope::Private,
-            result_type: "complete".to_string(),
-            ttl_ms: 0,
+        Ok(ReadResourceResult::new(vec![TextResourceContents {
+            uri: Self::resource_uri().to_string(),
+            mime_type: Some("text/plain".to_string()),
+            text: "I'm gonna need a bigger boat".to_string(),
             meta: None,
-        })
+        }
+        .into()]))
     }
 }
 ```
