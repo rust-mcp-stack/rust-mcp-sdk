@@ -779,9 +779,8 @@ pub(crate) async fn dispatch_error<H: ServerHandler + ?Sized>(
 mod tests {
     use super::*;
     use crate::schema::{
-        CancelledNotificationParams, Implementation, ListToolsResult, ListToolsResultCacheScope,
-        LoggingLevel, LoggingMessageNotificationParams, PaginatedRequestParams, ProgressToken,
-        ResultType,
+        CancelledNotificationParams, Implementation, ListToolsResult, LoggingLevel,
+        LoggingMessageNotificationParams, PaginatedRequestParams, ProgressToken,
     };
     use serde_json::Value;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -824,14 +823,7 @@ mod tests {
                 )
                 .await
                 .expect("progress notification");
-            Ok(ListToolsResult {
-                cache_scope: ListToolsResultCacheScope::Private,
-                meta: None,
-                next_cursor: None,
-                result_type: ResultType::COMPLETE.to_string(),
-                tools: Vec::new(),
-                ttl_ms: 0,
-            })
+            Ok(ListToolsResult::default())
         }
 
         async fn handle_cancelled_notification(
@@ -863,14 +855,7 @@ mod tests {
                 })
                 .await
                 .expect("log notification");
-            Ok(ListToolsResult {
-                cache_scope: ListToolsResultCacheScope::Private,
-                meta: None,
-                next_cursor: None,
-                result_type: ResultType::COMPLETE.to_string(),
-                tools: Vec::new(),
-                ttl_ms: 0,
-            })
+            Ok(ListToolsResult::default())
         }
     }
 

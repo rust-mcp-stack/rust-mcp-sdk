@@ -5,9 +5,8 @@ use rust_mcp_sdk::{
     mcp_server::ServerHandler,
     schema::{
         schema_utils::CallToolError, CallToolRequestParams, CompleteRequestParams, CompleteResult,
-        ListResourceTemplatesResult, ListResourceTemplatesResultCacheScope, ListResourcesResult,
-        ListResourcesResultCacheScope, ListToolsResult, ListToolsResultCacheScope,
-        PaginatedRequestParams, ReadResourceRequestParams, ResultType, RpcError, ServerResult,
+        ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
+        ReadResourceRequestParams, RpcError, ServerResult,
     },
     McpServer, RequestContext,
 };
@@ -24,14 +23,7 @@ impl ServerHandler for ExampleServerHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> std::result::Result<ListToolsResult, RpcError> {
-        Ok(ListToolsResult {
-            cache_scope: ListToolsResultCacheScope::Private,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 0,
-            meta: None,
-            next_cursor: None,
-            tools: GreetingTools::tools(),
-        })
+        Ok(ListToolsResult::new(GreetingTools::tools()))
     }
 
     async fn handle_call_tool_request(
@@ -59,14 +51,10 @@ impl ServerHandler for ExampleServerHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> std::result::Result<ListResourcesResult, RpcError> {
-        Ok(ListResourcesResult {
-            cache_scope: ListResourcesResultCacheScope::Private,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 0,
-            meta: None,
-            next_cursor: None,
-            resources: vec![PlainTextResource::resource(), BlobResource::resource()],
-        })
+        Ok(ListResourcesResult::new(vec![
+            PlainTextResource::resource(),
+            BlobResource::resource(),
+        ]))
     }
 
     async fn handle_list_resource_templates_request(
@@ -75,14 +63,9 @@ impl ServerHandler for ExampleServerHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> std::result::Result<ListResourceTemplatesResult, RpcError> {
-        Ok(ListResourceTemplatesResult {
-            cache_scope: ListResourceTemplatesResultCacheScope::Private,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 0,
-            meta: None,
-            next_cursor: None,
-            resource_templates: vec![PokemonImageResource::resource_template()],
-        })
+        Ok(ListResourceTemplatesResult::new(vec![
+            PokemonImageResource::resource_template(),
+        ]))
     }
 
     async fn handle_read_resource_request(

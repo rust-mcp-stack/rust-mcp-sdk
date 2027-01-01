@@ -3,9 +3,7 @@ use rust_mcp_macros::{mcp_resource, mcp_resource_template};
 use rust_mcp_schema::{
     BlobResourceContents, CompleteResultCompletion, MetaObject, TextResourceContents,
 };
-use rust_mcp_sdk::schema::{
-    ReadResourceResult, ReadResourceResultCacheScope, ResultType, RpcError,
-};
+use rust_mcp_sdk::schema::{ReadResourceResult, RpcError};
 
 /// A static resource provider for a simple plain-text example.
 ///
@@ -26,19 +24,13 @@ use rust_mcp_sdk::schema::{
 pub struct PlainTextResource {}
 impl PlainTextResource {
     pub async fn get_resource() -> std::result::Result<ReadResourceResult, RpcError> {
-        Ok(ReadResourceResult {
-            contents: vec![TextResourceContents {
-                text: "Resource 1: I'm gonna need a bigger boat".to_string(),
-                uri: Self::resource_uri().to_string(),
-                mime_type: Some("text/plain".to_string()),
-                meta: None,
-            }
-            .into()],
-            cache_scope: ReadResourceResultCacheScope::Private,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 0,
+        Ok(ReadResourceResult::new(vec![TextResourceContents {
+            text: "Resource 1: I'm gonna need a bigger boat".to_string(),
+            uri: Self::resource_uri().to_string(),
+            mime_type: Some("text/plain".to_string()),
             meta: None,
-        })
+        }
+        .into()]))
     }
 }
 
@@ -65,19 +57,13 @@ pub struct BlobResource {}
 impl BlobResource {
     pub async fn get_resource() -> std::result::Result<ReadResourceResult, RpcError> {
         let bytes = include_bytes!("../../assets/rust-mcp-sdk.png");
-        Ok(ReadResourceResult {
-            contents: vec![BlobResourceContents {
-                blob: BASE64.encode(bytes),
-                uri: Self::resource_uri().to_string(),
-                mime_type: Some("image/png".to_string()),
-                meta: None,
-            }
-            .into()],
-            cache_scope: ReadResourceResultCacheScope::Private,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 0,
+        Ok(ReadResourceResult::new(vec![BlobResourceContents {
+            blob: BASE64.encode(bytes),
+            uri: Self::resource_uri().to_string(),
+            mime_type: Some("image/png".to_string()),
             meta: None,
-        })
+        }
+        .into()]))
     }
 }
 
@@ -199,18 +185,12 @@ impl PokemonImageResource {
             serde_json::Value::String("Data from PokeAPI - https://pokeapi.co/".to_string()),
         );
 
-        Ok(ReadResourceResult {
-            cache_scope: ReadResourceResultCacheScope::Private,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 0,
-            contents: vec![BlobResourceContents {
-                blob: base64_content,
-                uri: pokemon_uri,
-                mime_type: Some(mime_type),
-                meta: Some(MetaObject(meta_map.clone())),
-            }
-            .into()],
-            meta: None,
-        })
+        Ok(ReadResourceResult::new(vec![BlobResourceContents {
+            blob: base64_content,
+            uri: pokemon_uri,
+            mime_type: Some(mime_type),
+            meta: Some(MetaObject(meta_map.clone())),
+        }
+        .into()]))
     }
 }

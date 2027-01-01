@@ -579,12 +579,9 @@ pub fn mcp_prompt(attributes: TokenStream, input: TokenStream) -> TokenStream {
             pub fn render(&self) -> #base_crate::GetPromptResult {
                 let mut messages = Vec::new();
                 #(#message_renders)*
-                #base_crate::GetPromptResult {
-                    description: #description,
-                    messages,
-                    meta: #meta,
-                    result_type: #base_crate::ResultType::COMPLETE.to_string(),
-                }
+                let mut __mcp_result = #base_crate::GetPromptResult::new(messages).with_meta(#meta);
+                __mcp_result.description = #description;
+                __mcp_result
             }
         }
     };

@@ -4,7 +4,7 @@ use rust_mcp_sdk::{
     mcp_server::ServerHandler,
     schema::{
         schema_utils::CallToolError, CallToolRequestParams, ListToolsResult,
-        ListToolsResultCacheScope, PaginatedRequestParams, ResultType, RpcError, ServerResult,
+        PaginatedRequestParams, RpcError, ServerResult,
     },
     McpServer, RequestContext,
 };
@@ -20,14 +20,7 @@ impl ServerHandler for AppHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListToolsResult, RpcError> {
-        Ok(ListToolsResult {
-            tools: AppTools::tools(),
-            cache_scope: ListToolsResultCacheScope::Private,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 0,
-            meta: None,
-            next_cursor: None,
-        })
+        Ok(ListToolsResult::new(AppTools::tools()))
     }
 
     async fn handle_call_tool_request(

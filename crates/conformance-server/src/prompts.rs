@@ -8,8 +8,8 @@
 
 use rust_mcp_sdk::macros::mcp_prompt;
 use rust_mcp_sdk::schema::{
-    ContentBlock, EmbeddedResourceResource, GetPromptResult, Prompt, PromptMessage, ResultType,
-    Role, TextResourceContents,
+    ContentBlock, EmbeddedResourceResource, GetPromptResult, Prompt, PromptMessage, Role,
+    TextResourceContents,
 };
 
 const IMAGE_BASE64: &str =
@@ -86,25 +86,21 @@ impl TestPromptWithEmbeddedResource {
     pub fn get_prompt(
         resource_uri: &str,
     ) -> Result<GetPromptResult, rust_mcp_sdk::schema::RpcError> {
-        Ok(GetPromptResult {
-            messages: vec![
-                user_message(ContentBlock::embedded_resource(
-                    EmbeddedResourceResource::TextResourceContents(
-                        TextResourceContents::new(
-                            "Embedded resource content for testing.",
-                            resource_uri,
-                        )
-                        .with_mime_type("text/plain".to_string()),
-                    ),
-                )),
-                user_message(ContentBlock::text_content(
-                    "Please process the embedded resource above.".to_string(),
-                )),
-            ],
-            meta: None,
-            result_type: ResultType::COMPLETE.to_string(),
-            description: Some("A prompt with embedded resource for conformance testing.".into()),
-        })
+        Ok(GetPromptResult::new(vec![
+            user_message(ContentBlock::embedded_resource(
+                EmbeddedResourceResource::TextResourceContents(
+                    TextResourceContents::new(
+                        "Embedded resource content for testing.",
+                        resource_uri,
+                    )
+                    .with_mime_type("text/plain".to_string()),
+                ),
+            )),
+            user_message(ContentBlock::text_content(
+                "Please process the embedded resource above.".to_string(),
+            )),
+        ])
+        .with_description("A prompt with embedded resource for conformance testing."))
     }
 }
 
@@ -119,20 +115,16 @@ pub struct TestPromptWithImage {}
 
 impl TestPromptWithImage {
     pub fn get_prompt() -> Result<GetPromptResult, rust_mcp_sdk::schema::RpcError> {
-        Ok(GetPromptResult {
-            messages: vec![
-                user_message(ContentBlock::image_content(
-                    IMAGE_BASE64.to_string(),
-                    "image/png".to_string(),
-                )),
-                user_message(ContentBlock::text_content(
-                    "Please analyze the image above.".to_string(),
-                )),
-            ],
-            meta: None,
-            result_type: ResultType::COMPLETE.to_string(),
-            description: Some("A prompt with image content for conformance testing.".into()),
-        })
+        Ok(GetPromptResult::new(vec![
+            user_message(ContentBlock::image_content(
+                IMAGE_BASE64.to_string(),
+                "image/png".to_string(),
+            )),
+            user_message(ContentBlock::text_content(
+                "Please analyze the image above.".to_string(),
+            )),
+        ])
+        .with_description("A prompt with image content for conformance testing."))
     }
 }
 

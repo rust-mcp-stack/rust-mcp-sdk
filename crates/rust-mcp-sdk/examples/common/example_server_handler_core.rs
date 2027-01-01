@@ -5,10 +5,9 @@ use async_trait::async_trait;
 use rust_mcp_sdk::{
     mcp_server::ServerHandlerCore,
     schema::{
-        schema_utils::CallToolError, CompleteResult, DiscoverResult, DiscoverResultCacheScope,
-        ListResourceTemplatesResult, ListResourceTemplatesResultCacheScope, ListResourcesResult,
-        ListResourcesResultCacheScope, ListToolsResult, ListToolsResultCacheScope,
-        NotificationFromClient, RequestFromClient, ResultType, RpcError, ServerResult,
+        schema_utils::CallToolError, CompleteResult, DiscoverResult, ListResourceTemplatesResult,
+        ListResourcesResult, ListToolsResult, NotificationFromClient, RequestFromClient, RpcError,
+        ServerResult,
     },
     McpServer, RequestContext,
 };
@@ -29,28 +28,20 @@ impl ServerHandlerCore for ExampleServerHandlerCore {
         match request {
             RequestFromClient::DiscoverRequest(_params) => {
                 let details = runtime.server_details();
-                Ok(ServerResult::DiscoverResult(DiscoverResult {
-                    capabilities: details.capabilities.clone(),
-                    instructions: details.instructions.clone(),
-                    meta: details.meta.clone(),
-                    result_type: ResultType::COMPLETE.to_string(),
-                    cache_scope: DiscoverResultCacheScope::Private,
-                    ttl_ms: 0,
-                    supported_versions: vec![
-                        rust_mcp_sdk::schema::ProtocolVersion::V2026_07_28.to_string()
-                    ],
-                }))
+                let mut result = DiscoverResult::new(
+                    details.capabilities.clone(),
+                    vec![rust_mcp_sdk::schema::ProtocolVersion::V2026_07_28.to_string()],
+                )
+                .with_meta(details.meta.clone());
+                if let Some(instructions) = details.instructions.clone() {
+                    result = result.with_instructions(instructions);
+                }
+                Ok(ServerResult::DiscoverResult(result))
             }
 
-            RequestFromClient::ListToolsRequest(_params) => Ok(ListToolsResult {
-                cache_scope: ListToolsResultCacheScope::Private,
-                result_type: ResultType::COMPLETE.to_string(),
-                ttl_ms: 0,
-                meta: None,
-                next_cursor: None,
-                tools: GreetingTools::tools(),
+            RequestFromClient::ListToolsRequest(_params) => {
+                Ok(ListToolsResult::new(GreetingTools::tools()).into())
             }
-            .into()),
 
             RequestFromClient::CallToolRequest(params) => {
                 let tool_name = params.name.to_string();
@@ -67,27 +58,16 @@ impl ServerHandlerCore for ExampleServerHandlerCore {
                 Ok(result.into())
             }
 
-            RequestFromClient::ListResourcesRequest(_params) => Ok(ListResourcesResult {
-                cache_scope: ListResourcesResultCacheScope::Private,
-                result_type: ResultType::COMPLETE.to_string(),
-                ttl_ms: 0,
-                meta: None,
-                next_cursor: None,
-                resources: vec![PlainTextResource::resource(), BlobResource::resource()],
-            }
+            RequestFromClient::ListResourcesRequest(_params) => Ok(ListResourcesResult::new(vec![
+                PlainTextResource::resource(),
+                BlobResource::resource(),
+            ])
             .into()),
 
-            RequestFromClient::ListResourceTemplatesRequest(_params) => {
-                Ok(ListResourceTemplatesResult {
-                    cache_scope: ListResourceTemplatesResultCacheScope::Private,
-                    result_type: ResultType::COMPLETE.to_string(),
-                    ttl_ms: 0,
-                    meta: None,
-                    next_cursor: None,
-                    resource_templates: vec![PokemonImageResource::resource_template()],
-                }
-                .into())
-            }
+            RequestFromClient::ListResourceTemplatesRequest(_params) => Ok(
+                ListResourceTemplatesResult::new(vec![PokemonImageResource::resource_template()])
+                    .into(),
+            ),
 
             RequestFromClient::ReadResourceRequest(params) => {
                 if PlainTextResource::resource_uri().starts_with(&params.uri) {

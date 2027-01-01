@@ -16,7 +16,7 @@ Like tools, a resource is declared as a struct; the `#[mcp_resource]` macro gene
 ```rust title="src/resources.rs"
 use rust_mcp_sdk::{
     macros::mcp_resource,
-    schema::{ReadResourceResult, ReadResourceResultCacheScope, ResultType, TextResourceContents},
+    schema::{ReadResourceResult, ReadResourceResultCacheScope, TextResourceContents},
 };
 
 #[mcp_resource(
@@ -30,23 +30,19 @@ pub struct GreetingResource {}
 
 impl GreetingResource {
     pub async fn get_resource() -> Result<ReadResourceResult, rust_mcp_sdk::schema::RpcError> {
-        Ok(ReadResourceResult {
-            contents: vec![TextResourceContents {
-                text: "Hello from Rust MCP SDK!".to_string(),
-                uri: Self::resource_uri().to_string(),
-                mime_type: Some("text/plain".to_string()),
-                meta: None,
-            }
-            .into()],
-            // highlight-start
-            // v2 read results (SEP-2549): what kind of result, how long it
-            // may be cached, and whether caching may cross users.
-            cache_scope: ReadResourceResultCacheScope::Public,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 3_600_000,
-            // highlight-end
+        Ok(ReadResourceResult::new(vec![TextResourceContents {
+            text: "Hello from Rust MCP SDK!".to_string(),
+            uri: Self::resource_uri().to_string(),
+            mime_type: Some("text/plain".to_string()),
             meta: None,
-        })
+        }
+        .into()])
+        // highlight-start
+        // v2 read results (SEP-2549): how long it may be cached, and
+        // whether caching may cross users (`result_type` defaults to "complete").
+        .with_cache_scope(ReadResourceResultCacheScope::Public)
+        .with_ttl_ms(3_600_000))
+        // highlight-end
     }
 }
 ```
@@ -87,19 +83,15 @@ impl LocalizedGreetingResource {
                     .with_message(format!("Unsupported language: {other}")))
             }
         };
-        Ok(ReadResourceResult {
-            contents: vec![TextResourceContents {
-                text: text.to_string(),
-                uri: uri.to_string(),
-                mime_type: Some("text/plain".to_string()),
-                meta: None,
-            }
-            .into()],
-            cache_scope: ReadResourceResultCacheScope::Public,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 3_600_000,
+        Ok(ReadResourceResult::new(vec![TextResourceContents {
+            text: text.to_string(),
+            uri: uri.to_string(),
+            mime_type: Some("text/plain".to_string()),
             meta: None,
-        })
+        }
+        .into()])
+        .with_cache_scope(ReadResourceResultCacheScope::Public)
+        .with_ttl_ms(3_600_000))
     }
 }
 ```
@@ -115,8 +107,7 @@ Resources need three handler overrides and a capability declaration. Note that `
 ```rust title="src/handler.rs" (continued)
 use crate::resources::{GreetingResource, LocalizedGreetingResource};
 use rust_mcp_sdk::schema::{
-    ListResourceTemplatesResult, ListResourceTemplatesResultCacheScope, ListResourcesResult,
-    ListResourcesResultCacheScope, ReadResourceRequestParams, ResultType, ServerResult,
+    ListResourceTemplatesResult, ListResourcesResult, ReadResourceRequestParams, ServerResult,
 };
 
 #[async_trait]
@@ -129,14 +120,7 @@ impl ServerHandler for HelloMcpHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListResourcesResult, RpcError> {
-        Ok(ListResourcesResult {
-            resources: vec![GreetingResource::resource()],
-            cache_scope: ListResourcesResultCacheScope::Private,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 0,
-            meta: None,
-            next_cursor: None,
-        })
+        Ok(ListResourcesResult::new(vec![GreetingResource::resource()]))
     }
 
     async fn handle_list_resource_templates_request(
@@ -145,14 +129,9 @@ impl ServerHandler for HelloMcpHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListResourceTemplatesResult, RpcError> {
-        Ok(ListResourceTemplatesResult {
-            resource_templates: vec![LocalizedGreetingResource::resource_template()],
-            cache_scope: ListResourceTemplatesResultCacheScope::Private,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 0,
-            meta: None,
-            next_cursor: None,
-        })
+        Ok(ListResourceTemplatesResult::new(vec![
+            LocalizedGreetingResource::resource_template(),
+        ]))
     }
 
     async fn handle_read_resource_request(

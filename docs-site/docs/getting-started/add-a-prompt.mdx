@@ -64,8 +64,7 @@ Standard shape, with the SEP-2549 caching trio every list result now carries:
 ```rust title="src/handler.rs" (continued)
 use crate::prompts::FriendlyGreeting;
 use rust_mcp_sdk::schema::{
-    GetPromptRequestParams, ListPromptsResult, ListPromptsResultCacheScope, ResultType,
-    ServerResult,
+    GetPromptRequestParams, ListPromptsResult, ServerResult,
 };
 
 #[async_trait]
@@ -78,14 +77,7 @@ impl ServerHandler for HelloMcpHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListPromptsResult, RpcError> {
-        Ok(ListPromptsResult {
-            prompts: vec![FriendlyGreeting::prompt()],
-            cache_scope: ListPromptsResultCacheScope::Private,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 0,
-            meta: None,
-            next_cursor: None,
-        })
+        Ok(ListPromptsResult::new(vec![FriendlyGreeting::prompt()]))
     }
 ```
 
@@ -129,27 +121,21 @@ capabilities: ServerCapabilities {
 Without the macro, you assemble the message list yourself. `GetPromptResult` carries `messages`, an optional `description`, `result_type`, and `meta`:
 
 ```rust
-use rust_mcp_sdk::schema::{
-    ContentBlock, GetPromptResult, PromptMessage, ResultType, Role,
-};
+use rust_mcp_sdk::schema::{ContentBlock, GetPromptResult, PromptMessage, Role};
 
-Ok(GetPromptResult {
-    description: Some("Generate a warm, personalized greeting".to_string()),
-    messages: vec![
-        PromptMessage {
-            role: Role::User,
-            content: ContentBlock::text_content(format!(
-                "Write a short, warm greeting for {name}."
-            )),
-        },
-        PromptMessage {
-            role: Role::Assistant,
-            content: ContentBlock::text_content(format!("Hi {name}!")),
-        },
-    ],
-    meta: None,
-    result_type: ResultType::COMPLETE.to_string(),
-})
+Ok(GetPromptResult::new(vec![
+    PromptMessage {
+        role: Role::User,
+        content: ContentBlock::text_content(format!(
+            "Write a short, warm greeting for {name}."
+        )),
+    },
+    PromptMessage {
+        role: Role::Assistant,
+        content: ContentBlock::text_content(format!("Hi {name}!")),
+    },
+])
+.with_description("Generate a warm, personalized greeting"))
 ```
 
 Because message content is the same `ContentBlock` type tools return, prompts can ship more than text - images via `ContentBlock::image_content(base64, mime_type)` and resources via `ContentBlock::embedded_resource(...)` (the same v2 form shown in [Add a Resource](/docs/getting-started/add-a-resource)). That is how the conformance suite tests "prompt with embedded resource" and "prompt with image".

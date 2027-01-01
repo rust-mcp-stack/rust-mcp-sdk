@@ -103,14 +103,7 @@ async fn handle_list_tools_request(
     context: &RequestContext,
     runtime: Arc<dyn McpServer>,
 ) -> std::result::Result<ListToolsResult, RpcError> {
-    Ok(ListToolsResult {
-        meta: None,
-        next_cursor: None,
-        tools: vec![WriteFileTool::tool()],
-        cache_scope: ListToolsResultCacheScope::Private,
-        result_type: ResultType::COMPLETE.to_string(),
-        ttl_ms: 0,
-    })
+    Ok(ListToolsResult::new(vec![WriteFileTool::tool()]))
 }
 
 ```
@@ -277,14 +270,7 @@ async fn handle_list_resources_request(
     _context: &RequestContext,
     _runtime: Arc<dyn McpServer>,
 ) -> Result<ListResourcesResult, RpcError> {
-    Ok(ListResourcesResult {
-        meta: None,
-        next_cursor: None,
-        resources: vec![CompanyLogo::resource()],
-        cache_scope: ListResourcesResultCacheScope::Private,
-        result_type: ResultType::COMPLETE.to_string(),
-        ttl_ms: 0,
-    })
+    Ok(ListResourcesResult::new(vec![CompanyLogo::resource()]))
 }
 
 // Usage elsewhere:

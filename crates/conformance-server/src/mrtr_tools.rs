@@ -21,7 +21,7 @@ use rust_mcp_sdk::schema::{
     BooleanSchema, CallToolRequestParams, CallToolResult, ContentBlock, CreateMessageRequest,
     CreateMessageRequestParams, ElicitRequest, ElicitRequestFormParams,
     ElicitRequestFormParamsRequestedSchema, GetPromptResult, InputRequest, InputRequests,
-    ListRootsRequest, PrimitiveSchemaDefinition, Prompt, PromptMessage, ResultType, Role, RpcError,
+    ListRootsRequest, PrimitiveSchemaDefinition, Prompt, PromptMessage, Role, RpcError,
     SamplingMessage, SamplingMessageContent, ServerResult, StringSchema, TextContent, Tool,
 };
 
@@ -537,14 +537,10 @@ pub fn handle_prompt_get(
         })
         .unwrap_or_else(|| "general".to_string());
 
-    let result = GetPromptResult {
-        result_type: ResultType::COMPLETE.to_string(),
-        description: Some("MRTR fixture prompt".into()),
-        messages: vec![PromptMessage {
-            role: Role::User,
-            content: ContentBlock::text_content(format!("Prompt using context: {context}")),
-        }],
-        meta: None,
-    };
+    let result = GetPromptResult::new(vec![PromptMessage {
+        role: Role::User,
+        content: ContentBlock::text_content(format!("Prompt using context: {context}")),
+    }])
+    .with_description("MRTR fixture prompt");
     Some(Ok(ServerResult::GetPromptResult(result)))
 }

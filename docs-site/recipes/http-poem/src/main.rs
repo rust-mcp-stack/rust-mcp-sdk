@@ -29,14 +29,7 @@ impl ServerHandler for HelloHandler {
         _context: &RequestContext,
         _runtime: std::sync::Arc<dyn McpServer>,
     ) -> std::result::Result<ListToolsResult, RpcError> {
-        Ok(ListToolsResult {
-            tools: vec![SayHelloTool::tool()],
-            meta: None,
-            next_cursor: None,
-            cache_scope: ListToolsResultCacheScope::Private,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 0,
-        })
+        Ok(ListToolsResult::new(vec![SayHelloTool::tool()]))
     }
 
     async fn handle_call_tool_request(
@@ -46,15 +39,9 @@ impl ServerHandler for HelloHandler {
         _runtime: std::sync::Arc<dyn McpServer>,
     ) -> std::result::Result<ServerResult, CallToolError> {
         if params.name == "say_hello" {
-            let text_content: ContentBlock =
-                TextContent::new("Hello from Rust MCP SDK (Poem)!".to_string(), None, None).into();
-            Ok(ServerResult::CallToolResult(CallToolResult {
-                content: vec![text_content],
-                is_error: None,
-                meta: None,
-                result_type: ResultType::COMPLETE.to_string(),
-                structured_content: None,
-            }))
+            Ok(ServerResult::from(CallToolResult::text_content(vec![
+                "Hello from Rust MCP SDK (Poem)!".into(),
+            ])))
         } else {
             Err(CallToolError::unknown_tool(params.name))
         }

@@ -163,7 +163,7 @@ Servers build a `ServerDetails` (no `protocol_version` field — it is declared 
 All list and read results carry caching directives (SEP-2549):
 
 ```rust
-// 2.0
+// 2.0 (or use ListToolsResult::new(tools) in rust-mcp-schema >= 2.3.0)
 ListToolsResult {
     tools: ...,
     cache_scope: ListToolsResultCacheScope::Private,

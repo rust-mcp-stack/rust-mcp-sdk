@@ -36,9 +36,9 @@ pub mod sample_tools {
     use std::{sync::Arc, time::Duration};
 
     use rust_mcp_macros::{mcp_tool, JsonSchema};
-    use rust_mcp_schema::{ContentBlock, LoggingMessageNotificationParams, TextContent};
+    use rust_mcp_schema::{LoggingMessageNotificationParams, TextContent};
     use rust_mcp_sdk::{
-        schema::{schema_utils::CallToolError, CallToolResult, ResultType},
+        schema::{schema_utils::CallToolError, CallToolResult},
         McpServer,
     };
     use serde_json::json;
@@ -64,17 +64,7 @@ pub mod sample_tools {
         pub fn call_tool(&self) -> Result<CallToolResult, CallToolError> {
             let hello_message = format!("Hello, {}!", self.name);
 
-            Ok(CallToolResult {
-                content: vec![ContentBlock::TextContent(TextContent::new(
-                    hello_message,
-                    None,
-                    None,
-                ))],
-                is_error: None,
-                meta: None,
-                result_type: ResultType::COMPLETE.to_string(),
-                structured_content: None,
-            })
+            Ok(CallToolResult::text_content(vec![hello_message.into()]))
         }
     }
 
@@ -100,15 +90,7 @@ pub mod sample_tools {
         ) -> Result<CallToolResult, CallToolError> {
             let message = format!("{}", serde_json::to_string(&auth_info).unwrap());
 
-            Ok(CallToolResult {
-                content: vec![ContentBlock::TextContent(TextContent::new(
-                    message, None, None,
-                ))],
-                is_error: None,
-                meta: None,
-                result_type: ResultType::COMPLETE.to_string(),
-                structured_content: None,
-            })
+            Ok(CallToolResult::text_content(vec![message.into()]))
         }
     }
 
@@ -132,17 +114,7 @@ pub mod sample_tools {
         pub fn call_tool(&self) -> Result<CallToolResult, CallToolError> {
             let goodbye_message = format!("Goodbye, {}!", self.name);
 
-            Ok(CallToolResult {
-                content: vec![ContentBlock::TextContent(TextContent::new(
-                    goodbye_message,
-                    None,
-                    None,
-                ))],
-                is_error: None,
-                meta: None,
-                result_type: ResultType::COMPLETE.to_string(),
-                structured_content: None,
-            })
+            Ok(CallToolResult::text_content(vec![goodbye_message.into()]))
         }
     }
 

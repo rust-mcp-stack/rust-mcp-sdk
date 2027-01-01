@@ -25,8 +25,8 @@ use rust_mcp_sdk::{
         ElicitRequestFormParams, ElicitRequestFormParamsRequestedSchema, ElicitResultAction,
         ElicitResultContent, ElicitResultContentPrimitive, Implementation, InputRequest,
         InputRequests, InputResponse, InputRequiredResult, ListToolsResult,
-        ListToolsResultCacheScope, PaginatedRequestParams, PrimitiveSchemaDefinition, ResultType,
-        RpcError, ServerCapabilities, ServerCapabilitiesTools, ServerResult, StringSchema,
+        PaginatedRequestParams, PrimitiveSchemaDefinition, RpcError, ServerCapabilities,
+        ServerCapabilitiesTools, ServerResult, StringSchema,
     },
     McpServer, RequestContext, ServerDetails, StdioTransport, ToMcpServerHandler, TransportOptions,
 };
@@ -117,14 +117,7 @@ impl ServerHandler for WeatherHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListToolsResult, RpcError> {
-        Ok(ListToolsResult {
-            tools: vec![WeatherForecastTool::tool()],
-            cache_scope: ListToolsResultCacheScope::Private,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 0,
-            meta: None,
-            next_cursor: None,
-        })
+        Ok(ListToolsResult::new(vec![WeatherForecastTool::tool()]))
     }
 
     // tools/call ALWAYS dispatches here (the default delegates to the plain

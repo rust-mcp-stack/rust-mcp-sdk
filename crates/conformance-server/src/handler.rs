@@ -7,7 +7,7 @@ use rust_mcp_sdk::schema::{
     ListPromptsResultCacheScope, ListResourceTemplatesResult,
     ListResourceTemplatesResultCacheScope, ListResourcesResult, ListResourcesResultCacheScope,
     ListToolsResult, ListToolsResultCacheScope, PaginatedRequestParams, ReadResourceRequestParams,
-    ResultType, RpcError, ServerResult,
+    RpcError, ServerResult,
 };
 use rust_mcp_sdk::{McpServer, RequestContext, RequiredClientCapability};
 use std::sync::Arc;
@@ -133,14 +133,7 @@ impl ServerHandler for ConformanceHandler {
             inject_json_schema_2020_12_keywords(tool);
         }
 
-        Ok(ListToolsResult {
-            tools,
-            cache_scope: ListToolsResultCacheScope::Public,
-            meta: None,
-            next_cursor: None,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 0,
-        })
+        Ok(ListToolsResult::new(tools).with_cache_scope(ListToolsResultCacheScope::Public))
     }
 
     async fn handle_call_tool_request_mrtr(
@@ -258,19 +251,13 @@ impl ServerHandler for ConformanceHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListResourcesResult, RpcError> {
-        Ok(ListResourcesResult {
-            resources: vec![
-                StaticTextResource::resource(),
-                StaticBinaryResource::resource(),
-                EmbeddedTestResource::resource(),
-                WatchedResource::resource(),
-            ],
-            cache_scope: ListResourcesResultCacheScope::Public,
-            meta: None,
-            next_cursor: None,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 0,
-        })
+        Ok(ListResourcesResult::new(vec![
+            StaticTextResource::resource(),
+            StaticBinaryResource::resource(),
+            EmbeddedTestResource::resource(),
+            WatchedResource::resource(),
+        ])
+        .with_cache_scope(ListResourcesResultCacheScope::Public))
     }
 
     async fn handle_list_resource_templates_request(
@@ -279,14 +266,10 @@ impl ServerHandler for ConformanceHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListResourceTemplatesResult, RpcError> {
-        Ok(ListResourceTemplatesResult {
-            resource_templates: vec![TemplateDataResource::resource_template()],
-            cache_scope: ListResourceTemplatesResultCacheScope::Public,
-            meta: None,
-            next_cursor: None,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 0,
-        })
+        Ok(
+            ListResourceTemplatesResult::new(vec![TemplateDataResource::resource_template()])
+                .with_cache_scope(ListResourceTemplatesResultCacheScope::Public),
+        )
     }
 
     async fn handle_read_resource_request(
@@ -327,14 +310,7 @@ impl ServerHandler for ConformanceHandler {
     ) -> Result<ListPromptsResult, RpcError> {
         let mut prompts = prompts::all_prompts();
         prompts.push(crate::mrtr_tools::prompt());
-        Ok(ListPromptsResult {
-            prompts,
-            cache_scope: ListPromptsResultCacheScope::Public,
-            meta: None,
-            next_cursor: None,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 0,
-        })
+        Ok(ListPromptsResult::new(prompts).with_cache_scope(ListPromptsResultCacheScope::Public))
     }
 
     async fn handle_get_prompt_request(

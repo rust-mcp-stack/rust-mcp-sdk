@@ -7,9 +7,8 @@ use rust_mcp_sdk::mcp_http::{McpAppState, McpHttpHandler};
 use rust_mcp_sdk::mcp_server::{ServerHandler, ToMcpServerHandler};
 use rust_mcp_sdk::schema::schema_utils::CallToolError;
 use rust_mcp_sdk::schema::{
-    CallToolRequestParams, CallToolResult, ContentBlock, Implementation, ListResourcesResult,
-    ResourceUpdatedNotificationParams, ResultType, RpcError, ServerCapabilities, ServerResult,
-    TextContent,
+    CallToolRequestParams, CallToolResult, Implementation, ListResourcesResult,
+    ResourceUpdatedNotificationParams, RpcError, ServerCapabilities, ServerResult,
 };
 use rust_mcp_sdk::{McpServer, ServerDetails};
 use serde_json::{json, Value};
@@ -39,14 +38,9 @@ impl ServerHandler for UpdateHandler {
             .notify_resource_updated(ResourceUpdatedNotificationParams { uri, meta: None })
             .await
             .expect("send resource update");
-        let content: ContentBlock = TextContent::new("ok".to_string(), None, None).into();
-        Ok(ServerResult::CallToolResult(CallToolResult {
-            content: vec![content],
-            is_error: None,
-            meta: None,
-            result_type: ResultType::COMPLETE.to_string(),
-            structured_content: None,
-        }))
+        Ok(ServerResult::from(CallToolResult::text_content(vec![
+            "ok".into()
+        ])))
     }
 
     async fn handle_list_resources_request(
@@ -55,14 +49,7 @@ impl ServerHandler for UpdateHandler {
         _context: &rust_mcp_sdk::RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListResourcesResult, RpcError> {
-        Ok(ListResourcesResult {
-            resources: vec![],
-            meta: None,
-            next_cursor: None,
-            cache_scope: rust_mcp_sdk::schema::ListResourcesResultCacheScope::Private,
-            result_type: ResultType::COMPLETE.to_string(),
-            ttl_ms: 0,
-        })
+        Ok(ListResourcesResult::default())
     }
 }
 

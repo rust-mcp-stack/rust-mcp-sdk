@@ -741,8 +741,8 @@ fn number_matches_header(number: &serde_json::Number, header: &str) -> bool {
 mod tests {
     use super::*;
     use crate::schema::{
-        Implementation, ListToolsResult, ListToolsResultCacheScope, PaginatedRequestParams,
-        ProgressToken, ResourceUpdatedNotificationParams, ResultType, ServerCapabilities,
+        Implementation, ListToolsResult, PaginatedRequestParams, ProgressToken,
+        ResourceUpdatedNotificationParams, ServerCapabilities,
     };
     use crate::RequestContext;
     use http::{Method, Request};
@@ -785,14 +785,7 @@ mod tests {
                 )
                 .await
                 .expect("progress");
-            Ok(ListToolsResult {
-                cache_scope: ListToolsResultCacheScope::Private,
-                meta: None,
-                next_cursor: None,
-                result_type: ResultType::COMPLETE.to_string(),
-                tools: Vec::new(),
-                ttl_ms: 0,
-            })
+            Ok(ListToolsResult::default())
         }
     }
 
@@ -1039,14 +1032,7 @@ mod tests {
     }
 
     fn empty_tools_result() -> ListToolsResult {
-        ListToolsResult {
-            cache_scope: ListToolsResultCacheScope::Private,
-            meta: None,
-            next_cursor: None,
-            result_type: ResultType::COMPLETE.to_string(),
-            tools: Vec::new(),
-            ttl_ms: 0,
-        }
+        ListToolsResult::default()
     }
 
     struct StreamingProgressHandler {

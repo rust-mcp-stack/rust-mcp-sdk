@@ -49,14 +49,7 @@ async fn handle_list_prompts_request(
     _context: &RequestContext,
     _runtime: std::sync::Arc<dyn McpServer>,
 ) -> std::result::Result<ListPromptsResult, RpcError> {
-    Ok(ListPromptsResult {
-        prompts: vec![FriendlyGreeting::prompt()],
-        cache_scope: ListPromptsResultCacheScope::Private,
-        result_type: ResultType::COMPLETE.to_string(),
-        ttl_ms: 0,
-        meta: None,
-        next_cursor: None,
-    })
+    Ok(ListPromptsResult::new(vec![FriendlyGreeting::prompt()]))
 }
 
 async fn handle_get_prompt_request(

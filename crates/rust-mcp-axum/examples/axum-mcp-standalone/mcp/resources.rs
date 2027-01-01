@@ -5,7 +5,7 @@ use rust_mcp_sdk::{
     macros::{mcp_resource, mcp_resource_template},
     schema::{
         BlobResourceContents, Icon, ReadResourceResult, ReadResourceResultCacheScope, Resource,
-        ResourceTemplate, ResultType, RpcError, TextResourceContents,
+        ResourceTemplate, RpcError, TextResourceContents,
     },
 };
 
@@ -151,19 +151,15 @@ pub fn read_snapshot(store: &NoteStore, uri: &str) -> Result<ReadResourceResult,
 /// Reads the embedded PNG badge as a base64 blob.
 pub fn read_badge(uri: &str) -> ReadResourceResult {
     let blob = base64::engine::general_purpose::STANDARD.encode(BADGE_PNG);
-    ReadResourceResult {
-        contents: vec![BlobResourceContents {
-            blob,
-            meta: None,
-            mime_type: Some("image/png".to_string()),
-            uri: uri.to_string(),
-        }
-        .into()],
-        cache_scope: ReadResourceResultCacheScope::Public,
-        result_type: ResultType::COMPLETE.to_string(),
-        ttl_ms: BADGE_TTL_MS,
+    ReadResourceResult::new(vec![BlobResourceContents {
+        blob,
         meta: None,
+        mime_type: Some("image/png".to_string()),
+        uri: uri.to_string(),
     }
+    .into()])
+    .with_cache_scope(ReadResourceResultCacheScope::Public)
+    .with_ttl_ms(BADGE_TTL_MS)
 }
 
 /// Reads a single note by ID, or returns an invalid-params error.
@@ -189,17 +185,13 @@ fn text_resource(
     cache_scope: ReadResourceResultCacheScope,
     ttl_ms: u64,
 ) -> ReadResourceResult {
-    ReadResourceResult {
-        contents: vec![TextResourceContents {
-            uri: uri.to_string(),
-            mime_type: Some(mime_type.to_string()),
-            text,
-            meta: None,
-        }
-        .into()],
-        cache_scope,
-        result_type: ResultType::COMPLETE.to_string(),
-        ttl_ms,
+    ReadResourceResult::new(vec![TextResourceContents {
+        uri: uri.to_string(),
+        mime_type: Some(mime_type.to_string()),
+        text,
         meta: None,
     }
+    .into()])
+    .with_cache_scope(cache_scope)
+    .with_ttl_ms(ttl_ms)
 }
