@@ -102,14 +102,9 @@ impl ServerHandler for NotesHandler {
             })
             .collect();
 
-        Ok(ListToolsResult {
-            tools,
-            meta: None,
-            next_cursor: None,
-            cache_scope: ListToolsResultCacheScope::Public,
-            result_type: "complete".to_string(),
-            ttl_ms: resources::LIST_TTL_MS,
-        })
+        Ok(ListToolsResult::new(tools)
+            .with_cache_scope(ListToolsResultCacheScope::Public)
+            .with_ttl_ms(resources::LIST_TTL_MS))
     }
 
     async fn handle_call_tool_request(
@@ -138,14 +133,9 @@ impl ServerHandler for NotesHandler {
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListResourcesResult, RpcError> {
         let resources: Vec<Resource> = resources::listed_resources(&[badge_icon()]);
-        Ok(ListResourcesResult {
-            resources,
-            meta: None,
-            next_cursor: None,
-            cache_scope: ListResourcesResultCacheScope::Public,
-            result_type: "complete".to_string(),
-            ttl_ms: resources::LIST_TTL_MS,
-        })
+        Ok(ListResourcesResult::new(resources)
+            .with_cache_scope(ListResourcesResultCacheScope::Public)
+            .with_ttl_ms(resources::LIST_TTL_MS))
     }
 
     async fn handle_list_resource_templates_request(
@@ -155,14 +145,9 @@ impl ServerHandler for NotesHandler {
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListResourceTemplatesResult, RpcError> {
         let templates = resources::listed_templates(&[badge_icon()]);
-        Ok(ListResourceTemplatesResult {
-            resource_templates: templates,
-            meta: None,
-            next_cursor: None,
-            cache_scope: ListResourceTemplatesResultCacheScope::Public,
-            result_type: "complete".to_string(),
-            ttl_ms: resources::LIST_TTL_MS,
-        })
+        Ok(ListResourceTemplatesResult::new(templates)
+            .with_cache_scope(ListResourceTemplatesResultCacheScope::Public)
+            .with_ttl_ms(resources::LIST_TTL_MS))
     }
 
     async fn handle_read_resource_request(
@@ -194,14 +179,9 @@ impl ServerHandler for NotesHandler {
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListPromptsResult, RpcError> {
         let prompts = prompts::listed_prompts(&[badge_icon()]);
-        Ok(ListPromptsResult {
-            prompts,
-            meta: None,
-            next_cursor: None,
-            cache_scope: ListPromptsResultCacheScope::Public,
-            result_type: "complete".to_string(),
-            ttl_ms: resources::LIST_TTL_MS,
-        })
+        Ok(ListPromptsResult::new(prompts)
+            .with_cache_scope(ListPromptsResultCacheScope::Public)
+            .with_ttl_ms(resources::LIST_TTL_MS))
     }
 
     async fn handle_get_prompt_request(
@@ -246,11 +226,7 @@ impl ServerHandler for NotesHandler {
             }
         };
 
-        Ok(CompleteResult {
-            completion,
-            meta: None,
-            result_type: "complete".to_string(),
-        })
+        Ok(CompleteResult::new(completion))
     }
 }
 

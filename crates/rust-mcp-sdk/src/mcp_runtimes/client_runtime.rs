@@ -16,7 +16,8 @@ use crate::{
         },
         CallToolRequestParams, CallToolResult, GetPromptRequestParams, GetPromptResult,
         InputRequests, InputResponses, PaginatedRequestParams, Prompt, ReadResourceRequestParams,
-        ReadResourceResult, RequestId, Resource, ResourceTemplate, RpcError, ServerResult, Tool,
+        ReadResourceResult, RequestId, Resource, ResourceTemplate, ResultType, RpcError,
+        ServerResult, Tool,
     },
 };
 use async_trait::async_trait;
@@ -772,7 +773,7 @@ impl ClientRuntime {
                 .await?;
             match response {
                 ServerResult::CallToolResult(r) => {
-                    if r.result_type != "complete" {
+                    if r.result_type != ResultType::COMPLETE {
                         let e: McpSdkError = RpcError::internal_error()
                             .with_message("Invalid resultType for CallToolResult")
                             .into();
@@ -781,7 +782,7 @@ impl ClientRuntime {
                     return Ok(r);
                 }
                 ServerResult::InputRequiredResult(iro) => {
-                    if iro.result_type != "input_required" {
+                    if iro.result_type != ResultType::INPUT_REQUIRED {
                         let e: McpSdkError = RpcError::internal_error()
                             .with_message("Invalid resultType for InputRequiredResult")
                             .into();
@@ -832,7 +833,7 @@ impl ClientRuntime {
                 .await?;
             match response {
                 ServerResult::GetPromptResult(r) => {
-                    if r.result_type != "complete" {
+                    if r.result_type != ResultType::COMPLETE {
                         let e: McpSdkError = RpcError::internal_error()
                             .with_message("Invalid resultType for GetPromptResult")
                             .into();
@@ -841,7 +842,7 @@ impl ClientRuntime {
                     return Ok(r);
                 }
                 ServerResult::InputRequiredResult(iro) => {
-                    if iro.result_type != "input_required" {
+                    if iro.result_type != ResultType::INPUT_REQUIRED {
                         let e: McpSdkError = RpcError::internal_error()
                             .with_message("Invalid resultType for InputRequiredResult")
                             .into();
@@ -895,7 +896,7 @@ impl ClientRuntime {
                 .await?;
             match response {
                 ServerResult::ReadResourceResult(r) => {
-                    if r.result_type != "complete" {
+                    if r.result_type != ResultType::COMPLETE {
                         let e: McpSdkError = RpcError::internal_error()
                             .with_message("Invalid resultType for ReadResourceResult")
                             .into();
@@ -904,7 +905,7 @@ impl ClientRuntime {
                     return Ok(r);
                 }
                 ServerResult::InputRequiredResult(iro) => {
-                    if iro.result_type != "input_required" {
+                    if iro.result_type != ResultType::INPUT_REQUIRED {
                         let e: McpSdkError = RpcError::internal_error()
                             .with_message("Invalid resultType for InputRequiredResult")
                             .into();

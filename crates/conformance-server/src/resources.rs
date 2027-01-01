@@ -35,18 +35,14 @@ pub struct StaticTextResource;
 impl StaticTextResource {
     pub async fn get_resource() -> Result<ReadResourceResult, RpcError> {
         let uri = Self::RESOURCE_URI.to_string();
-        Ok(ReadResourceResult {
-            contents: vec![TextResourceContents::new(
-                "This is the content of the static text resource.",
-                &uri,
-            )
-            .with_mime_type("text/plain")
-            .into()],
-            cache_scope: ReadResourceResultCacheScope::Public,
-            meta: None,
-            result_type: "complete".to_string(),
-            ttl_ms: 3_600_000,
-        })
+        Ok(ReadResourceResult::new(vec![TextResourceContents::new(
+            "This is the content of the static text resource.",
+            &uri,
+        )
+        .with_mime_type("text/plain")
+        .into()])
+        .with_cache_scope(ReadResourceResultCacheScope::Public)
+        .with_ttl_ms(3_600_000))
     }
 }
 
@@ -64,15 +60,13 @@ pub struct StaticBinaryResource;
 impl StaticBinaryResource {
     pub async fn get_resource() -> Result<ReadResourceResult, RpcError> {
         let uri = Self::RESOURCE_URI.to_string();
-        Ok(ReadResourceResult {
-            contents: vec![BlobResourceContents::new(IMAGE_BASE64, &uri)
+        Ok(
+            ReadResourceResult::new(vec![BlobResourceContents::new(IMAGE_BASE64, &uri)
                 .with_mime_type("image/png")
-                .into()],
-            cache_scope: ReadResourceResultCacheScope::Public,
-            meta: None,
-            result_type: "complete".to_string(),
-            ttl_ms: 3_600_000,
-        })
+                .into()])
+            .with_cache_scope(ReadResourceResultCacheScope::Public)
+            .with_ttl_ms(3_600_000),
+        )
     }
 }
 
@@ -105,17 +99,14 @@ impl TemplateDataResource {
         })
         .unwrap_or_default();
 
-        Ok(ReadResourceResult {
-            contents: vec![
-                TextResourceContents::new(content.to_string(), uri.to_string())
-                    .with_mime_type("application/json")
-                    .into(),
-            ],
-            cache_scope: ReadResourceResultCacheScope::Public,
-            meta: None,
-            result_type: "complete".to_string(),
-            ttl_ms: 3_600_000,
-        })
+        Ok(ReadResourceResult::new(vec![TextResourceContents::new(
+            content.to_string(),
+            uri.to_string(),
+        )
+        .with_mime_type("application/json")
+        .into()])
+        .with_cache_scope(ReadResourceResultCacheScope::Public)
+        .with_ttl_ms(3_600_000))
     }
 }
 
@@ -133,18 +124,14 @@ pub struct EmbeddedTestResource;
 impl EmbeddedTestResource {
     pub async fn get_resource() -> Result<ReadResourceResult, RpcError> {
         let uri = Self::RESOURCE_URI.to_string();
-        Ok(ReadResourceResult {
-            contents: vec![TextResourceContents::new(
-                "This is an embedded resource content.",
-                &uri,
-            )
-            .with_mime_type("text/plain")
-            .into()],
-            cache_scope: ReadResourceResultCacheScope::Public,
-            meta: None,
-            result_type: "complete".to_string(),
-            ttl_ms: 3_600_000,
-        })
+        Ok(ReadResourceResult::new(vec![TextResourceContents::new(
+            "This is an embedded resource content.",
+            &uri,
+        )
+        .with_mime_type("text/plain")
+        .into()])
+        .with_cache_scope(ReadResourceResultCacheScope::Public)
+        .with_ttl_ms(3_600_000))
     }
 }
 
@@ -172,16 +159,11 @@ impl WatchedResource {
         })
         .unwrap_or_default();
 
-        Ok(ReadResourceResult {
-            contents: vec![
-                TextResourceContents::new(content.to_string(), uri.to_string())
-                    .with_mime_type("application/json")
-                    .into(),
-            ],
-            cache_scope: ReadResourceResultCacheScope::Private,
-            meta: None,
-            result_type: "complete".to_string(),
-            ttl_ms: 0,
-        })
+        Ok(ReadResourceResult::new(vec![TextResourceContents::new(
+            content.to_string(),
+            uri.to_string(),
+        )
+        .with_mime_type("application/json")
+        .into()]))
     }
 }

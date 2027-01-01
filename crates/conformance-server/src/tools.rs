@@ -115,13 +115,7 @@ impl TestEmbeddedResource {
                 )
                 .with_mime_type("text/plain".to_string()),
             ));
-        Ok(CallToolResult {
-            content: vec![block],
-            is_error: None,
-            meta: None,
-            structured_content: None,
-            result_type: "complete".to_string(),
-        })
+        Ok(CallToolResult::from_content(vec![block]))
     }
 }
 
@@ -140,23 +134,17 @@ pub struct TestMultipleContentTypes {
 
 impl TestMultipleContentTypes {
     pub fn call_tool(&self) -> Result<CallToolResult, CallToolError> {
-        Ok(CallToolResult {
-            content: vec![
-                ContentBlock::text_content("Multiple content types test:".to_string()),
-                ContentBlock::image_content(IMAGE_BASE64.to_string(), "image/png".to_string()),
-                ContentBlock::embedded_resource(EmbeddedResourceResource::TextResourceContents(
-                    TextResourceContents::new(
-                        r#"{"test":"data","value":123}"#,
-                        "test://mixed-content-resource",
-                    )
-                    .with_mime_type("application/json".to_string()),
-                )),
-            ],
-            is_error: None,
-            meta: None,
-            structured_content: None,
-            result_type: "complete".to_string(),
-        })
+        Ok(CallToolResult::from_content(vec![
+            ContentBlock::text_content("Multiple content types test:".to_string()),
+            ContentBlock::image_content(IMAGE_BASE64.to_string(), "image/png".to_string()),
+            ContentBlock::embedded_resource(EmbeddedResourceResource::TextResourceContents(
+                TextResourceContents::new(
+                    r#"{"test":"data","value":123}"#,
+                    "test://mixed-content-resource",
+                )
+                .with_mime_type("application/json".to_string()),
+            )),
+        ]))
     }
 }
 
@@ -175,15 +163,9 @@ pub struct TestErrorHandling {
 
 impl TestErrorHandling {
     pub fn call_tool(&self) -> Result<CallToolResult, CallToolError> {
-        Ok(CallToolResult {
-            content: vec![ContentBlock::text_content(
-                "This tool intentionally returns an error for testing".to_string(),
-            )],
-            is_error: Some(true),
-            meta: None,
-            structured_content: None,
-            result_type: "complete".to_string(),
-        })
+        Ok(CallToolResult::with_error(CallToolError::from_message(
+            "This tool intentionally returns an error for testing",
+        )))
     }
 }
 

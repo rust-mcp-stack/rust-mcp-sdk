@@ -133,14 +133,7 @@ impl ServerHandler for ConformanceHandler {
             inject_json_schema_2020_12_keywords(tool);
         }
 
-        Ok(ListToolsResult {
-            tools,
-            cache_scope: ListToolsResultCacheScope::Public,
-            meta: None,
-            next_cursor: None,
-            result_type: "complete".to_string(),
-            ttl_ms: 0,
-        })
+        Ok(ListToolsResult::new(tools).with_cache_scope(ListToolsResultCacheScope::Public))
     }
 
     async fn handle_call_tool_request_mrtr(
@@ -154,30 +147,24 @@ impl ServerHandler for ConformanceHandler {
         }
         if params.name == "test_streaming_elicitation" {
             return Ok(ServerResult::InputRequiredResult(
-                rust_mcp_sdk::schema::InputRequiredResult {
-                    input_requests: Some(crate::mrtr_tools::elicit_input_requests(
+                rust_mcp_sdk::schema::InputRequiredResult::new().with_input_requests(
+                    crate::mrtr_tools::elicit_input_requests(
                         "confirm",
                         "Please confirm to continue",
                         "ok",
                         "boolean",
-                    )),
-                    meta: None,
-                    request_state: None,
-                    result_type: "input_required".to_string(),
-                },
+                    ),
+                ),
             ));
         }
         if params.name == "test_sampling" {
             return Ok(ServerResult::InputRequiredResult(
-                rust_mcp_sdk::schema::InputRequiredResult {
-                    input_requests: Some(crate::mrtr_tools::input_requests(vec![(
+                rust_mcp_sdk::schema::InputRequiredResult::new().with_input_requests(
+                    crate::mrtr_tools::input_requests(vec![(
                         "sampling",
                         crate::mrtr_tools::sampling_request("What is 2+2?", 100),
-                    )])),
-                    meta: None,
-                    request_state: None,
-                    result_type: "input_required".to_string(),
-                },
+                    )]),
+                ),
             ));
         }
         if params.name == "test_elicitation"
@@ -185,17 +172,14 @@ impl ServerHandler for ConformanceHandler {
             || params.name == "test_elicitation_enums"
         {
             return Ok(ServerResult::InputRequiredResult(
-                rust_mcp_sdk::schema::InputRequiredResult {
-                    input_requests: Some(crate::mrtr_tools::elicit_input_requests(
+                rust_mcp_sdk::schema::InputRequiredResult::new().with_input_requests(
+                    crate::mrtr_tools::elicit_input_requests(
                         "info",
                         "Please provide the requested information",
                         "username",
                         "string",
-                    )),
-                    meta: None,
-                    request_state: None,
-                    result_type: "input_required".to_string(),
-                },
+                    ),
+                ),
             ));
         }
         match self
@@ -267,19 +251,13 @@ impl ServerHandler for ConformanceHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListResourcesResult, RpcError> {
-        Ok(ListResourcesResult {
-            resources: vec![
-                StaticTextResource::resource(),
-                StaticBinaryResource::resource(),
-                EmbeddedTestResource::resource(),
-                WatchedResource::resource(),
-            ],
-            cache_scope: ListResourcesResultCacheScope::Public,
-            meta: None,
-            next_cursor: None,
-            result_type: "complete".to_string(),
-            ttl_ms: 0,
-        })
+        Ok(ListResourcesResult::new(vec![
+            StaticTextResource::resource(),
+            StaticBinaryResource::resource(),
+            EmbeddedTestResource::resource(),
+            WatchedResource::resource(),
+        ])
+        .with_cache_scope(ListResourcesResultCacheScope::Public))
     }
 
     async fn handle_list_resource_templates_request(
@@ -288,14 +266,10 @@ impl ServerHandler for ConformanceHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListResourceTemplatesResult, RpcError> {
-        Ok(ListResourceTemplatesResult {
-            resource_templates: vec![TemplateDataResource::resource_template()],
-            cache_scope: ListResourceTemplatesResultCacheScope::Public,
-            meta: None,
-            next_cursor: None,
-            result_type: "complete".to_string(),
-            ttl_ms: 0,
-        })
+        Ok(
+            ListResourceTemplatesResult::new(vec![TemplateDataResource::resource_template()])
+                .with_cache_scope(ListResourceTemplatesResultCacheScope::Public),
+        )
     }
 
     async fn handle_read_resource_request(
@@ -336,14 +310,7 @@ impl ServerHandler for ConformanceHandler {
     ) -> Result<ListPromptsResult, RpcError> {
         let mut prompts = prompts::all_prompts();
         prompts.push(crate::mrtr_tools::prompt());
-        Ok(ListPromptsResult {
-            prompts,
-            cache_scope: ListPromptsResultCacheScope::Public,
-            meta: None,
-            next_cursor: None,
-            result_type: "complete".to_string(),
-            ttl_ms: 0,
-        })
+        Ok(ListPromptsResult::new(prompts).with_cache_scope(ListPromptsResultCacheScope::Public))
     }
 
     async fn handle_get_prompt_request(
@@ -396,15 +363,11 @@ impl ServerHandler for ConformanceHandler {
         if matches!(&params.ref_, CompleteRequestRef::PromptReference(pr) if pr.name == "test_prompt_with_arguments")
             && params.argument.name == "arg1"
         {
-            Ok(CompleteResult {
-                completion: CompleteResultCompletion {
-                    values: vec!["paris".into(), "park".into(), "party".into()],
-                    has_more: Some(false),
-                    total: Some(3),
-                },
-                meta: None,
-                result_type: "complete".to_string(),
-            })
+            Ok(CompleteResult::new(CompleteResultCompletion {
+                values: vec!["paris".into(), "park".into(), "party".into()],
+                has_more: Some(false),
+                total: Some(3),
+            }))
         } else {
             Err(RpcError::method_not_found().with_message(format!(
                 "No completion handler for '{}'",

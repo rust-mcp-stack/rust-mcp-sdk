@@ -6,9 +6,7 @@ use rust_mcp_sdk::{
     schema::{
         schema_utils::CallToolError, CallToolRequestParams, CompleteRequestParams, CompleteRequestRef,
         CompleteResult, GetPromptRequestParams, Implementation, JsonObject, ListPromptsResult,
-        ListPromptsResultCacheScope, ListResourceTemplatesResult,
-        ListResourceTemplatesResultCacheScope, ListResourcesResult, ListResourcesResultCacheScope,
-        ListToolsResult, ListToolsResultCacheScope, PaginatedRequestParams,
+        ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
         ReadResourceRequestParams, RpcError, ServerCapabilities, ServerCapabilitiesPrompts,
         ServerCapabilitiesResources, ServerCapabilitiesTools, ServerResult,
     },
@@ -32,14 +30,7 @@ impl ServerHandler for HelloHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListToolsResult, RpcError> {
-        Ok(ListToolsResult {
-            cache_scope: ListToolsResultCacheScope::Private,
-            meta: None,
-            next_cursor: None,
-            result_type: "complete".to_string(),
-            ttl_ms: 0,
-            tools: vec![SayHelloTool::tool()],
-        })
+        Ok(ListToolsResult::new(vec![SayHelloTool::tool()]))
     }
 
     async fn handle_call_tool_request(
@@ -63,14 +54,7 @@ impl ServerHandler for HelloHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListResourcesResult, RpcError> {
-        Ok(ListResourcesResult {
-            resources: vec![GreetingResource::resource()],
-            cache_scope: ListResourcesResultCacheScope::Private,
-            result_type: "complete".to_string(),
-            ttl_ms: 0,
-            meta: None,
-            next_cursor: None,
-        })
+        Ok(ListResourcesResult::new(vec![GreetingResource::resource()]))
     }
 
     async fn handle_list_resource_templates_request(
@@ -79,14 +63,9 @@ impl ServerHandler for HelloHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListResourceTemplatesResult, RpcError> {
-        Ok(ListResourceTemplatesResult {
-            resource_templates: vec![LocalizedGreetingResource::resource_template()],
-            cache_scope: ListResourceTemplatesResultCacheScope::Private,
-            result_type: "complete".to_string(),
-            ttl_ms: 0,
-            meta: None,
-            next_cursor: None,
-        })
+        Ok(ListResourceTemplatesResult::new(vec![
+            LocalizedGreetingResource::resource_template(),
+        ]))
     }
 
     async fn handle_read_resource_request(
@@ -113,14 +92,7 @@ impl ServerHandler for HelloHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListPromptsResult, RpcError> {
-        Ok(ListPromptsResult {
-            prompts: vec![FriendlyGreeting::prompt()],
-            cache_scope: ListPromptsResultCacheScope::Private,
-            result_type: "complete".to_string(),
-            ttl_ms: 0,
-            meta: None,
-            next_cursor: None,
-        })
+        Ok(ListPromptsResult::new(vec![FriendlyGreeting::prompt()]))
     }
 
     async fn handle_get_prompt_request(
@@ -150,11 +122,9 @@ impl ServerHandler for HelloHandler {
                 if reference.uri.starts_with("hello://greeting")
         );
         if is_greeting_template && params.argument.name == "language" {
-            return Ok(CompleteResult {
-                completion: LocalizedGreetingResource::completion(&params.argument.value),
-                result_type: "complete".to_string(),
-                meta: None,
-            });
+            return Ok(CompleteResult::new(LocalizedGreetingResource::completion(
+                &params.argument.value,
+            )));
         }
         Err(RpcError::method_not_found().with_message(format!(
             "No completion handler for '{}'",

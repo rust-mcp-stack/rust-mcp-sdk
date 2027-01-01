@@ -1,48 +1,279 @@
 ---
 id: warp
-title: Warp Backend
-description: Standalone Warp MCP server and BYO mcp_filter integration with rust-mcp-warp
+title: MCP Server with Warp
+description: Build a standalone MCP server or compose mcp_filter into an existing Warp 0.4 app with rust-mcp-warp — quickstart, curl tests, BYO mounting, options, and feature flags.
 ---
 
-`rust-mcp-warp` provides a standalone Warp MCP server and a composable BYO filter for existing Warp applications.
+`rust-mcp-warp` adds Model Context Protocol (MCP) support to **Warp 0.4** using the SDK's framework-agnostic `mcp_http` core. It gives you both a standalone server (`create_warp_server`) and a composable `mcp_filter` that rejects non-MCP paths before reading the request body, so it drops cleanly in front of existing Warp routes.
 
-```toml
-rust-mcp-warp = "0.2"
+- **Crate:** [`rust-mcp-warp` on crates.io](https://crates.io/crates/rust-mcp-warp) · [docs.rs](https://docs.rs/rust-mcp-warp) · [source](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp)
+- **Try it from this repo:** `cargo run --example warp-mcp-hello-world -p rust-mcp-warp`
+
+## Add dependencies
+
+```toml title="Cargo.toml"
+[dependencies]
+rust-mcp-sdk = "2.4"
+rust-mcp-warp = "0.3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing-subscriber = "0.3"
 ```
 
-Standalone:
+## Quickstart: standalone server
 
-```rust
-use rust_mcp_warp::{create_warp_server, WarpServerOptions};
+This complete server exposes a single `say_hello` tool over `POST /mcp` and a liveness probe at `GET /health` (matches `crates/rust-mcp-warp/examples/warp-mcp-hello-world.rs`):
 
-let server = create_warp_server(server_details, handler, WarpServerOptions::default());
-server.run_with_shutdown(shutdown_signal).await?;
+```rust title="src/main.rs"
+use async_trait::async_trait;
+use rust_mcp_sdk::{
+    McpServer, RequestContext, ServerDetails, macros, mcp_icon,
+    mcp_server::{ServerHandler, ToMcpServerHandler},
+    schema::*,
+};
+use rust_mcp_warp::{McpMountOptions, WarpServerOptions, create_warp_server};
+
+#[macros::mcp_tool(
+    name = "say_hello",
+    description = "Returns a \"Hello from Rust MCP SDK!\" message"
+)]
+#[derive(Debug, serde::Deserialize, serde::Serialize, macros::JsonSchema)]
+pub struct SayHelloTool {}
+
+#[derive(Default)]
+struct HelloHandler;
+
+#[async_trait]
+impl ServerHandler for HelloHandler {
+    async fn handle_list_tools_request(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: std::sync::Arc<dyn McpServer>,
+    ) -> std::result::Result<ListToolsResult, RpcError> {
+        Ok(ListToolsResult::new(vec![SayHelloTool::tool()]))
+    }
+
+    async fn handle_call_tool_request(
+        &self,
+        params: CallToolRequestParams,
+        _context: &RequestContext,
+        _runtime: std::sync::Arc<dyn McpServer>,
+    ) -> std::result::Result<ServerResult, CallToolError> {
+        if params.name == "say_hello" {
+            Ok(ServerResult::from(CallToolResult::text_content(vec![
+                "Hello from Rust MCP SDK (Warp)!".into(),
+            ])))
+        } else {
+            Err(CallToolError::unknown_tool(params.name))
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    tracing_subscriber::fmt::init();
+
+    let server_details = ServerDetails {
+        server_info: Implementation {
+            name: "Hello World MCP Server (Warp)".into(),
+            version: "0.1.0".into(),
+            title: Some("Hello World MCP (Warp)".into()),
+            description: Some("Minimal Warp MCP server by rust-mcp-sdk".into()),
+            icons: vec![mcp_icon!(
+                src = "https://raw.githubusercontent.com/rust-mcp-stack/rust-mcp-sdk/main/assets/rust-mcp-icon.png",
+                mime_type = "image/png",
+                sizes = ["128x128"],
+                theme = "dark"
+            )],
+            website_url: Some("https://github.com/rust-mcp-stack/rust-mcp-sdk".into()),
+        },
+        capabilities: ServerCapabilities {
+            tools: Some(ServerCapabilitiesTools { list_changed: None }),
+            ..Default::default()
+        },
+        meta: None,
+        instructions: Some(
+            "Minimal hello-world MCP server built with rust-mcp-sdk and Warp.".into(),
+        ),
+    };
+
+    let server = create_warp_server(
+        server_details,
+        HelloHandler.to_mcp_server_handler(),
+        WarpServerOptions {
+            host: "127.0.0.1".into(),
+            mount_options: McpMountOptions {
+                health_endpoint: Some("/health".into()),
+                ..Default::default()
+            },
+            sse_support: false,
+            ..Default::default()
+        },
+    );
+
+    server.run().await
+}
 ```
 
-BYO:
+## Test it
+
+Stateless MCP `2026-07-28` requests send `Accept: application/json, text/event-stream`, `MCP-Protocol-Version`, `Mcp-Method` (plus `Mcp-Name` on `tools/call`), and protocol metadata under `params._meta`.
+
+```bash
+# 1. Health check
+curl -sS http://127.0.0.1:8080/health
+
+# 2. Server discovery
+curl -sS -X POST http://127.0.0.1:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: server/discover' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"server/discover",
+       "params":{"_meta":{
+         "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+         "io.modelcontextprotocol/clientCapabilities":{}}}}'
+
+# 3. Call the say_hello tool
+curl -sS -X POST http://127.0.0.1:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: tools/call' \
+  -H 'Mcp-Name: say_hello' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call",
+       "params":{"name":"say_hello","arguments":{},"_meta":{
+         "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+         "io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+Expected responses: `/health` returns `{"status":"ok",...}`, `server/discover` returns your server info and `"supportedVersions":["2026-07-28"]`, and `tools/call` returns `"Hello from Rust MCP SDK (Warp)!"` with `"resultType":"complete"`.
+
+You can also connect visually with [MCP Inspector](/docs/deployment/mcp-inspector) using transport **Streamable HTTP** and URL `http://127.0.0.1:8080/mcp`.
+
+## Mount into an existing Warp app (BYO)
+
+`mcp_filter` (and `mcp_filter_with_sse` for runtime control over legacy SSE routes) reject non-MCP paths **before** reading the request body, so you can compose them ahead of your existing Warp filters with `.or(...).unify()`.
+
+Add `warp = "0.4"` to `Cargo.toml` for your host routes:
 
 ```rust
 use std::sync::Arc;
-use rust_mcp_warp::{mcp_filter, McpMountOptions};
 
-let state = Arc::new(McpAppState::new(server_details, handler));
-let http_handler = Arc::new(McpHttpHandler::without_auth(vec![], None));
-let mcp = mcp_filter(state, http_handler, &McpMountOptions::default());
-let app = existing_routes.or(mcp).unify();
+use rust_mcp_sdk::{
+    ToMcpServerHandler,
+    mcp_http::{
+        DnsRebindingOptions, McpAppState, McpHttpHandler, Middleware, resolve_dns_middleware,
+    },
+};
+use rust_mcp_warp::{McpMountOptions, mcp_filter_with_sse};
+use warp::{Filter, Reply};
+
+async fn run(host: &str, port: u16) -> std::io::Result<()> {
+    let state = Arc::new(McpAppState::new(
+        server_details(),
+        HelloHandler.to_mcp_server_handler(),
+    ));
+
+    // Match the DNS-rebinding defaults of create_warp_server.
+    // Wildcard binds (0.0.0.0 / ::) need explicit allowed_hosts.
+    let mut dns_opts = DnsRebindingOptions::default();
+    let mut middlewares: Vec<Arc<dyn Middleware>> = Vec::new();
+    if let Some(dns) = resolve_dns_middleware(&mut dns_opts, host, port) {
+        middlewares.push(Arc::new(dns));
+    }
+
+    let http_handler = Arc::new(McpHttpHandler::without_auth(middlewares, None));
+    let mount = McpMountOptions {
+        health_endpoint: Some("/health".into()),
+        ..Default::default()
+    };
+
+    let existing = warp::path!("api" / "ping").map(|| warp::reply::html("pong").into_response());
+    let filter = mcp_filter_with_sse(state.clone(), http_handler, &mount, false)
+        .or(existing)
+        .unify();
+
+    let listener = tokio::net::TcpListener::bind((host, port)).await?;
+    warp::serve(filter)
+        .incoming(listener)
+        .graceful(async move {
+            let _ = tokio::signal::ctrl_c().await;
+            // Close open subscriptions/listen streams before shutting down.
+            state.shutdown_all_listen_streams().await;
+        })
+        .run()
+        .await;
+    Ok(())
+}
 ```
 
-`mcp_filter` rejects non-MCP paths before reading the body so it can be composed ahead of existing Warp routes. Default features are `server`, `sse`, and `auth`; enable `ssl` for standalone TLS. See the [rust-mcp-warp README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp).
+If you want legacy `/sse` and `/messages` enabled, call `mcp_filter(state, http_handler, &mount)` instead. For a complete app with custom 404 rejection recovery, see [`warp-mcp-byo`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp/examples/warp-mcp-byo).
 
-The notes BYO example uses `mcp_filter_with_sse(..., false)` to mount only the stateless `/mcp` and health endpoints.
+## Configuration options
 
-## Examples
+### `WarpServerOptions`
 
-- `warp-mcp-hello-world` — minimal turnkey `say_hello` server (`cargo run --example warp-mcp-hello-world -p rust-mcp-warp`)
-- `warp-mcp-standalone` — notes server with tools, resources, resource subscriptions, prompts, and completions ([README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp/examples/warp-mcp-standalone))
-- `warp-mcp-byo` — notes server mounted beside `GET /api/notes` in an existing Warp app ([README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp/examples/warp-mcp-byo))
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `host` | `String` | `"127.0.0.1"` | Bind host. |
+| `port` | `u16` | `8080` | Bind port. |
+| `mount_options` | `McpMountOptions` | `Default` | Endpoint paths, health probe, and max body size (table below). |
+| `dns_rebinding` | `DnsRebindingOptions` | protection on | Auto-derives `allowed_hosts` from `host:port` for non-wildcard binds ([DNS rebinding](/docs/http-backends/dns-rebinding)). |
+| `sse_support` | `bool` | `true` | Enables legacy `/sse` and `/messages` routes ([Legacy SSE](/docs/transports/sse-legacy)). |
+| `auth` | `Option<Arc<dyn AuthProvider>>` | `None` | Bearer-token auth gate and `/.well-known/*` routes ([OAuth](/docs/auth/overview)). Available with `auth` or `server-auth`. |
+| `enable_ssl` | `bool` | `false` | Enable in-process rustls TLS (compiled only with `feature = "ssl"`). |
+| `ssl_cert_path` | `Option<String>` | `None` | PEM certificate path (compiled only with `feature = "ssl"`). |
+| `ssl_key_path` | `Option<String>` | `None` | PEM private key path (compiled only with `feature = "ssl"`). |
+
+### `McpMountOptions`
+
+Shared by `WarpServerOptions` and BYO `mcp_filter` / `mcp_filter_with_sse`:
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `streamable_http_endpoint` | `String` | `"/mcp"` | Path for `POST` Streamable HTTP requests. |
+| `sse_endpoint` | `String` | `"/sse"` | Legacy SSE stream path. |
+| `sse_messages_endpoint` | `String` | `"/messages"` | Legacy SSE messages path. |
+| `health_endpoint` | `Option<String>` | `None` | `Some("/health")` enables a `GET` liveness probe ([Health Checks](/docs/http-backends/health-checks)). |
+| `max_request_body_size` | `usize` | `4 MiB` | Larger request bodies receive `413 Payload Too Large`. |
+
+## Lifecycle and `WarpServer`
+
+- `server.run().await` binds and serves until terminated.
+- `server.run_with_shutdown(signal).await` awaits your shutdown future, calls `state.shutdown_all_listen_streams().await` to release open SSE/listen bodies, and then drains connections.
+- `server.state()` returns `Arc<McpAppState>` and `server.filter()` returns the underlying `BoxedFilter<(warp::reply::Response,)>` if you want to wrap or compose it yourself.
+- Because MCP `2026-07-28` is stateless, server-originated notifications are delivered over an open `subscriptions/listen` stream rather than a session store.
+
+## Feature flags
+
+| Feature | Default | What it enables |
+|---|---|---|
+| `default` | yes | `server` + `sse` + `auth` (pulls `reqwest`). |
+| `server` | yes | Enables `warp/server`, `create_warp_server`, `WarpServer`, and `WarpServerOptions`. |
+| `sse` | yes | Legacy `/sse` and `/messages` support via `rust-mcp-sdk/sse`. |
+| `auth` | yes | OAuth provider & metadata routes via `rust-mcp-sdk/auth`. |
+| `server-sse` | no | Lean server-only legacy SSE without `reqwest`. |
+| `server-auth` | no | Lean server-only auth without `reqwest`. |
+| `server-auth-remote` | no | Enables `server-auth` plus remote JWKS/introspection support. |
+| `ssl` | no | Standalone rustls TLS (`server`, `rustls`, `tokio-rustls`, `hyper-util`). See [TLS](/docs/http-backends/tls). |
+
+## Examples and recipes
+
+| Resource | What it shows |
+|---|---|
+| `warp-mcp-hello-world` | Minimal turnkey server (`cargo run --example warp-mcp-hello-world -p rust-mcp-warp`) |
+| [`warp-mcp-standalone`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp/examples/warp-mcp-standalone) | Notes server with tools, resources, subscriptions, prompts, and completions |
+| [`warp-mcp-byo`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp/examples/warp-mcp-byo) | Notes server mounted beside `GET /api/notes` with JSON 404 recovery |
+| [`http-warp` recipe](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-warp) | Standalone project starter ready to copy outside this repo |
 
 ## Related pages
 
 - [HTTP Backends Overview](/docs/http-backends/overview)
+- [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http)
 - [BYO Server](/docs/http-backends/byo-server)
-- [Examples Overview](/docs/examples/overview)
+- [TLS](/docs/http-backends/tls)
+- [MCP Inspector](/docs/deployment/mcp-inspector)

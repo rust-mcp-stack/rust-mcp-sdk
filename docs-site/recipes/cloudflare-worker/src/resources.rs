@@ -19,19 +19,15 @@ pub(crate) struct GreetingResource {}
 
 impl GreetingResource {
     pub(crate) async fn get_resource() -> Result<ReadResourceResult, RpcError> {
-        Ok(ReadResourceResult {
-            contents: vec![TextResourceContents {
-                text: "Hello from Rust MCP SDK!".to_string(),
-                uri: Self::resource_uri().to_string(),
-                mime_type: Some("text/plain".to_string()),
-                meta: None,
-            }
-            .into()],
-            cache_scope: ReadResourceResultCacheScope::Public,
-            result_type: "complete".to_string(),
-            ttl_ms: 3_600_000,
+        Ok(ReadResourceResult::new(vec![TextResourceContents {
+            text: "Hello from Rust MCP SDK!".to_string(),
+            uri: Self::resource_uri().to_string(),
+            mime_type: Some("text/plain".to_string()),
             meta: None,
-        })
+        }
+        .into()])
+        .with_cache_scope(ReadResourceResultCacheScope::Public)
+        .with_ttl_ms(3_600_000))
     }
 }
 
@@ -74,18 +70,14 @@ impl LocalizedGreetingResource {
                     .with_message(format!("Unsupported language: {other}")))
             }
         };
-        Ok(ReadResourceResult {
-            contents: vec![TextResourceContents {
-                text: text.to_string(),
-                uri: uri.to_string(),
-                mime_type: Some("text/plain".to_string()),
-                meta: None,
-            }
-            .into()],
-            cache_scope: ReadResourceResultCacheScope::Public,
-            result_type: "complete".to_string(),
-            ttl_ms: 3_600_000,
+        Ok(ReadResourceResult::new(vec![TextResourceContents {
+            text: text.to_string(),
+            uri: uri.to_string(),
+            mime_type: Some("text/plain".to_string()),
             meta: None,
-        })
+        }
+        .into()])
+        .with_cache_scope(ReadResourceResultCacheScope::Public)
+        .with_ttl_ms(3_600_000))
     }
 }

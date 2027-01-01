@@ -25,14 +25,11 @@ Every caching-aware result — `DiscoverResult`, `ListToolsResult`, `ListResourc
 ```rust
 use rust_mcp_sdk::schema::{ListToolsResult, ListToolsResultCacheScope, ServerResult};
 
-Ok(ServerResult::ListToolsResult(ListToolsResult {
-    tools: cached_tools,
-    cache_scope: ListToolsResultCacheScope::Public,
-    result_type: "complete".to_string(),
-    ttl_ms: 300_000, // 5 minutes
-    meta: None,
-    next_cursor: None,
-}))
+Ok(ServerResult::ListToolsResult(
+    ListToolsResult::new(cached_tools)
+        .with_cache_scope(ListToolsResultCacheScope::Public)
+        .with_ttl_ms(300_000), // 5 minutes
+))
 ```
 
 Each result type has its own `*CacheScope` enum (`DiscoverResultCacheScope`,

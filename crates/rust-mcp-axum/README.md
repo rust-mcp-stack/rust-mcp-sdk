@@ -65,14 +65,7 @@ impl ServerHandler for HelloHandler {
         _context: &RequestContext,
         _runtime: std::sync::Arc<dyn McpServer>,
     ) -> std::result::Result<ListToolsResult, RpcError> {
-        Ok(ListToolsResult {
-            tools: vec![],
-            meta: None,
-            next_cursor: None,
-            cache_scope: ListToolsResultCacheScope::Private,
-            result_type: "complete".to_string(),
-            ttl_ms: 0,
-        })
+        Ok(ListToolsResult::default())
     }
 }
 

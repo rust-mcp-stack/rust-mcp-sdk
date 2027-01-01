@@ -90,19 +90,15 @@ pub fn render(store: &NoteStore, args: &SummarizeNotesPrompt, icons: &[Icon]) ->
         Some("Notes Snapshot".to_string()),
     ));
 
-    GetPromptResult {
-        description: Some("Summary plan for the notes collection.".to_string()),
-        messages: vec![
-            PromptMessage {
-                role: Role::User,
-                content: ContentBlock::TextContent(TextContent::new(text, None, None)),
-            },
-            PromptMessage {
-                role: Role::User,
-                content: link,
-            },
-        ],
-        meta: None,
-        result_type: "complete".to_string(),
-    }
+    GetPromptResult::new(vec![
+        PromptMessage {
+            role: Role::User,
+            content: ContentBlock::TextContent(TextContent::new(text, None, None)),
+        },
+        PromptMessage {
+            role: Role::User,
+            content: link,
+        },
+    ])
+    .with_description("Summary plan for the notes collection.")
 }

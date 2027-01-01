@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use rust_mcp_sdk::auth::AuthInfo;
 use rust_mcp_sdk::schema::{
     schema_utils::CallToolError, CallToolRequestParams, CallToolResult, ListToolsResult,
-    ListToolsResultCacheScope, PaginatedRequestParams, RpcError, ServerResult, TextContent,
+    PaginatedRequestParams, RpcError, ServerResult, TextContent,
 };
 use rust_mcp_sdk::{
     macros::{mcp_tool, JsonSchema},
@@ -39,14 +39,7 @@ impl ServerHandler for ServerHandlerAuth {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> std::result::Result<ListToolsResult, RpcError> {
-        Ok(ListToolsResult {
-            cache_scope: ListToolsResultCacheScope::Private,
-            result_type: "complete".to_string(),
-            ttl_ms: 0,
-            meta: None,
-            next_cursor: None,
-            tools: vec![ShowAuthInfo::tool()],
-        })
+        Ok(ListToolsResult::new(vec![ShowAuthInfo::tool()]))
     }
 
     async fn handle_call_tool_request(

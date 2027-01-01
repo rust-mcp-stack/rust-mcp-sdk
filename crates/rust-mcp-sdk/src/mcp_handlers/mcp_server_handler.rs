@@ -242,15 +242,15 @@ pub trait ServerHandler: MaybeSendSyncStatic {
         runtime: Arc<dyn McpServer>,
     ) -> std::result::Result<DiscoverResult, RpcError> {
         let details = runtime.server_details();
-        Ok(DiscoverResult {
-            capabilities: details.capabilities.clone(),
-            instructions: details.instructions.clone(),
-            meta: details.meta.clone(),
-            result_type: "complete".to_string(),
-            cache_scope: DiscoverResultCacheScope::Private,
-            ttl_ms: 0,
-            supported_versions: crate::utils::supported_protocol_versions(),
-        })
+        let mut result = DiscoverResult::new(
+            details.capabilities.clone(),
+            crate::utils::supported_protocol_versions(),
+        )
+        .with_meta(details.meta.clone());
+        if let Some(instructions) = details.instructions.clone() {
+            result = result.with_instructions(instructions);
+        }
+        Ok(result)
     }
     /// Handles `subscriptions/listen` — a client requests notification
     /// subscriptions on a persistent stream.
@@ -268,14 +268,13 @@ pub trait ServerHandler: MaybeSendSyncStatic {
     ) -> std::result::Result<SubscriptionsListenResult, RpcError> {
         runtime.store_subscription(params.notifications);
         let details = runtime.server_details();
-        Ok(SubscriptionsListenResult {
-            meta: SubscriptionsListenResultMetaObject {
+        Ok(SubscriptionsListenResult::new(
+            SubscriptionsListenResultMetaObject {
                 io_modelcontextprotocol_server_info: Some(details.server_info.clone()),
                 io_modelcontextprotocol_subscription_id: request_id,
                 extra: None,
             },
-            result_type: "complete".to_string(),
-        })
+        ))
     }
     // Notification Handlers
 

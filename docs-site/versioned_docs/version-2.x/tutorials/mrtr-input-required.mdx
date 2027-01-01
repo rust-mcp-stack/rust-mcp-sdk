@@ -25,8 +25,8 @@ use rust_mcp_sdk::{
         ElicitRequestFormParams, ElicitRequestFormParamsRequestedSchema, ElicitResultAction,
         ElicitResultContent, ElicitResultContentPrimitive, Implementation, InputRequest,
         InputRequests, InputResponse, InputRequiredResult, ListToolsResult,
-        ListToolsResultCacheScope, PaginatedRequestParams, PrimitiveSchemaDefinition, RpcError,
-        ServerCapabilities, ServerCapabilitiesTools, ServerResult, StringSchema,
+        PaginatedRequestParams, PrimitiveSchemaDefinition, RpcError, ServerCapabilities,
+        ServerCapabilitiesTools, ServerResult, StringSchema,
     },
     McpServer, RequestContext, ServerDetails, StdioTransport, ToMcpServerHandler, TransportOptions,
 };
@@ -117,14 +117,7 @@ impl ServerHandler for WeatherHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListToolsResult, RpcError> {
-        Ok(ListToolsResult {
-            tools: vec![WeatherForecastTool::tool()],
-            cache_scope: ListToolsResultCacheScope::Private,
-            result_type: "complete".to_string(),
-            ttl_ms: 0,
-            meta: None,
-            next_cursor: None,
-        })
+        Ok(ListToolsResult::new(vec![WeatherForecastTool::tool()]))
     }
 
     // tools/call ALWAYS dispatches here (the default delegates to the plain
@@ -153,16 +146,15 @@ impl ServerHandler for WeatherHandler {
 
         // ---- round 1: no answers attached yet -> ask, and sign our progress
         if params.input_responses.is_none() {
-            return Ok(ServerResult::InputRequiredResult(InputRequiredResult {
-                input_requests: Some(ask(args.city.as_ref(), args.date.as_ref())),
-                request_state: Some(
-                    codec.encode_str(&serde_json::to_string(&State { round: 1 }).map_err(
-                        |e| RpcError::internal_error().with_message(e.to_string()),
-                    )?),
-                ),
-                result_type: "input_required".to_string(),
-                meta: None,
-            }));
+            return Ok(ServerResult::InputRequiredResult(
+                InputRequiredResult::new()
+                    .with_input_requests(ask(args.city.as_ref(), args.date.as_ref()))
+                    .with_request_state(
+                        codec.encode_str(&serde_json::to_string(&State { round: 1 }).map_err(
+                            |e| RpcError::internal_error().with_message(e.to_string()),
+                        )?),
+                    ),
+            ));
         }
 
         // ---- round 2+: VERIFY first. Missing, forged, stale (>90 s) or
@@ -205,17 +197,18 @@ impl ServerHandler for WeatherHandler {
                 .into())
             }
             // still incomplete - one more round, state advanced and re-signed
-            (city, date) => Ok(ServerResult::InputRequiredResult(InputRequiredResult {
-                input_requests: Some(ask(city.as_ref(), date.as_ref())),
-                request_state: Some(
-                    codec.encode_str(&serde_json::to_string(&State {
-                        round: state.round + 1,
-                    })
-                    .map_err(|e| RpcError::internal_error().with_message(e.to_string()))?),
-                ),
-                result_type: "input_required".to_string(),
-                meta: None,
-            })),
+            (city, date) => Ok(ServerResult::InputRequiredResult(
+                InputRequiredResult::new()
+                    .with_input_requests(ask(city.as_ref(), date.as_ref()))
+                    .with_request_state(
+                        codec.encode_str(
+                            &serde_json::to_string(&State {
+                                round: state.round + 1,
+                            })
+                            .map_err(|e| RpcError::internal_error().with_message(e.to_string()))?,
+                        ),
+                    ),
+            )),
         }
     }
 }

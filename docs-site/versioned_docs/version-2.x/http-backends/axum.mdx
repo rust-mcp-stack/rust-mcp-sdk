@@ -1,15 +1,20 @@
 ---
 id: axum
-title: Axum Backend
-description: The turnkey rust-mcp-axum server — create_axum_server, every AxumServerOptions field, AxumRuntime, and TLS feature flags
+title: MCP Server with Axum
+description: Build a standalone MCP server or embed MCP endpoints into an existing Axum 0.8 app with rust-mcp-axum — quickstart, curl tests, BYO mounting, options, and feature flags.
 ---
 
-`rust-mcp-axum` is the turnkey HTTP backend: one function call builds an axum/axum-server application around the SDK's framework-agnostic `mcp_http` core. Out of the box it binds `127.0.0.1:8080`, serves **`POST /mcp`** for protocol 2026-07-28, and wires DNS-rebinding protection, graceful shutdown, and optional auth and health endpoints for you.
+`rust-mcp-axum` adds Model Context Protocol (MCP) support to **Axum 0.8** using the SDK's framework-agnostic `mcp_http` core. Out of the box it binds `127.0.0.1:8080`, serves stateless **`POST /mcp`** for protocol **`2026-07-28`**, and wires DNS-rebinding protection, body-size limits, graceful shutdown, and optional health checks, OAuth, and TLS.
+
+- **Crate:** [`rust-mcp-axum` on crates.io](https://crates.io/crates/rust-mcp-axum) · [docs.rs](https://docs.rs/rust-mcp-axum) · [source](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum)
+- **Try it from this repo:** `cargo run --example axum-mcp-hello-world -p rust-mcp-axum`
+
+## Add dependencies
 
 ```toml title="Cargo.toml"
 [dependencies]
-rust-mcp-sdk = "2.0.0"
-rust-mcp-axum = "2.0.0"
+rust-mcp-sdk = "2.4"
+rust-mcp-axum = "2.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
@@ -17,18 +22,18 @@ serde_json = "1"
 tracing-subscriber = "0.3"
 ```
 
-## Minimal server
+## Quickstart: standalone server
 
-This is `crates/rust-mcp-axum/examples/axum-mcp-hello-world.rs` — complete and runnable (`cargo run --example axum-mcp-hello-world -p rust-mcp-axum` from the repository):
+This complete server exposes a single `say_hello` tool over `POST /mcp` and a liveness probe at `GET /health` (matches `crates/rust-mcp-axum/examples/axum-mcp-hello-world.rs`):
 
-```rust
+```rust title="src/main.rs"
 use async_trait::async_trait;
+use rust_mcp_axum::{AxumServerOptions, create_axum_server};
 use rust_mcp_sdk::{
     McpServer, RequestContext, ServerDetails, error::SdkResult, macros, mcp_icon,
     mcp_server::{ServerHandler, ToMcpServerHandler},
     schema::*,
 };
-use rust_mcp_axum::{AxumServerOptions, create_axum_server};
 
 #[macros::mcp_tool(
     name = "say_hello",
@@ -48,14 +53,7 @@ impl ServerHandler for HelloHandler {
         _context: &RequestContext,
         _runtime: std::sync::Arc<dyn McpServer>,
     ) -> std::result::Result<ListToolsResult, RpcError> {
-        Ok(ListToolsResult {
-            tools: vec![SayHelloTool::tool()],
-            meta: None,
-            next_cursor: None,
-            cache_scope: ListToolsResultCacheScope::Private,
-            result_type: "complete".to_string(),
-            ttl_ms: 0,
-        })
+        Ok(ListToolsResult::new(vec![SayHelloTool::tool()]))
     }
 
     async fn handle_call_tool_request(
@@ -65,21 +63,15 @@ impl ServerHandler for HelloHandler {
         _runtime: std::sync::Arc<dyn McpServer>,
     ) -> std::result::Result<ServerResult, CallToolError> {
         if params.name == "say_hello" {
-            let text_content: ContentBlock =
-                TextContent::new("Hello from Rust MCP SDK (Axum)!".to_string(), None, None)
-                    .into();
-            Ok(ServerResult::CallToolResult(CallToolResult {
-                content: vec![text_content],
-                is_error: None,
-                meta: None,
-                result_type: "complete".to_string(),
-                structured_content: None,
-            }))
+            Ok(ServerResult::from(CallToolResult::text_content(vec![
+                "Hello from Rust MCP SDK (Axum)!".into(),
+            ])))
         } else {
             Err(CallToolError::unknown_tool(params.name))
         }
     }
 }
+
 #[tokio::main]
 async fn main() -> SdkResult<()> {
     tracing_subscriber::fmt::init();
@@ -123,47 +115,176 @@ async fn main() -> SdkResult<()> {
 }
 ```
 
-## AxumServerOptions
+## Test it
 
-| Field | Type | Default | Notes |
+Stateless MCP `2026-07-28` requests send `Accept: application/json, text/event-stream`, `MCP-Protocol-Version`, `Mcp-Method` (plus `Mcp-Name` on `tools/call`), and protocol metadata under `params._meta`.
+
+```bash
+# 1. Health check
+curl -sS http://127.0.0.1:8080/health
+
+# 2. Server discovery
+curl -sS -X POST http://127.0.0.1:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: server/discover' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"server/discover",
+       "params":{"_meta":{
+         "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+         "io.modelcontextprotocol/clientCapabilities":{}}}}'
+
+# 3. Call the say_hello tool
+curl -sS -X POST http://127.0.0.1:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: tools/call' \
+  -H 'Mcp-Name: say_hello' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call",
+       "params":{"name":"say_hello","arguments":{},"_meta":{
+         "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+         "io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+Expected responses: `/health` returns `{"status":"ok",...}`, `server/discover` returns your server info and `"supportedVersions":["2026-07-28"]`, and `tools/call` returns `"Hello from Rust MCP SDK (Axum)!"` with `"resultType":"complete"`.
+
+You can also connect visually with [MCP Inspector](/docs/deployment/mcp-inspector) using transport **Streamable HTTP** and URL `http://127.0.0.1:8080/mcp`.
+
+## Mount into an existing Axum app (BYO)
+
+Use `mcp_routes_without_fallback` when merging MCP into an existing `axum::Router` so your app keeps its own `.fallback(...)` 404 handler. Note that Axum takes `http_handler: McpHttpHandler` **by value** as the third argument (after `&mount`).
+
+Add `axum = "0.8"` and `axum-server = "0.9"` if you serve directly with `axum_server::bind` and want a graceful shutdown `Handle`.
+
+```rust
+use std::{net::SocketAddr, sync::Arc, time::Duration};
+
+use axum::{routing::get, Router};
+use axum_server::Handle;
+use rust_mcp_axum::{McpMountOptions, mcp_routes_without_fallback};
+use rust_mcp_sdk::{
+    ToMcpServerHandler,
+    mcp_http::{
+        DnsRebindingOptions, McpAppState, McpHttpHandler, Middleware, resolve_dns_middleware,
+    },
+};
+
+fn build_app(host: &str, port: u16) -> (Router, Arc<McpAppState>) {
+    let state = Arc::new(McpAppState::new(
+        server_details(),
+        HelloHandler.to_mcp_server_handler(),
+    ));
+
+    // Match the DNS-rebinding defaults of create_axum_server.
+    // Wildcard binds (0.0.0.0 / ::) need explicit allowed_hosts.
+    let mut dns_opts = DnsRebindingOptions::default();
+    let mut middlewares: Vec<Arc<dyn Middleware>> = Vec::new();
+    if let Some(dns) = resolve_dns_middleware(&mut dns_opts, host, port) {
+        middlewares.push(Arc::new(dns));
+    }
+
+    let http_handler = McpHttpHandler::without_auth(middlewares, None);
+    let mount = McpMountOptions {
+        health_endpoint: Some("/health".into()),
+        ..Default::default()
+    };
+
+    let mcp = mcp_routes_without_fallback(state.clone(), &mount, http_handler);
+    let router = Router::new()
+        .route("/api/ping", get(|| async { "pong" }))
+        .merge(mcp)
+        .fallback(|| async { (axum::http::StatusCode::NOT_FOUND, "not found") });
+
+    (router, state)
+}
+
+async fn serve(addr: SocketAddr, router: Router, state: Arc<McpAppState>) -> std::io::Result<()> {
+    let handle = Handle::new();
+    let server_handle = handle.clone();
+    let task = tokio::spawn(async move {
+        axum_server::bind(addr)
+            .handle(server_handle)
+            .serve(router.into_make_service())
+            .await
+    });
+
+    let _ = tokio::signal::ctrl_c().await;
+    // Close open subscriptions/listen streams before draining connections.
+    state.shutdown_all_listen_streams().await;
+    handle.graceful_shutdown(Some(Duration::from_secs(5)));
+    task.await.map_err(std::io::Error::other)?.map_err(std::io::Error::other)
+}
+```
+
+Use `mcp_routes(state, &mount, http_handler)` instead if you want the SDK's default JSON 404 fallback included. For a full working app, see the [Axum BYO guide](/docs/examples/byo-server/axum) and [`axum-mcp-byo`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum/examples/axum-mcp-byo).
+
+## Configuration options (`AxumServerOptions`)
+
+`create_axum_server(server_details, handler, options)` accepts `AxumServerOptions`:
+
+| Field | Type | Default | Description |
 |---|---|---|---|
-| `host` / `port` | `String` / `u16` | `"127.0.0.1"` / `8080` | Bind address; `http(s)://` prefixes are stripped |
-| `custom_streamable_http_endpoint` | `Option<String>` | `None` → `/mcp` | The POST endpoint |
-| `custom_sse_endpoint` / `custom_messages_endpoint` | `Option<String>` | `None` → `/sse` / `/messages` | Legacy SSE paths — see [Legacy SSE](/docs/transports/sse-legacy) |
-| `sse_support` | `bool` | `true` | Enable the legacy `/sse` and `/messages` routes |
-| `transport_options` | `Arc<TransportOptions>` | defaults | Request `timeout`, `max_line_length`, `channel_capacity` |
-| `enable_json_response` | `Option<bool>` | `None` → `false` | `true` = single-shot JSON replies instead of an SSE response stream |
-| `ping_interval` | `Duration` | 12 s | Keep-alive pacing on open response streams. **Not** a JSON-RPC `ping` request — 2026-07-28 has no ping RPC |
-| `session_id_generator` | `Option<Arc<dyn IdGenerator<SessionId>>>` | `None` → `UuidGenerator` | Names internal per-stream runtimes (and the legacy SSE handshake). There is no protocol-level session or `Mcp-Session-Id` |
-| `max_request_body_size` | `Option<usize>` | `None` → 4 MiB | Larger bodies → `413` |
-| `max_listen_streams` | `usize` | 1024 | Concurrent `subscriptions/listen` streams; beyond it → `429` |
-| `auth` | `Option<Arc<dyn AuthProvider>>` | `None` | Bearer-token gate + `/.well-known/*` routes — [OAuth](/docs/auth/overview) |
-| `dns_rebinding` | `DnsRebindingOptions` | protection on | [DNS rebinding](/docs/http-backends/dns-rebinding) |
-| `health_endpoint` | `Option<String>` | `None` | `Some("/health")` enables the GET probe |
-| `health_handler` | `Option<Arc<dyn HealthHandler>>` | `None` | Custom probe payload |
-| `message_observer` | `Option<Arc<dyn McpObserver<…>>>` | `None` | Telemetry on every message pair |
-| `enable_ssl` + `ssl_cert_path` + `ssl_key_path` | `bool` + paths | `false` | In-process rustls — [TLS](/docs/http-backends/tls) |
+| `host` | `String` | `"127.0.0.1"` | Bind host (`http://` / `https://` prefixes are stripped). |
+| `port` | `u16` | `8080` | Bind port. |
+| `custom_streamable_http_endpoint` | `Option<String>` | `None` → `"/mcp"` | Path for `POST` Streamable HTTP requests. |
+| `sse_support` | `bool` | `true` | Enables legacy `/sse` and `/messages` routes ([Legacy SSE](/docs/transports/sse-legacy)). |
+| `custom_sse_endpoint` | `Option<String>` | `None` → `"/sse"` | Custom legacy SSE stream path. |
+| `custom_messages_endpoint` | `Option<String>` | `None` → `"/messages"` | Custom legacy SSE messages path. |
+| `transport_options` | `Arc<TransportOptions>` | defaults | Request `timeout`, `max_line_length`, and `channel_capacity`. |
+| `enable_json_response` | `Option<bool>` | `None` → `false` | Return single-shot JSON instead of an SSE response stream. |
+| `ping_interval` | `Duration` | `12s` | Keep-alive pacing on open response streams (not a JSON-RPC `ping` request). |
+| `session_id_generator` | `Option<Arc<dyn IdGenerator<SessionId>>>` | `None` → `UuidGenerator` | Names internal per-stream runtimes and legacy SSE handshakes. Stateless MCP has no `Mcp-Session-Id`. |
+| `max_request_body_size` | `Option<usize>` | `None` → `4 MiB` | Larger request bodies receive `413 Payload Too Large`. |
+| `max_listen_streams` | `usize` | `1024` | Max concurrent `subscriptions/listen` streams; excess requests receive `429 Too Many Requests`. |
+| `auth` | `Option<Arc<dyn AuthProvider>>` | `None` | Bearer-token auth gate and `/.well-known/*` routes ([OAuth](/docs/auth/overview)). Available with `auth` or `server-auth`. |
+| `dns_rebinding` | `DnsRebindingOptions` | protection on | Auto-derives `allowed_hosts` from `host:port` for non-wildcard binds ([DNS rebinding](/docs/http-backends/dns-rebinding)). |
+| `health_endpoint` | `Option<String>` | `None` | `Some("/health")` enables a `GET` liveness probe ([Health Checks](/docs/http-backends/health-checks)). |
+| `health_handler` | `Option<Arc<dyn HealthHandler>>` | `None` | Custom response payload for `health_endpoint`. |
+| `message_observer` | `Option<Arc<dyn McpObserver<…>>>` | `None` | Telemetry hook for incoming/outgoing messages. |
+| `enable_ssl` | `bool` | `false` | Enable in-process rustls TLS (requires the `ssl` feature — see below). |
+| `ssl_cert_path` | `Option<String>` | `None` | PEM certificate path (required and verified to exist when `enable_ssl` is `true`). |
+| `ssl_key_path` | `Option<String>` | `None` | PEM private key path (required and verified to exist when `enable_ssl` is `true`). |
 
-## Lifecycle and AxumRuntime
+## Lifecycle and `AxumRuntime`
 
-`server.start()` consumes the `AxumServer` and blocks. `start_runtime()` returns an `AxumRuntime` instead: `await_server()`, `graceful_shutdown(Some(Duration))`, and the framework-neutral [`McpHttpServer`](https://docs.rs/rust-mcp-sdk/latest/rust_mcp_sdk/trait.McpHttpServer.html) trait. There are no long-lived sessions (`sessions()` returns an empty list, `runtime_by_session()` always errors), so the trait's default `notify_*` methods are not usable; server→client events ride on an open `subscriptions/listen` response instead. Ctrl+C / SIGTERM closes all listen streams, then drains in-flight requests with a 5-second grace period. `with_route(path, method_router)` adds your own extra routes to the turnkey router.
+- `server.start().await` consumes the `AxumServer`, listens for Ctrl+C / SIGTERM, closes open `subscriptions/listen` streams, and drains in-flight requests with a 5-second grace period.
+- `server.start_runtime().await` returns an `AxumRuntime` with `await_server()`, `graceful_shutdown(Some(Duration))`, and the framework-neutral [`McpHttpServer`](https://docs.rs/rust-mcp-sdk/latest/rust_mcp_sdk/trait.McpHttpServer.html) trait.
+- `server.with_route(path, method_router)` attaches extra Axum routes to the turnkey server.
+- Because MCP `2026-07-28` is stateless, `sessions()` always returns an empty `Vec` and `runtime_by_session()` always errors. Server-originated notifications are delivered over an open `subscriptions/listen` stream.
 
 ## Feature flags
 
-- `ssl` — rustls via `axum-server` (`tls-rustls`), installs the `aws_lc_rs` default provider.
-- `tls-no-provider` — links `axum-server` without auto-installing a crypto provider (bring your own). It is not an alternative to `ssl`: the in-process `enable_ssl` path is compiled only with `ssl`, so enabling TLS through the options struct without it still panics.
+| Feature | Default | What it enables |
+|---|---|---|
+| `default` | yes | `sse` + `auth` (backward-compatible 2.x umbrella; pulls `reqwest`). |
+| `sse` | yes | Legacy `/sse` and `/messages` support via `rust-mcp-sdk/sse`. |
+| `auth` | yes | OAuth provider & metadata routes via `rust-mcp-sdk/auth`. |
+| `server-sse` | no | Lean server-only legacy SSE without `reqwest`. |
+| `server-auth` | no | Lean server-only auth without `reqwest`. |
+| `server-auth-remote` | no | Enables `server-auth` plus remote JWKS/introspection support. |
+| `ssl` | no | In-process rustls TLS via `axum-server/tls-rustls` (installs `aws_lc_rs`). |
+| `tls-no-provider` | no | Links `axum-server/tls-rustls-no-provider` without auto-installing a crypto provider. |
 
-## Examples
+:::warning `tls-no-provider` does not enable `enable_ssl`
+The `enable_ssl` code path is compiled only when the `ssl` feature is enabled. Setting `enable_ssl: true` without `ssl` panics at startup. See [TLS](/docs/http-backends/tls) for details.
+:::
 
-- `axum-mcp-hello-world` — minimal server above (`cargo run --example axum-mcp-hello-world -p rust-mcp-axum`)
-- `axum-mcp-standalone` — notes server with tools, resources, resource subscriptions, prompts, and completions ([README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum/examples/axum-mcp-standalone))
-- `axum-mcp-byo` — notes server mounted into an existing Axum app ([BYO guide](/docs/examples/byo-server/axum), [README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum/examples/axum-mcp-byo))
+## Examples and recipes
+
+| Resource | What it shows |
+|---|---|
+| `axum-mcp-hello-world` | Minimal turnkey server (`cargo run --example axum-mcp-hello-world -p rust-mcp-axum`) |
+| [`axum-mcp-standalone`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum/examples/axum-mcp-standalone) | Notes server with tools, resources, subscriptions, prompts, and completions |
+| [`axum-mcp-byo`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum/examples/axum-mcp-byo) | Notes server mounted into an existing Axum app ([BYO guide](/docs/examples/byo-server/axum)) |
+| [`http-axum` recipe](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-axum) | Standalone project starter ready to copy outside this repo |
+| [`byo-axum` recipe](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/byo-axum) | BYO project starter ready to copy outside this repo |
 
 ## Related pages
 
 - [HTTP Backends Overview](/docs/http-backends/overview)
-- [HTTP Mounting and Status Codes](/docs/http-backends/http-mounting)
-- [BYO Server](/docs/http-backends/byo-server)
-- [TLS](/docs/http-backends/tls)
-- [Examples Overview](/docs/examples/overview)
 - [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http)
+- [BYO Server](/docs/http-backends/byo-server)
+- [HTTP Mounting and Status Codes](/docs/http-backends/http-mounting)
+- [TLS](/docs/http-backends/tls)
+- [MCP Inspector](/docs/deployment/mcp-inspector)

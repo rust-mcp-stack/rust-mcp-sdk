@@ -3,8 +3,8 @@
 use rust_mcp_sdk::{
     macros::{mcp_tool, JsonSchema},
     schema::{
-        schema_utils::CallToolError, Annotations, CallToolResult, ContentBlock, ResourceLink, Role,
-        TextContent,
+        schema_utils::CallToolError, Annotations, CallToolResult, ContentBlock, ResourceLink,
+        ResultType, Role, TextContent,
     },
     tool_box,
 };
@@ -104,7 +104,7 @@ fn json_tool_result<T: Serialize>(
         structured_content: Some(structured),
         is_error: None,
         meta: None,
-        result_type: "complete".to_string(),
+        result_type: ResultType::COMPLETE.to_string(),
     })
 }
 

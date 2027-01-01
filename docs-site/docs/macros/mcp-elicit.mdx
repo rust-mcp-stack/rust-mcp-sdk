@@ -64,12 +64,10 @@ if params.input_responses.is_none() {
         "user_info".to_string(),
         InputRequest::ElicitRequest(ElicitRequest::new(UserInfo::elicit_request_params())),
     );
-    return Ok(ServerResult::InputRequiredResult(InputRequiredResult {
-        input_requests: Some(InputRequests(requests)),
-        request_state: None, // carry round state here — see MRTR page
-        result_type: "input_required".to_string(),
-        meta: None,
-    }));
+    // Carry round state with `.with_request_state(state)` — see MRTR page.
+    return Ok(ServerResult::InputRequiredResult(
+        InputRequiredResult::new().with_input_requests(InputRequests(requests)),
+    ));
 }
 
 // Retry round: read the answer back

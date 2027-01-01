@@ -40,15 +40,11 @@ async fn handle_complete_request(
             .filter(|id| id.starts_with(&params.argument.value))
             .collect();
         let total = values.len() as i64;
-        return Ok(CompleteResult {
-            completion: CompleteResultCompletion {
-                has_more: (values.len() > 100).then_some(true),
-                total: (total > 0).then_some(total),
-                values: values.into_iter().take(100).collect(),
-            },
-            result_type: "complete".to_string(),
-            meta: None,
-        });
+        return Ok(CompleteResult::new(CompleteResultCompletion {
+            has_more: (values.len() > 100).then_some(true),
+            total: (total > 0).then_some(total),
+            values: values.into_iter().take(100).collect(),
+        }));
     }
     Err(RpcError::method_not_found()
         .with_message(format!("No completion for '{}'.", params.argument.name)))

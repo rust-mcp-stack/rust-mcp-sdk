@@ -103,14 +103,7 @@ async fn handle_list_tools_request(
     context: &RequestContext,
     runtime: Arc<dyn McpServer>,
 ) -> std::result::Result<ListToolsResult, RpcError> {
-    Ok(ListToolsResult {
-        meta: None,
-        next_cursor: None,
-        tools: vec![WriteFileTool::tool()],
-        cache_scope: ListToolsResultCacheScope::Private,
-        result_type: "complete".to_string(),
-        ttl_ms: 0,
-    })
+    Ok(ListToolsResult::new(vec![WriteFileTool::tool()]))
 }
 
 ```
@@ -168,15 +161,12 @@ In MCP 2026-07-28 there is no standalone server→client elicitation RPC: the se
     }
 
     // In a server handler, ask the client for input mid-request (MRTR):
-    return Ok(ServerResult::InputRequiredResult(InputRequiredResult {
-        input_requests: Some(InputRequests(BTreeMap::from([(
+    return Ok(ServerResult::InputRequiredResult(
+        InputRequiredResult::new().with_input_requests(InputRequests(BTreeMap::from([(
             "user_info".to_string(),
             InputRequest::ElicitRequest(ElicitRequest::new(UserInfo::elicit_request_params())),
         )]))),
-        meta: None,
-        request_state: None,
-        result_type: "input_required".to_string(),
-    }));
+    ));
 
     // On the client side, `client.call_tool(params)` collects the answers and
     // retries the request automatically. The server then reads the response from
@@ -280,14 +270,7 @@ async fn handle_list_resources_request(
     _context: &RequestContext,
     _runtime: Arc<dyn McpServer>,
 ) -> Result<ListResourcesResult, RpcError> {
-    Ok(ListResourcesResult {
-        meta: None,
-        next_cursor: None,
-        resources: vec![CompanyLogo::resource()],
-        cache_scope: ListResourcesResultCacheScope::Private,
-        result_type: "complete".to_string(),
-        ttl_ms: 0,
-    })
+    Ok(ListResourcesResult::new(vec![CompanyLogo::resource()]))
 }
 
 // Usage elsewhere:

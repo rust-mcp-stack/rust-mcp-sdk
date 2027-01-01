@@ -44,8 +44,8 @@ use rust_mcp_sdk::{
         ListResourcesResult, ListResourcesResultCacheScope, ListToolsResult,
         ListToolsResultCacheScope, PaginatedRequestParams, ReadResourceRequestParams,
         ReadResourceResult, ReadResourceResultCacheScope, ResourceUpdatedNotificationParams,
-        RpcError, ServerCapabilities, ServerCapabilitiesResources, ServerCapabilitiesTools,
-        ServerResult, TextResourceContents, Tool,
+        RpcError, ServerCapabilities, ServerCapabilitiesResources,
+        ServerCapabilitiesTools, ServerResult, TextResourceContents, Tool,
     },
     McpServer, RequestContext, ServerDetails, StdioTransport, ToMcpServerHandler, TransportOptions,
 };
@@ -110,15 +110,14 @@ impl ServerHandler for KbHandler {
         } else {
             None
         };
-        Ok(ListToolsResult {
-            tools: page,
+        let mut result = ListToolsResult::new(page)
             // Same list for every caller -> a shared cache may serve it:
-            cache_scope: ListToolsResultCacheScope::Public,
-            result_type: "complete".to_string(),
-            ttl_ms: 300_000, // 5 minutes
-            meta: None,
-            next_cursor,
-        })
+            .with_cache_scope(ListToolsResultCacheScope::Public)
+            .with_ttl_ms(300_000); // 5 minutes
+        if let Some(cursor) = next_cursor {
+            result = result.with_next_cursor(cursor);
+        }
+        Ok(result)
     }
 
     async fn handle_list_resources_request(
@@ -127,14 +126,9 @@ impl ServerHandler for KbHandler {
         _context: &RequestContext,
         _runtime: Arc<dyn McpServer>,
     ) -> Result<ListResourcesResult, RpcError> {
-        Ok(ListResourcesResult {
-            resources: vec![StatusResource::resource()],
-            cache_scope: ListResourcesResultCacheScope::Public,
-            result_type: "complete".to_string(),
-            ttl_ms: 60_000,
-            meta: None,
-            next_cursor: None,
-        })
+        Ok(ListResourcesResult::new(vec![StatusResource::resource()])
+            .with_cache_scope(ListResourcesResultCacheScope::Public)
+            .with_ttl_ms(60_000))
     }
 
     async fn handle_read_resource_request(
@@ -148,19 +142,15 @@ impl ServerHandler for KbHandler {
                 .with_message(format!("unknown resource: {}", params.uri)));
         }
         // Per-request freshness, then explicitly re-notified in Part 2:
-        Ok(ReadResourceResult {
-            contents: vec![TextResourceContents {
-                uri: params.uri.clone(),
-                mime_type: Some("text/plain".into()),
-                text: format!("beta={}", self.beta.load(Ordering::Relaxed)),
-                meta: None,
-            }
-            .into()],
-            cache_scope: ReadResourceResultCacheScope::Public,
-            result_type: "complete".to_string(),
-            ttl_ms: 30_000,
+        Ok(ReadResourceResult::new(vec![TextResourceContents {
+            uri: params.uri.clone(),
+            mime_type: Some("text/plain".into()),
+            text: format!("beta={}", self.beta.load(Ordering::Relaxed)),
             meta: None,
         }
+        .into()])
+        .with_cache_scope(ReadResourceResultCacheScope::Public)
+        .with_ttl_ms(30_000)
         .into())
     }
 

@@ -53,21 +53,15 @@ alongside the content: `result_type` (`"complete"`), `ttl_ms`, and `cache_scope`
 (`ReadResourceResultCacheScope::Public` / `Private`):
 
 ```rust
-use rust_mcp_sdk::schema::{ReadResourceResult, ReadResourceResultCacheScope, ServerResult, TextResourceContents};
+use rust_mcp_sdk::schema::{ReadResourceResult, ServerResult, TextResourceContents};
 
-let result = ReadResourceResult {
-    contents: vec![TextResourceContents {
-        text: "I'm gonna need a bigger boat".to_string(),
-        uri: CompanyQuote::resource_uri().to_string(),
-        mime_type: Some("text/plain".to_string()),
-        meta: None,
-    }
-    .into()],
-    result_type: "complete".to_string(),
-    ttl_ms: 0,
-    cache_scope: ReadResourceResultCacheScope::Private,
+let result = ReadResourceResult::new(vec![TextResourceContents {
+    text: "I'm gonna need a bigger boat".to_string(),
+    uri: CompanyQuote::resource_uri().to_string(),
+    mime_type: Some("text/plain".to_string()),
     meta: None,
-};
+}
+.into()]);
 Ok(ServerResult::from(result))
 ```
 

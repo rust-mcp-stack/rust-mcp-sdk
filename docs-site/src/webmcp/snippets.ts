@@ -54,7 +54,7 @@ use crate::tools::{SayHelloTool, SumTool};
 tool_box!(AppTools, [SayHelloTool, SumTool]);
 
 // In ServerHandler::handle_list_tools_request:
-//   Ok(ListToolsResult { tools: AppTools::tools(), cache_scope: ListToolsResultCacheScope::Private, result_type: "complete".to_string(), ttl_ms: 0, meta: None, next_cursor: None })
+//   Ok(ListToolsResult::new(AppTools::tools()))
 
 // In ServerHandler::handle_call_tool_request:
 let tool = AppTools::try_from(params).map_err(CallToolError::new)?;
