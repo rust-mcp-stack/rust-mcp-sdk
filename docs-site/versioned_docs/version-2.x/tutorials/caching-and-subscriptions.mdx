@@ -266,7 +266,7 @@ let all = client.list_all_tools(None, None).await?; // walks the cursor chain
 println!("catalog: {} tools", all.len());
 ```
 
-:::warning Only public, non-zero-TTL responses actually hit today
+:::warning[Only public, non-zero-TTL responses actually hit today]
 The cache stores an entry as private when `cacheScope` is absent, and private entries are served only back to the same authorization principal - which the client derives from a session id that the stateless protocol does not have. In practice **only results explicitly marked `"public"` with `ttlMs > 0` will ever produce a cache hit**; MRTR-bearing requests bypass the cache entirely. This is the documented limitation on [Client Response Caching](/docs/clients/response-caching) - design your TTLs accordingly.
 :::
 

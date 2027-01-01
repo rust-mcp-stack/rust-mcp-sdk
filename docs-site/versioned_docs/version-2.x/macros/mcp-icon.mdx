@@ -33,7 +33,7 @@ let icon: Icon = mcp_icon!(
 The generated expression evaluates to `rust_mcp_sdk::schema::Icon` with fields `src: String`,
 `mime_type: Option<String>`, `sizes: Vec<String>`, and `theme: Option<IconTheme>`.
 
-:::note v2 theme behaviour
+:::note[v2 theme behaviour]
 `mcp_icon!` matches the `theme` string exactly: `"dark"` → `IconTheme::Dark`, `"light"` →
 `IconTheme::Light`, and **anything else — including an omitted theme — silently becomes `None`**.
 (The inline icon DSL inside `#[mcp_tool]`/`#[mcp_resource]` attributes is stricter: an unknown

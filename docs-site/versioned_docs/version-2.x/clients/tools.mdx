@@ -33,7 +33,7 @@ To skip cursor bookkeeping, use the `ClientRuntime` auto-pagination helper. It f
 let all_tools: Vec<Tool> = client.list_all_tools(None, None).await?;
 ```
 
-:::tip SEP-2243
+:::tip[SEP-2243]
 `request_tool_list` also validates each tool's `x-mcp-header` annotations and registers them, so matching tool arguments can be mirrored into `Mcp-Param-*` HTTP headers on subsequent calls. Tools whose header requirements cannot be satisfied are filtered out of the returned list.
 :::
 

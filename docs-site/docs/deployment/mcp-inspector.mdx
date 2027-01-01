@@ -52,7 +52,7 @@ default `AxumServerOptions`), or deep-link it:
 http://localhost:6274/?transport=streamable-http&serverUrl=http://127.0.0.1:8080/mcp
 ```
 
-:::note Use `127.0.0.1`, not `localhost`
+:::note[Use `127.0.0.1`, not `localhost`]
 DNS-rebinding protection is on by default and accepts only the exact `Host` the server was
 configured with - `127.0.0.1:8080` for the default options. A request with `Host: localhost:8080`
 is rejected with `403` and `Invalid Host header` unless you list it explicitly:

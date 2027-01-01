@@ -130,7 +130,7 @@ let provider: RequestHeaderProvider = Arc::new(|payload: &str| {
 
 Pass it as `request_header_provider: Some(provider)`. It receives the raw JSON-RPC payload of each outgoing POST and returns headers merged on top of `custom_headers`, so it wins on name conflicts.
 
-:::note Don't fight the runtime's own headers
+:::note[Don't fight the runtime's own headers]
 When you go through `client_runtime::with_transport_options`, the runtime *replaces* your provider with a chain that first emits the SEP-2243 standard headers (`Mcp-Method`, `Mcp-Name`), then `Mcp-Param-*` mirrors for tools annotated with `x-mcp-header`, and finally your provider — your headers still take precedence. It also inserts `MCP-Protocol-Version` into `custom_headers` unless you already set it. Set `custom_headers` directly if you need to override the version string.
 :::
 

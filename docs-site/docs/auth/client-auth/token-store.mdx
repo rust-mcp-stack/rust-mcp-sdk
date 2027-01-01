@@ -69,7 +69,7 @@ let auth = McpAuthConfig::builder()
     .build()?;
 ```
 
-:::warning Treat stored tokens as secrets
+:::warning[Treat stored tokens as secrets]
 Use `0600` file permissions or an OS keyring, keep the issuer key intact, and never log token values. A store that ignores the `issuer` argument silently breaks the SEP-2352 isolation guarantee.
 :::
 

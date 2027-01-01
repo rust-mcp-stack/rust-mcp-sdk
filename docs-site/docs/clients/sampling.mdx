@@ -4,7 +4,7 @@ title: Client Sampling
 description: Handling createMessage sampling requests delivered through MRTR (deprecated by SEP-2577)
 ---
 
-:::caution Deprecated (SEP-2577)
+:::caution[Deprecated (SEP-2577)]
 Server-initiated sampling (`sampling/createMessage`) is deprecated by SEP-2577 in the 2026-07-28 protocol. It remains fully **functional**: servers can still embed `CreateMessageRequest` in an MRTR `input_required` turn-around, and clients keep receiving it via `handle_create_message_request`. Plan new features around tools instead of sampling, but expect legacy servers to use it for some time.
 :::
 

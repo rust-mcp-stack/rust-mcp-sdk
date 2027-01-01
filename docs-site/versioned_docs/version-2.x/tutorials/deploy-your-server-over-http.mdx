@@ -11,7 +11,7 @@ import TabItem from '@theme/TabItem';
 
 Stdio ties your server to whoever launched the process. To reach agents across a network - or the public internet - you put the same `ServerHandler` behind **Streamable HTTP**, where every JSON-RPC message is its own `POST`. Because protocol 2026-07-28 is stateless, this is genuinely boring infrastructure: no session to replicate, no resume token, no reconnect dance. One `hello-mcp` handler from [Build Your First MCP Server](/docs/tutorials/build-your-first-mcp-server), two backend crates, done.
 
-:::info One small refactor first
+:::info[One small refactor first]
 Move the handler section of the tutorial server from `src/main.rs` into `src/lib.rs` (`cargo new` projects can do both), so the stdio binary and this HTTP binary share it via `use hello_mcp::HelloMcpHandler;`. Nothing else changes.
 :::
 
@@ -253,7 +253,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X GET http://127.0.0.1:8080/mcp       
 
 Error codes map to statuses per SEP-2575: method-not-found `-32601` → 404; `-32602`/`-32020`/`-32021`/`-32022` → 400; everything else rides back as a 200 JSON-RPC error so the client can parse it.
 
-:::tip Deploying to Cloudflare Workers instead?
+:::tip[Deploying to Cloudflare Workers instead?]
 See the [Cloudflare Workers backend](/docs/http-backends/cloudflare-workers) and the [`cloudflare-worker` starter](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/cloudflare-worker).
 :::
 

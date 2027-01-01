@@ -85,7 +85,7 @@ impl ServerHandler for MyHandler {
 }
 ```
 
-:::caution Where do I get the request id?
+:::caution[Where do I get the request id?]
 The high-level handler methods receive `CallToolRequestParams`, not the wire envelope, so the integer id is not handed to `handle_call_tool_request` directly. Populate your registry at a layer that does see ids: implement `McpObserver<ClientMessage, ServerMessage>` (the `message_observer` field on `McpAppState` and both server option structs) — `on_receive` fires synchronously for every incoming message, where you can read the id and associate it with the work the handler spawns. Alternatively correlate by the request's progress token (`context.progress_token`), which the cancellation's `reason` or your own `_meta` convention can carry.
 :::
 

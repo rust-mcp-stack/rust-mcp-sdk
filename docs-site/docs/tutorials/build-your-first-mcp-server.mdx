@@ -8,7 +8,7 @@ description: Grow the hello-mcp quickstart into a real server - multiple tools, 
 
 The [Quickstart](/docs/getting-started/quickstart) gave you a stateless MCP server with one zero-argument tool. This tutorial finishes the job: `hello-mcp` grows a second typed tool, a resource with a URI template, a prompt, and honest error handling - the shape of every real server you will ship. It is the deep end of the [Getting Started](/docs/getting-started/welcome) sequence: each step links to the page that explains the pattern in isolation; here you assemble them into one working project, speaking protocol **2026-07-28** over stdio.
 
-:::info Prerequisites
+:::info[Prerequisites]
 [Rust 1.89+ installed](/docs/getting-started/installation) and the [Quickstart](/docs/getting-started/quickstart) project on disk. Nothing else - there is no handshake, session, or registration step to walk through.
 :::
 
@@ -386,7 +386,7 @@ async fn main() -> SdkResult<()> {
 - `CallToolError` is conversation; `RpcError` is protocol - choose deliberately.
 - `ServerDetails` is your capability contract; `server/discover` publishes it without any handshake.
 
-:::info Choose your runtime
+:::info[Choose your runtime]
 Ready to deploy? Continue with [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http) for a native Axum/Actix server, or [Deploy an MCP Server on Cloudflare Workers](/docs/tutorials/deploy-mcp-server-on-cloudflare-workers) for a runtime-free Worker.
 :::
 

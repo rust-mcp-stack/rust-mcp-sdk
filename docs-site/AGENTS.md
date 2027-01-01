@@ -22,6 +22,7 @@ pnpm recipes:smoke          # build and smoke-test recipes
 ## Rules
 
 - `.docs-major` is currently `2` — `docs/` tracks **2.x (MCP `2026-07-28`)**.
+- **Admonition titles must use directive label syntax:** `:::note[Title]`, not the legacy `:::note Title`. Because `docusaurus.config.ts` enables `future.v4`, Docusaurus disables `mdx1Compat.admonitions` and legacy space-separated titles render as literal text. Bare `:::note` with no title is fine. `pnpm test` fails on malformed or unbalanced admonitions.
 - Do **not** hand-edit `docs-site/static/generated/` (gitignored, built by `scripts/build-agent-assets.mjs`). Edit sources under `docs-site/agent/`, `docs-site/docs/`, or `docs-site/recipes/`.
 - Do **not** manually edit frozen `docs-site/versioned_docs/` snapshots unless fixing a specific released-major bug; rolling snapshots are managed by `.github/workflows/docs-version.yml`.
 - If you edit `docs-site/recipes/**` or `docs-site/scripts/check-recipes.mjs`, run `pnpm recipes:smoke` (matches `.github/workflows/recipes.yml`).

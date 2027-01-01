@@ -58,7 +58,7 @@ Nothing else changes — the URL becomes the `client_id` sent in authorization a
 
 Because a CIMD `client_id` is issuer-specific by construction, it pairs with the issuer-binding guarantees described in [Issuer Binding & Strict `iss` Validation](/docs/auth/server-auth/issuer-binding) — a document registered with one authorization server can't silently authenticate against another.
 
-:::caution Don't add new DCR integrations
+:::caution[Don't add new DCR integrations]
 New client code should choose option 1 or 2. Expect the DCR fallback to be removed in a future major version; treat `NoRegistrationEndpoint` as a signal to pre-register or move to CIMD.
 :::
 

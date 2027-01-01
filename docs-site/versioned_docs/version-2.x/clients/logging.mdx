@@ -4,7 +4,7 @@ title: Client Logging
 description: Receiving log notifications and requesting per-request log levels (deprecated by SEP-2577)
 ---
 
-:::caution Deprecated (SEP-2577)
+:::caution[Deprecated (SEP-2577)]
 The logging category (`logging/setLevel`, `notifications/message`) is deprecated by SEP-2577 in the 2026-07-28 protocol. Log **notifications** keep flowing to clients that handle them, and the per-request level override works on servers that honour it — but new integrations should return diagnostics as tool content or `_meta` instead.
 :::
 

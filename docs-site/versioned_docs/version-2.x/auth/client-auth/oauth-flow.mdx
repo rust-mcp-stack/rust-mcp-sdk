@@ -81,7 +81,7 @@ let client = client_runtime::with_transport_options(
 client.clone().start().await?;
 ```
 
-:::tip Long-lived processes
+:::tip[Long-lived processes]
 `custom_headers` is static — computed once. For token rotation on very-lived clients, `RequestOptions::request_header_provider` accepts a callback that can return a fresh `HeaderMap` per request; see [Client Transports](/docs/transports/client-transports).
 :::
 

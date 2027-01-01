@@ -184,7 +184,7 @@ async fn handle_elicit_request(
 
 Then your call site is one `await`, exactly as in Step 3 - the retry machinery is invisible.
 
-:::caution The naming trap
+:::caution[The naming trap]
 The `McpClient` **trait** methods `request_tool_call`, `request_prompt`, and `request_resource_read` are single-shot, and the trait's `call_tool` family is deprecated. The retrying drivers are inherent methods on the concrete `ClientRuntime`. Code that reaches the trait - e.g. through `&dyn McpClient` - gets no retries.
 :::
 
@@ -236,7 +236,7 @@ Echo `request_state` **unchanged** - it is the server's resume token, opaque to 
 
 ## Step 5 - Cancel a request already in flight
 
-:::note You need a slow tool
+:::note[You need a slow tool]
 This step targets a tool named `slow_job` that takes a few seconds to finish. The `hello-mcp` server from [Build Your First MCP Server](/docs/tutorials/build-your-first-mcp-server) only has `say_hello` and `sum`, so add a tool whose handler sleeps (`tokio::time::sleep(...)`) before returning — or use any server you already have with a slow operation — otherwise there is nothing in flight to cancel.
 :::
 

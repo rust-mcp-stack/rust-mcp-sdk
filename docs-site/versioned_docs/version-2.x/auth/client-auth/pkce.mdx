@@ -46,7 +46,7 @@ let token = auth.complete_authorization_code_flow(code, &pkce.code_verifier).awa
 
 `complete_authorization_code_flow` sends `grant_type=authorization_code` with `code`, the same `redirect_uri`, and `code_verifier`. If you need the raw grant, the same thing is available as `GrantType::AuthorizationCodePkce { code, redirect_uri, code_verifier }` passed to `exchange_token`.
 
-:::warning Keep the verifier with the challenge
+:::warning[Keep the verifier with the challenge]
 The verifier must survive from the authorization redirect until the token exchange — in an async CLI or GUI app, hold both in the same state object you parked before opening the browser. If your client round-trips through processes, store them together with your `state` value.
 :::
 

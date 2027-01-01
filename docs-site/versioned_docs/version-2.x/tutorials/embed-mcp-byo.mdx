@@ -262,7 +262,7 @@ async fn main() -> std::io::Result<()> {
 </TabItem>
 </Tabs>
 
-:::warning The argument orders differ
+:::warning[The argument orders differ]
 Axum: `mcp_routes(state, &mount_opts, http_handler)` with `McpHttpHandler` by value. Actix: `mcp_scope(state.clone(), http_handler.clone(), &mount_opts)` with `Arc<McpHttpHandler>`. Copy-pasting a mount line between frameworks without swapping the last two arguments will not compile - and that is the one real footgun of this page.
 
 For host-owned fallbacks, use `mcp_routes_without_fallback` (Axum) or `mcp_configure` (Actix); the notes BYO examples in `crates/rust-mcp-<adapter>/examples/<adapter>-mcp-byo/` use those variants and keep the host 404 handler in control.

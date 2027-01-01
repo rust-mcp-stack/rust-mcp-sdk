@@ -8,7 +8,7 @@ description: Turn a Streamable HTTP MCP server into an OAuth 2.0 protected resou
 
 An MCP server on the public internet must know *who* is calling. Protocol 2026-07-28 makes this natural: every request is a standalone POST, and MCP's authorization spec treats your server as a plain OAuth 2.0 **protected resource** - an external identity provider issues tokens, your server verifies them. In this tutorial the IdP is [Keycloak](https://www.keycloak.org/), wired through `RemoteAuthProvider` (SDK) with `KeycloakAuthProvider` (`rust-mcp-extra`) as the shortcut. Nothing about your `ServerHandler` changes; auth is a transport concern.
 
-:::info Prerequisites
+:::info[Prerequisites]
 The server from [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http), Docker for Keycloak, and `rust-mcp-extra = "2.0.0"` (default features include `auth`) plus `rust-mcp-axum = "2.0.0"` in `Cargo.toml`.
 :::
 
@@ -109,7 +109,7 @@ Expect `HTTP/1.1 401 Unauthorized` and a `www-authenticate` header naming the `r
 
 `McpAuthClient` (in `rust_mcp_sdk::auth`) owns the client half: it resolves authorization-server metadata (strict `iss` per SEP-2468 throughout, falling back to the 401 challenge's PRM pointer), then runs either flow. For a human, authorization-code + PKCE - the SDK builds the URL, you own the browser and redirect.
 
-:::caution Return type
+:::caution[Return type]
 Every `McpAuthClient` method returns `ClientResult<T>` (error type `ClientError`), which does **not** convert to `McpSdkError`. The code below must live in a function returning `Result<(), Box<dyn std::error::Error>>` (not `SdkResult<()>`), otherwise the `?` operators will not compile. The SDK's own `mcp-client-with-oauth.rs` example uses this signature.
 :::
 
@@ -138,7 +138,7 @@ let token = auth.complete_authorization_code_flow(code, &pkce.code_verifier).awa
 println!("got a {}", token.token_type);
 ```
 
-:::warning Seed the IdP's metadata
+:::warning[Seed the IdP's metadata]
 `discover_metadata` probes the MCP server's own `/.well-known` URLs before the PRM hop, and `KeycloakAuthProvider` serves an authorization-server document there that declares the *realm's* issuer - strict `iss` matching then discards it with `ClientError::MetadataIssuerMismatch`. Fetch the IdP's own document and seed the builder (needs `reqwest = { version = "0.12", features = ["json"] }`):
 
 ```rust

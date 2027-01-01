@@ -112,7 +112,7 @@ async fn main() -> SdkResult<()> {
 }
 ```
 
-:::caution stdout is a protocol channel
+:::caution[stdout is a protocol channel]
 Because stdout carries JSON-RPC, `println!` anywhere in a stdio server corrupts the stream. Log to `stderr` instead — the transport exposes stderr as its `IoStream` and `tracing_subscriber` writes there by default.
 :::
 

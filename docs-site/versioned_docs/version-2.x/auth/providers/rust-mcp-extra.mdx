@@ -42,7 +42,7 @@ All three build their metadata documents with the SDK's `AuthMetadataBuilder` an
 
 Four generators implementing the SDK's `IdGenerator<T>` trait (`fn generate(&self) -> T`, generic over any `T: From<String>`): `NanoIdGenerator::new(size)`, `SnowflakeIdGenerator::new(machine_id)`, `RandomBase62Generator::new(size)`, and `TimeBase64Generator::new(prefix)`. Each sits behind its own default feature.
 
-:::note Not needed for sessions
+:::note[Not needed for sessions]
 Protocol 2026-07-28 servers are stateless, so no id generator is needed for session ids. These remain handy for your own correlation, job, or resource identifiers.
 :::
 
