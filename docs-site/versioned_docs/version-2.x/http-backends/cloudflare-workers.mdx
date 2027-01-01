@@ -218,13 +218,13 @@ A deployed Worker is reachable on the public internet. The adapter does not prov
 
 ### Rate limiting and abuse protection
 
-`rust-mcp-cloudflare` does not include built-in rate limiting. For public Workers (including `*.workers.dev`, where zone-level WAF rules do not apply directly), enforce limits with a **Cloudflare Workers Rate Limiting binding** in `src/worker.js` so abusive traffic is rejected before WASM initializes or runs:
+`rust-mcp-cloudflare` does not include built-in rate limiting. The `cloudflare-worker` starter limits all non-health requests (including `/mcp`) to 120 requests per 60 seconds per client IP; tune it for your traffic. For public Workers (including `*.workers.dev`, where zone-level WAF rules do not apply directly), enforce limits with a **Cloudflare Workers Rate Limiting binding** in `src/worker.js` so abusive traffic is rejected before WASM initializes or runs:
 
 ```ts title="cloudflare.config.ts (rate limit binding)"
 MCP_RATE_LIMITER: bindings.rateLimit({
-  namespace: "1001", // unique ID per account
+  namespace: "1001", // unique ID per Cloudflare account
   simple: {
-    limit: 30,  // requests allowed per window
+    limit: 120, // requests allowed per IP per window (starter default)
     period: 60, // must be 10 or 60 seconds
   },
 }),
@@ -236,23 +236,43 @@ import wasmModule from "../pkg/my_mcp_worker_bg.wasm";
 
 let initialized = false;
 
+function jsonRpcErrorResponse(status, message, extraHeaders = {}) {
+  return new Response(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: null,
+      error: {
+        code: -32603,
+        message,
+      },
+    }),
+    {
+      status,
+      headers: {
+        "Content-Type": "application/json",
+        ...extraHeaders,
+      },
+    },
+  );
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.pathname === "/mcp" && env.MCP_RATE_LIMITER) {
+    // Limit every path except health probes so invalid paths cannot bypass the limiter.
+    if (url.pathname !== "/health") {
+      const limiter = env.MCP_RATE_LIMITER;
+      // Fail closed if the rate limiter binding is missing.
+      if (!limiter) {
+        return jsonRpcErrorResponse(500, "Rate limiter binding is not configured.");
+      }
       const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
-      const { success } = await env.MCP_RATE_LIMITER.limit({ key: ip });
+      const { success } = await limiter.limit({ key: ip });
       if (!success) {
-        return new Response(
-          JSON.stringify({ error: "Rate limit exceeded. Try again later." }),
-          {
-            status: 429,
-            headers: {
-              "Content-Type": "application/json",
-              "Retry-After": "60",
-            },
-          },
-        );
+        return jsonRpcErrorResponse(429, "Rate limit exceeded. Try again later.", {
+          // Keep in sync with MCP_RATE_LIMITER.simple.period in cloudflare.config.ts.
+          "Retry-After": "60",
+        });
       }
     }
     if (!initialized) {
@@ -264,11 +284,13 @@ export default {
 };
 ```
 
+Over-limit requests receive `429 Too Many Requests` with `Retry-After: 60` and a JSON-RPC `-32603` error body, using the same error code as the SDK's `429` response for subscription-stream saturation.
+
 Check your installed `cf` version's TypeScript types for `bindings.rateLimit(...)` field names. Keep these trade-offs in mind:
 
-- **Approximate per-PoP limits:** Cloudflare's native binding counts independently per edge location. Use a **Durable Object** (or external store) if you need strict global quotas per user or API key.
-- **Tighten Worker config defaults:** Set `max_request_body_size` below the `2 MiB` default (the starter uses `32 * 1024`) to reject oversized payloads early with `413`, and set `enable_subscriptions: false` when you do not advertise subscriptions so clients cannot hold open isolate-local keep-alive streams.
-- **Custom domain + WAF:** For managed WAF rules, bot filtering, and dashboard rate limits, serve the Worker on a custom domain in a Cloudflare zone (and disable the `*.workers.dev` route so it cannot be bypassed). Set a Worker CPU time limit (`limits.cpu_ms`) as a backstop.
+- **Approximate per-PoP limits:** Cloudflare's native binding counts independently per edge location. `scope: "global"` counts across locations, but it is not available on all accounts — deploys fail with API error `10023` unless it is enabled. Use a **Durable Object** (or external store) if you need strict global quotas per user or API key.
+- **Tighten Worker config defaults:** In `McpWorkerConfig`, set `max_request_body_size` below the `2 MiB` default (the starter uses `32 * 1024`) to reject oversized payloads early with `413`, and set `enable_subscriptions: false` when you do not advertise subscriptions so clients cannot hold open isolate-local keep-alive streams. Set `limits.cpuMs` in the `worker` block of `cloudflare.config.ts` for a CPU backstop.
+- **Custom domain + WAF:** For managed WAF rules, bot filtering, and dashboard rate limits, serve the Worker on a custom domain in a Cloudflare zone (and disable the `*.workers.dev` route so it cannot be bypassed).
 
 ### CORS and DNS checks
 

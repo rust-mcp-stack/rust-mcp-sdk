@@ -279,6 +279,17 @@ describe('recipe manifest and sources', () => {
     expect(config).toContain('ALLOWED_HOSTS');
     expect(config).toContain('ALLOWED_ORIGINS');
     expect(config).toContain('ctx.mode === "production"');
+    expect(config).toContain('MCP_RATE_LIMITER');
+    expect(config).toContain('bindings.rateLimit');
+    expect(config).not.toMatch(/^\s*scope:\s*"global"/m);
+
+    const workerSource = fs.readFileSync(path.join(dir, 'src', 'worker.js'), 'utf8');
+    expect(workerSource).toContain('url.pathname !== "/health"');
+    expect(workerSource).toContain('CF-Connecting-IP');
+    expect(workerSource).toContain('429');
+    expect(workerSource).toContain('Retry-After');
+    expect(workerSource).toContain('jsonrpc');
+    expect(workerSource).toContain('-32603');
 
     const source = fs.readFileSync(path.join(dir, 'src/lib.rs'), 'utf8');
     expect(source).toContain('var_list(env, "ALLOWED_HOSTS")');
@@ -287,6 +298,8 @@ describe('recipe manifest and sources', () => {
     expect(source).toContain('DnsRebindingConfig');
     expect(source).not.toContain('CorsOrigins::Any');
     expect(source).toContain('handle_streaming');
+    expect(source).toContain('max_request_body_size: 32 * 1024');
+    expect(source).toContain('enable_subscriptions: false');
 
     for (const file of ['handler.rs', 'tools.rs', 'resources.rs', 'prompts.rs']) {
       expect(fs.existsSync(path.join(dir, 'src', file)), `missing src/${file}`).toBe(true);

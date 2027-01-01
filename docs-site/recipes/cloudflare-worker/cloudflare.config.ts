@@ -15,6 +15,16 @@ export default defineConfig((ctx) => ({
       ALLOWED_ORIGINS: bindings.text(
         ctx.mode === "production" ? "" : "http://localhost:5173",
       ),
+      // Per-IP limit, counted per Cloudflare edge location. Kept generous for
+      // interactive clients; tune for your traffic. Omit `scope: "global"`
+      // unless your account supports it (otherwise deploys fail with error 10023).
+      MCP_RATE_LIMITER: bindings.rateLimit({
+        namespace: "1001",
+        simple: {
+          limit: 120,
+          period: 60,
+        },
+      }),
     },
   },
 }));

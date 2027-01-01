@@ -34,6 +34,8 @@ npm run deploy
 
 `cloudflare.config.ts` uses localhost host/origin bindings in local dev and empty allowlists in production so the first deploy works. Before exposing real traffic, set exact production `ALLOWED_HOSTS` and `ALLOWED_ORIGINS` values.
 
+All requests except `/health` (including `/mcp`) are rate-limited per client IP by the `MCP_RATE_LIMITER` binding (120 requests per 60 seconds, counted per Cloudflare location). Requests over the limit receive `429 Too Many Requests` with `Retry-After: 60` and a JSON-RPC `-32603` error body. Tune `limit` and `period` in `cloudflare.config.ts` for your traffic. The namespace ID (`1001`) must be unique per Cloudflare account; omit `scope: "global"` unless your account supports it (otherwise deploys fail with API error `10023`).
+
 ## Project layout
 
 - `src/lib.rs` - Worker entrypoint, bindings, and CORS/DNS configuration
