@@ -21,7 +21,7 @@ use rust_mcp_sdk::schema::{
     BooleanSchema, CallToolRequestParams, CallToolResult, ContentBlock, CreateMessageRequest,
     CreateMessageRequestParams, ElicitRequest, ElicitRequestFormParams,
     ElicitRequestFormParamsRequestedSchema, GetPromptResult, InputRequest, InputRequests,
-    ListRootsRequest, PrimitiveSchemaDefinition, Prompt, PromptMessage, Role, RpcError,
+    ListRootsRequest, PrimitiveSchemaDefinition, Prompt, PromptMessage, ResultType, Role, RpcError,
     SamplingMessage, SamplingMessageContent, ServerResult, StringSchema, TextContent, Tool,
 };
 
@@ -221,12 +221,11 @@ pub(crate) fn input_requests(pairs: Vec<(&str, InputRequest)>) -> InputRequests 
 
 fn input_required(requests: InputRequests, request_state: Option<String>) -> ServerResult {
     use rust_mcp_sdk::schema::InputRequiredResult;
-    ServerResult::InputRequiredResult(InputRequiredResult {
-        input_requests: Some(requests),
-        meta: None,
-        request_state,
-        result_type: "input_required".to_string(),
-    })
+    let mut result = InputRequiredResult::new().with_input_requests(requests);
+    if let Some(state) = request_state {
+        result = result.with_request_state(state);
+    }
+    ServerResult::InputRequiredResult(result)
 }
 
 fn complete_text(text: impl Into<String>) -> ServerResult {
@@ -539,7 +538,7 @@ pub fn handle_prompt_get(
         .unwrap_or_else(|| "general".to_string());
 
     let result = GetPromptResult {
-        result_type: "complete".to_string(),
+        result_type: ResultType::COMPLETE.to_string(),
         description: Some("MRTR fixture prompt".into()),
         messages: vec![PromptMessage {
             role: Role::User,

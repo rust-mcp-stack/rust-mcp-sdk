@@ -53,7 +53,10 @@ alongside the content: `result_type` (`"complete"`), `ttl_ms`, and `cache_scope`
 (`ReadResourceResultCacheScope::Public` / `Private`):
 
 ```rust
-use rust_mcp_sdk::schema::{ReadResourceResult, ReadResourceResultCacheScope, ServerResult, TextResourceContents};
+use rust_mcp_sdk::schema::{
+    ReadResourceResult, ReadResourceResultCacheScope, ResultType, ServerResult,
+    TextResourceContents,
+};
 
 let result = ReadResourceResult {
     contents: vec![TextResourceContents {
@@ -63,7 +66,7 @@ let result = ReadResourceResult {
         meta: None,
     }
     .into()],
-    result_type: "complete".to_string(),
+    result_type: ResultType::COMPLETE.to_string(),
     ttl_ms: 0,
     cache_scope: ReadResourceResultCacheScope::Private,
     meta: None,

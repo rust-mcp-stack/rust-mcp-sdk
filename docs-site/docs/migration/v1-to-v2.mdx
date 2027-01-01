@@ -167,7 +167,7 @@ All list and read results carry caching directives (SEP-2549):
 ListToolsResult {
     tools: ...,
     cache_scope: ListToolsResultCacheScope::Private,
-    result_type: "complete".to_string(),
+    result_type: ResultType::COMPLETE.to_string(),
     ttl_ms: 0,
     meta: None,
     next_cursor: None,
@@ -179,10 +179,9 @@ ListToolsResult {
 When the server needs input from the client, instead of a separate `input/request` RPC it returns `InputRequiredResult`, and the client retries the **same request** with answers in `inputResponses`:
 
 ```rust
-return Ok(ServerResult::InputRequiredResult(InputRequiredResult {
-    input_requests: Some(InputRequests(BTreeMap::from([...])))  ,
-    request_state: None,
-}));
+return Ok(ServerResult::InputRequiredResult(
+    InputRequiredResult::new().with_input_requests(InputRequests(BTreeMap::from([...]))),
+));
 ```
 
 The recommended path is the auto-driver: `client.call_tool(params)`, `client.get_prompt(params)` and `client.read_resource(params)` retry automatically (up to 10 rounds). Manual control uses the `_once` variants plus `.with_input_responses(...)`. The `requestState` blob is **untrusted** (echoed by the client verbatim); sign it with `RequestStateCodec` (HMAC, with max-age) if you need integrity. See [MRTR](/docs/servers/mrtr) and the [MRTR tutorial](/docs/tutorials/mrtr-input-required).

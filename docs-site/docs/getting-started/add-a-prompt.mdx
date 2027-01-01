@@ -64,7 +64,8 @@ Standard shape, with the SEP-2549 caching trio every list result now carries:
 ```rust title="src/handler.rs" (continued)
 use crate::prompts::FriendlyGreeting;
 use rust_mcp_sdk::schema::{
-    GetPromptRequestParams, ListPromptsResult, ListPromptsResultCacheScope, ServerResult,
+    GetPromptRequestParams, ListPromptsResult, ListPromptsResultCacheScope, ResultType,
+    ServerResult,
 };
 
 #[async_trait]
@@ -80,7 +81,7 @@ impl ServerHandler for HelloMcpHandler {
         Ok(ListPromptsResult {
             prompts: vec![FriendlyGreeting::prompt()],
             cache_scope: ListPromptsResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             meta: None,
             next_cursor: None,
@@ -129,7 +130,7 @@ Without the macro, you assemble the message list yourself. `GetPromptResult` car
 
 ```rust
 use rust_mcp_sdk::schema::{
-    ContentBlock, GetPromptResult, PromptMessage, Role,
+    ContentBlock, GetPromptResult, PromptMessage, ResultType, Role,
 };
 
 Ok(GetPromptResult {
@@ -147,7 +148,7 @@ Ok(GetPromptResult {
         },
     ],
     meta: None,
-    result_type: "complete".to_string(),
+    result_type: ResultType::COMPLETE.to_string(),
 })
 ```
 

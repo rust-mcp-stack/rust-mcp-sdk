@@ -38,7 +38,7 @@ pub mod sample_tools {
     use rust_mcp_macros::{mcp_tool, JsonSchema};
     use rust_mcp_schema::{ContentBlock, LoggingMessageNotificationParams, TextContent};
     use rust_mcp_sdk::{
-        schema::{schema_utils::CallToolError, CallToolResult},
+        schema::{schema_utils::CallToolError, CallToolResult, ResultType},
         McpServer,
     };
     use serde_json::json;
@@ -72,7 +72,7 @@ pub mod sample_tools {
                 ))],
                 is_error: None,
                 meta: None,
-                result_type: "complete".to_string(),
+                result_type: ResultType::COMPLETE.to_string(),
                 structured_content: None,
             })
         }
@@ -106,7 +106,7 @@ pub mod sample_tools {
                 ))],
                 is_error: None,
                 meta: None,
-                result_type: "complete".to_string(),
+                result_type: ResultType::COMPLETE.to_string(),
                 structured_content: None,
             })
         }
@@ -140,7 +140,7 @@ pub mod sample_tools {
                 ))],
                 is_error: None,
                 meta: None,
-                result_type: "complete".to_string(),
+                result_type: ResultType::COMPLETE.to_string(),
                 structured_content: None,
             })
         }

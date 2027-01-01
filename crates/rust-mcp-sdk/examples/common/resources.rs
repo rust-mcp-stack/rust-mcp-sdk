@@ -3,7 +3,9 @@ use rust_mcp_macros::{mcp_resource, mcp_resource_template};
 use rust_mcp_schema::{
     BlobResourceContents, CompleteResultCompletion, MetaObject, TextResourceContents,
 };
-use rust_mcp_sdk::schema::{ReadResourceResult, ReadResourceResultCacheScope, RpcError};
+use rust_mcp_sdk::schema::{
+    ReadResourceResult, ReadResourceResultCacheScope, ResultType, RpcError,
+};
 
 /// A static resource provider for a simple plain-text example.
 ///
@@ -33,7 +35,7 @@ impl PlainTextResource {
             }
             .into()],
             cache_scope: ReadResourceResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             meta: None,
         })
@@ -72,7 +74,7 @@ impl BlobResource {
             }
             .into()],
             cache_scope: ReadResourceResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             meta: None,
         })
@@ -199,7 +201,7 @@ impl PokemonImageResource {
 
         Ok(ReadResourceResult {
             cache_scope: ReadResourceResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             contents: vec![BlobResourceContents {
                 blob: base64_content,

@@ -162,7 +162,7 @@ impl ServerHandler for HelloHandler {
             meta: None,
             next_cursor: None,
             cache_scope: Default::default(),
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
         })
     }
@@ -182,7 +182,7 @@ impl ServerHandler for HelloHandler {
                 ))],
                 is_error: None,
                 meta: None,
-                result_type: "complete".to_string(),
+                result_type: ResultType::COMPLETE.to_string(),
             }))
         } else {
             Err(CallToolError::unknown_tool(params.name))

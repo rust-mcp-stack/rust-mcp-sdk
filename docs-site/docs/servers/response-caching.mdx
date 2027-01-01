@@ -23,12 +23,12 @@ Every caching-aware result — `DiscoverResult`, `ListToolsResult`, `ListResourc
   across authorization contexts; `Private` confines caching to the same authorization context.
 
 ```rust
-use rust_mcp_sdk::schema::{ListToolsResult, ListToolsResultCacheScope, ServerResult};
+use rust_mcp_sdk::schema::{ListToolsResult, ListToolsResultCacheScope, ResultType, ServerResult};
 
 Ok(ServerResult::ListToolsResult(ListToolsResult {
     tools: cached_tools,
     cache_scope: ListToolsResultCacheScope::Public,
-    result_type: "complete".to_string(),
+    result_type: ResultType::COMPLETE.to_string(),
     ttl_ms: 300_000, // 5 minutes
     meta: None,
     next_cursor: None,

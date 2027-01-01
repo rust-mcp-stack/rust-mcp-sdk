@@ -1,6 +1,6 @@
 use rust_mcp_macros::{mcp_resource, mcp_resource_template};
 use rust_mcp_sdk::schema::{
-    BlobResourceContents, ReadResourceResult, ReadResourceResultCacheScope, RpcError,
+    BlobResourceContents, ReadResourceResult, ReadResourceResultCacheScope, ResultType, RpcError,
     TextResourceContents,
 };
 
@@ -44,7 +44,7 @@ impl StaticTextResource {
             .into()],
             cache_scope: ReadResourceResultCacheScope::Public,
             meta: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 3_600_000,
         })
     }
@@ -70,7 +70,7 @@ impl StaticBinaryResource {
                 .into()],
             cache_scope: ReadResourceResultCacheScope::Public,
             meta: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 3_600_000,
         })
     }
@@ -113,7 +113,7 @@ impl TemplateDataResource {
             ],
             cache_scope: ReadResourceResultCacheScope::Public,
             meta: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 3_600_000,
         })
     }
@@ -142,7 +142,7 @@ impl EmbeddedTestResource {
             .into()],
             cache_scope: ReadResourceResultCacheScope::Public,
             meta: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 3_600_000,
         })
     }
@@ -180,7 +180,7 @@ impl WatchedResource {
             ],
             cache_scope: ReadResourceResultCacheScope::Private,
             meta: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
         })
     }

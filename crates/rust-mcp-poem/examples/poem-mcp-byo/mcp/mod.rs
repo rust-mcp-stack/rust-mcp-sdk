@@ -18,8 +18,9 @@ use rust_mcp_sdk::{
         ListResourceTemplatesResult, ListResourceTemplatesResultCacheScope, ListResourcesResult,
         ListResourcesResultCacheScope, ListToolsResult, ListToolsResultCacheScope, MetaObject,
         PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResult, Resource,
-        ResourceUpdatedNotificationParams, RpcError, ServerCapabilities, ServerCapabilitiesPrompts,
-        ServerCapabilitiesResources, ServerCapabilitiesTools, ServerResult,
+        ResourceUpdatedNotificationParams, ResultType, RpcError, ServerCapabilities,
+        ServerCapabilitiesPrompts, ServerCapabilitiesResources, ServerCapabilitiesTools,
+        ServerResult,
     },
     McpServer, RequestContext, ServerDetails,
 };
@@ -108,7 +109,7 @@ impl ServerHandler for NotesHandler {
             meta: None,
             next_cursor: None,
             cache_scope: ListToolsResultCacheScope::Public,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: resources::LIST_TTL_MS,
         })
     }
@@ -144,7 +145,7 @@ impl ServerHandler for NotesHandler {
             meta: None,
             next_cursor: None,
             cache_scope: ListResourcesResultCacheScope::Public,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: resources::LIST_TTL_MS,
         })
     }
@@ -161,7 +162,7 @@ impl ServerHandler for NotesHandler {
             meta: None,
             next_cursor: None,
             cache_scope: ListResourceTemplatesResultCacheScope::Public,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: resources::LIST_TTL_MS,
         })
     }
@@ -200,7 +201,7 @@ impl ServerHandler for NotesHandler {
             meta: None,
             next_cursor: None,
             cache_scope: ListPromptsResultCacheScope::Public,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: resources::LIST_TTL_MS,
         })
     }
@@ -247,11 +248,7 @@ impl ServerHandler for NotesHandler {
             }
         };
 
-        Ok(CompleteResult {
-            completion,
-            meta: None,
-            result_type: "complete".to_string(),
-        })
+        Ok(CompleteResult::new(completion))
     }
 }
 

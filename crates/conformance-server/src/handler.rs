@@ -7,7 +7,7 @@ use rust_mcp_sdk::schema::{
     ListPromptsResultCacheScope, ListResourceTemplatesResult,
     ListResourceTemplatesResultCacheScope, ListResourcesResult, ListResourcesResultCacheScope,
     ListToolsResult, ListToolsResultCacheScope, PaginatedRequestParams, ReadResourceRequestParams,
-    RpcError, ServerResult,
+    ResultType, RpcError, ServerResult,
 };
 use rust_mcp_sdk::{McpServer, RequestContext, RequiredClientCapability};
 use std::sync::Arc;
@@ -138,7 +138,7 @@ impl ServerHandler for ConformanceHandler {
             cache_scope: ListToolsResultCacheScope::Public,
             meta: None,
             next_cursor: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
         })
     }
@@ -154,30 +154,24 @@ impl ServerHandler for ConformanceHandler {
         }
         if params.name == "test_streaming_elicitation" {
             return Ok(ServerResult::InputRequiredResult(
-                rust_mcp_sdk::schema::InputRequiredResult {
-                    input_requests: Some(crate::mrtr_tools::elicit_input_requests(
+                rust_mcp_sdk::schema::InputRequiredResult::new().with_input_requests(
+                    crate::mrtr_tools::elicit_input_requests(
                         "confirm",
                         "Please confirm to continue",
                         "ok",
                         "boolean",
-                    )),
-                    meta: None,
-                    request_state: None,
-                    result_type: "input_required".to_string(),
-                },
+                    ),
+                ),
             ));
         }
         if params.name == "test_sampling" {
             return Ok(ServerResult::InputRequiredResult(
-                rust_mcp_sdk::schema::InputRequiredResult {
-                    input_requests: Some(crate::mrtr_tools::input_requests(vec![(
+                rust_mcp_sdk::schema::InputRequiredResult::new().with_input_requests(
+                    crate::mrtr_tools::input_requests(vec![(
                         "sampling",
                         crate::mrtr_tools::sampling_request("What is 2+2?", 100),
-                    )])),
-                    meta: None,
-                    request_state: None,
-                    result_type: "input_required".to_string(),
-                },
+                    )]),
+                ),
             ));
         }
         if params.name == "test_elicitation"
@@ -185,17 +179,14 @@ impl ServerHandler for ConformanceHandler {
             || params.name == "test_elicitation_enums"
         {
             return Ok(ServerResult::InputRequiredResult(
-                rust_mcp_sdk::schema::InputRequiredResult {
-                    input_requests: Some(crate::mrtr_tools::elicit_input_requests(
+                rust_mcp_sdk::schema::InputRequiredResult::new().with_input_requests(
+                    crate::mrtr_tools::elicit_input_requests(
                         "info",
                         "Please provide the requested information",
                         "username",
                         "string",
-                    )),
-                    meta: None,
-                    request_state: None,
-                    result_type: "input_required".to_string(),
-                },
+                    ),
+                ),
             ));
         }
         match self
@@ -277,7 +268,7 @@ impl ServerHandler for ConformanceHandler {
             cache_scope: ListResourcesResultCacheScope::Public,
             meta: None,
             next_cursor: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
         })
     }
@@ -293,7 +284,7 @@ impl ServerHandler for ConformanceHandler {
             cache_scope: ListResourceTemplatesResultCacheScope::Public,
             meta: None,
             next_cursor: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
         })
     }
@@ -341,7 +332,7 @@ impl ServerHandler for ConformanceHandler {
             cache_scope: ListPromptsResultCacheScope::Public,
             meta: None,
             next_cursor: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
         })
     }
@@ -396,15 +387,11 @@ impl ServerHandler for ConformanceHandler {
         if matches!(&params.ref_, CompleteRequestRef::PromptReference(pr) if pr.name == "test_prompt_with_arguments")
             && params.argument.name == "arg1"
         {
-            Ok(CompleteResult {
-                completion: CompleteResultCompletion {
-                    values: vec!["paris".into(), "park".into(), "party".into()],
-                    has_more: Some(false),
-                    total: Some(3),
-                },
-                meta: None,
-                result_type: "complete".to_string(),
-            })
+            Ok(CompleteResult::new(CompleteResultCompletion {
+                values: vec!["paris".into(), "park".into(), "party".into()],
+                has_more: Some(false),
+                total: Some(3),
+            }))
         } else {
             Err(RpcError::method_not_found().with_message(format!(
                 "No completion handler for '{}'",

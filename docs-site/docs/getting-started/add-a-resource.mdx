@@ -16,7 +16,7 @@ Like tools, a resource is declared as a struct; the `#[mcp_resource]` macro gene
 ```rust title="src/resources.rs"
 use rust_mcp_sdk::{
     macros::mcp_resource,
-    schema::{ReadResourceResult, ReadResourceResultCacheScope, TextResourceContents},
+    schema::{ReadResourceResult, ReadResourceResultCacheScope, ResultType, TextResourceContents},
 };
 
 #[mcp_resource(
@@ -42,7 +42,7 @@ impl GreetingResource {
             // v2 read results (SEP-2549): what kind of result, how long it
             // may be cached, and whether caching may cross users.
             cache_scope: ReadResourceResultCacheScope::Public,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 3_600_000,
             // highlight-end
             meta: None,
@@ -96,7 +96,7 @@ impl LocalizedGreetingResource {
             }
             .into()],
             cache_scope: ReadResourceResultCacheScope::Public,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 3_600_000,
             meta: None,
         })
@@ -116,7 +116,7 @@ Resources need three handler overrides and a capability declaration. Note that `
 use crate::resources::{GreetingResource, LocalizedGreetingResource};
 use rust_mcp_sdk::schema::{
     ListResourceTemplatesResult, ListResourceTemplatesResultCacheScope, ListResourcesResult,
-    ListResourcesResultCacheScope, ReadResourceRequestParams, ServerResult,
+    ListResourcesResultCacheScope, ReadResourceRequestParams, ResultType, ServerResult,
 };
 
 #[async_trait]
@@ -132,7 +132,7 @@ impl ServerHandler for HelloMcpHandler {
         Ok(ListResourcesResult {
             resources: vec![GreetingResource::resource()],
             cache_scope: ListResourcesResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             meta: None,
             next_cursor: None,
@@ -148,7 +148,7 @@ impl ServerHandler for HelloMcpHandler {
         Ok(ListResourceTemplatesResult {
             resource_templates: vec![LocalizedGreetingResource::resource_template()],
             cache_scope: ListResourceTemplatesResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             meta: None,
             next_cursor: None,

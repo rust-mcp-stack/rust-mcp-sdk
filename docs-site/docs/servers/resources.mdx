@@ -16,7 +16,7 @@ The `#[mcp_resource]` macro builds a static `Resource` definition and exposes `r
 ```rust
 use rust_mcp_sdk::macros::mcp_resource;
 use rust_mcp_sdk::schema::{
-    ReadResourceResult, ReadResourceResultCacheScope, RpcError, TextResourceContents,
+    ReadResourceResult, ReadResourceResultCacheScope, ResultType, RpcError, TextResourceContents,
 };
 
 #[mcp_resource(
@@ -39,7 +39,7 @@ impl PlainTextResource {
             }
             .into()],
             cache_scope: ReadResourceResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             meta: None,
         })

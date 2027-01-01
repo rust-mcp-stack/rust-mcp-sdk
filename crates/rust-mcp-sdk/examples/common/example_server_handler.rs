@@ -7,7 +7,7 @@ use rust_mcp_sdk::{
         schema_utils::CallToolError, CallToolRequestParams, CompleteRequestParams, CompleteResult,
         ListResourceTemplatesResult, ListResourceTemplatesResultCacheScope, ListResourcesResult,
         ListResourcesResultCacheScope, ListToolsResult, ListToolsResultCacheScope,
-        PaginatedRequestParams, ReadResourceRequestParams, RpcError, ServerResult,
+        PaginatedRequestParams, ReadResourceRequestParams, ResultType, RpcError, ServerResult,
     },
     McpServer, RequestContext,
 };
@@ -26,7 +26,7 @@ impl ServerHandler for ExampleServerHandler {
     ) -> std::result::Result<ListToolsResult, RpcError> {
         Ok(ListToolsResult {
             cache_scope: ListToolsResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             meta: None,
             next_cursor: None,
@@ -61,7 +61,7 @@ impl ServerHandler for ExampleServerHandler {
     ) -> std::result::Result<ListResourcesResult, RpcError> {
         Ok(ListResourcesResult {
             cache_scope: ListResourcesResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             meta: None,
             next_cursor: None,
@@ -77,7 +77,7 @@ impl ServerHandler for ExampleServerHandler {
     ) -> std::result::Result<ListResourceTemplatesResult, RpcError> {
         Ok(ListResourceTemplatesResult {
             cache_scope: ListResourceTemplatesResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             meta: None,
             next_cursor: None,
@@ -115,11 +115,9 @@ impl ServerHandler for ExampleServerHandler {
         _runtime: Arc<dyn McpServer>,
     ) -> std::result::Result<CompleteResult, RpcError> {
         if params.argument.name.eq("pokemon-id") {
-            Ok(CompleteResult {
-                completion: PokemonImageResource::completion(&params.argument.value),
-                result_type: "complete".to_string(),
-                meta: None,
-            })
+            Ok(CompleteResult::new(PokemonImageResource::completion(
+                &params.argument.value,
+            )))
         } else {
             Err(RpcError::method_not_found().with_message(format!(
                 "No handler is implemented for '{}'.",

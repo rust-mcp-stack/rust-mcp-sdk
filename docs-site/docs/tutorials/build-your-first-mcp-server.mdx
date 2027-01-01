@@ -136,8 +136,9 @@ use rust_mcp_sdk::{
         ListResourceTemplatesResult, ListResourceTemplatesResultCacheScope, ListResourcesResult,
         ListResourcesResultCacheScope, ListToolsResult, ListToolsResultCacheScope,
         PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResult,
-        ReadResourceResultCacheScope, RpcError, ServerCapabilities, ServerCapabilitiesPrompts,
-        ServerCapabilitiesResources, ServerCapabilitiesTools, ServerResult, TextResourceContents,
+        ReadResourceResultCacheScope, ResultType, RpcError, ServerCapabilities,
+        ServerCapabilitiesPrompts, ServerCapabilitiesResources, ServerCapabilitiesTools,
+        ServerResult, TextResourceContents,
     },
     tool_box, McpServer, RequestContext, ServerDetails, StdioTransport, ToMcpServerHandler,
     TransportOptions,
@@ -216,7 +217,7 @@ fn greeting_result(uri: &str, text: &str) -> ReadResourceResult {
         .into()],
         // SEP-2549: static, not user-specific -> public, reusable for an hour
         cache_scope: ReadResourceResultCacheScope::Public,
-        result_type: "complete".to_string(),
+        result_type: ResultType::COMPLETE.to_string(),
         ttl_ms: 3_600_000,
         meta: None,
     }
@@ -257,7 +258,7 @@ impl ServerHandler for HelloMcpHandler {
         Ok(ListToolsResult {
             tools: HelloTools::tools(),
             cache_scope: ListToolsResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             meta: None,
             next_cursor: None,
@@ -287,7 +288,7 @@ impl ServerHandler for HelloMcpHandler {
         Ok(ListResourcesResult {
             resources: vec![GreetingResource::resource()],
             cache_scope: ListResourcesResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             meta: None,
             next_cursor: None,
@@ -303,7 +304,7 @@ impl ServerHandler for HelloMcpHandler {
         Ok(ListResourceTemplatesResult {
             resource_templates: vec![LocalizedGreetingResource::resource_template()],
             cache_scope: ListResourceTemplatesResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             meta: None,
             next_cursor: None,
@@ -349,7 +350,7 @@ impl ServerHandler for HelloMcpHandler {
         Ok(ListPromptsResult {
             prompts: vec![FriendlyGreeting::prompt()],
             cache_scope: ListPromptsResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             meta: None,
             next_cursor: None,

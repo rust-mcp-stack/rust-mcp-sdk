@@ -9,8 +9,9 @@ use rust_mcp_sdk::{
         ListPromptsResultCacheScope, ListResourceTemplatesResult,
         ListResourceTemplatesResultCacheScope, ListResourcesResult, ListResourcesResultCacheScope,
         ListToolsResult, ListToolsResultCacheScope, PaginatedRequestParams,
-        ReadResourceRequestParams, RpcError, ServerCapabilities, ServerCapabilitiesPrompts,
-        ServerCapabilitiesResources, ServerCapabilitiesTools, ServerResult,
+        ReadResourceRequestParams, ResultType, RpcError, ServerCapabilities,
+        ServerCapabilitiesPrompts, ServerCapabilitiesResources, ServerCapabilitiesTools,
+        ServerResult,
     },
     McpServer, RequestContext, ServerDetails,
 };
@@ -36,7 +37,7 @@ impl ServerHandler for HelloHandler {
             cache_scope: ListToolsResultCacheScope::Private,
             meta: None,
             next_cursor: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             tools: vec![SayHelloTool::tool()],
         })
@@ -66,7 +67,7 @@ impl ServerHandler for HelloHandler {
         Ok(ListResourcesResult {
             resources: vec![GreetingResource::resource()],
             cache_scope: ListResourcesResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             meta: None,
             next_cursor: None,
@@ -82,7 +83,7 @@ impl ServerHandler for HelloHandler {
         Ok(ListResourceTemplatesResult {
             resource_templates: vec![LocalizedGreetingResource::resource_template()],
             cache_scope: ListResourceTemplatesResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             meta: None,
             next_cursor: None,
@@ -116,7 +117,7 @@ impl ServerHandler for HelloHandler {
         Ok(ListPromptsResult {
             prompts: vec![FriendlyGreeting::prompt()],
             cache_scope: ListPromptsResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             meta: None,
             next_cursor: None,
@@ -150,11 +151,9 @@ impl ServerHandler for HelloHandler {
                 if reference.uri.starts_with("hello://greeting")
         );
         if is_greeting_template && params.argument.name == "language" {
-            return Ok(CompleteResult {
-                completion: LocalizedGreetingResource::completion(&params.argument.value),
-                result_type: "complete".to_string(),
-                meta: None,
-            });
+            return Ok(CompleteResult::new(LocalizedGreetingResource::completion(
+                &params.argument.value,
+            )));
         }
         Err(RpcError::method_not_found().with_message(format!(
             "No completion handler for '{}'",

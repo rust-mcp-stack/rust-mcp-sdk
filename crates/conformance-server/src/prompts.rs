@@ -8,8 +8,8 @@
 
 use rust_mcp_sdk::macros::mcp_prompt;
 use rust_mcp_sdk::schema::{
-    ContentBlock, EmbeddedResourceResource, GetPromptResult, Prompt, PromptMessage, Role,
-    TextResourceContents,
+    ContentBlock, EmbeddedResourceResource, GetPromptResult, Prompt, PromptMessage, ResultType,
+    Role, TextResourceContents,
 };
 
 const IMAGE_BASE64: &str =
@@ -102,7 +102,7 @@ impl TestPromptWithEmbeddedResource {
                 )),
             ],
             meta: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             description: Some("A prompt with embedded resource for conformance testing.".into()),
         })
     }
@@ -130,7 +130,7 @@ impl TestPromptWithImage {
                 )),
             ],
             meta: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             description: Some("A prompt with image content for conformance testing.".into()),
         })
     }

@@ -781,6 +781,7 @@ mod tests {
     use crate::schema::{
         CancelledNotificationParams, Implementation, ListToolsResult, ListToolsResultCacheScope,
         LoggingLevel, LoggingMessageNotificationParams, PaginatedRequestParams, ProgressToken,
+        ResultType,
     };
     use serde_json::Value;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -827,7 +828,7 @@ mod tests {
                 cache_scope: ListToolsResultCacheScope::Private,
                 meta: None,
                 next_cursor: None,
-                result_type: "complete".to_string(),
+                result_type: ResultType::COMPLETE.to_string(),
                 tools: Vec::new(),
                 ttl_ms: 0,
             })
@@ -866,7 +867,7 @@ mod tests {
                 cache_scope: ListToolsResultCacheScope::Private,
                 meta: None,
                 next_cursor: None,
-                result_type: "complete".to_string(),
+                result_type: ResultType::COMPLETE.to_string(),
                 tools: Vec::new(),
                 ttl_ms: 0,
             })

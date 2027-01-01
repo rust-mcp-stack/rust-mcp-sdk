@@ -3,7 +3,7 @@ use rust_mcp_sdk::{
     macros::mcp_tool,
     schema::{
         schema_utils::CallToolError, AudioContent, CallToolResult, ContentBlock,
-        EmbeddedResourceResource, ImageContent, TextContent, TextResourceContents,
+        EmbeddedResourceResource, ImageContent, ResultType, TextContent, TextResourceContents,
     },
     tool_box,
 };
@@ -120,7 +120,7 @@ impl TestEmbeddedResource {
             is_error: None,
             meta: None,
             structured_content: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
         })
     }
 }
@@ -155,7 +155,7 @@ impl TestMultipleContentTypes {
             is_error: None,
             meta: None,
             structured_content: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
         })
     }
 }
@@ -182,7 +182,7 @@ impl TestErrorHandling {
             is_error: Some(true),
             meta: None,
             structured_content: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
         })
     }
 }

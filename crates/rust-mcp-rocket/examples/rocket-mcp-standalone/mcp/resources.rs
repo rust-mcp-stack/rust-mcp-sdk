@@ -5,7 +5,7 @@ use rust_mcp_sdk::{
     macros::{mcp_resource, mcp_resource_template},
     schema::{
         BlobResourceContents, Icon, ReadResourceResult, ReadResourceResultCacheScope, Resource,
-        ResourceTemplate, RpcError, TextResourceContents,
+        ResourceTemplate, ResultType, RpcError, TextResourceContents,
     },
 };
 
@@ -160,7 +160,7 @@ pub fn read_badge(uri: &str) -> ReadResourceResult {
         }
         .into()],
         cache_scope: ReadResourceResultCacheScope::Public,
-        result_type: "complete".to_string(),
+        result_type: ResultType::COMPLETE.to_string(),
         ttl_ms: BADGE_TTL_MS,
         meta: None,
     }
@@ -198,7 +198,7 @@ fn text_resource(
         }
         .into()],
         cache_scope,
-        result_type: "complete".to_string(),
+        result_type: ResultType::COMPLETE.to_string(),
         ttl_ms,
         meta: None,
     }

@@ -583,7 +583,7 @@ pub fn mcp_prompt(attributes: TokenStream, input: TokenStream) -> TokenStream {
                     description: #description,
                     messages,
                     meta: #meta,
-                    result_type: "complete".to_string(),
+                    result_type: #base_crate::ResultType::COMPLETE.to_string(),
                 }
             }
         }

@@ -69,7 +69,7 @@ impl ServerHandler for HelloHandler {
             meta: None,
             next_cursor: None,
             cache_scope: ListToolsResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
         })
     }

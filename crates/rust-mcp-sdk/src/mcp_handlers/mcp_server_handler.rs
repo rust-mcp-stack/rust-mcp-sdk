@@ -246,7 +246,7 @@ pub trait ServerHandler: MaybeSendSyncStatic {
             capabilities: details.capabilities.clone(),
             instructions: details.instructions.clone(),
             meta: details.meta.clone(),
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             cache_scope: DiscoverResultCacheScope::Private,
             ttl_ms: 0,
             supported_versions: crate::utils::supported_protocol_versions(),
@@ -274,7 +274,7 @@ pub trait ServerHandler: MaybeSendSyncStatic {
                 io_modelcontextprotocol_subscription_id: request_id,
                 extra: None,
             },
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
         })
     }
     // Notification Handlers

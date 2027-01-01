@@ -8,7 +8,7 @@ use rust_mcp_sdk::{
         schema_utils::CallToolError, CompleteResult, DiscoverResult, DiscoverResultCacheScope,
         ListResourceTemplatesResult, ListResourceTemplatesResultCacheScope, ListResourcesResult,
         ListResourcesResultCacheScope, ListToolsResult, ListToolsResultCacheScope,
-        NotificationFromClient, RequestFromClient, RpcError, ServerResult,
+        NotificationFromClient, RequestFromClient, ResultType, RpcError, ServerResult,
     },
     McpServer, RequestContext,
 };
@@ -33,7 +33,7 @@ impl ServerHandlerCore for ExampleServerHandlerCore {
                     capabilities: details.capabilities.clone(),
                     instructions: details.instructions.clone(),
                     meta: details.meta.clone(),
-                    result_type: "complete".to_string(),
+                    result_type: ResultType::COMPLETE.to_string(),
                     cache_scope: DiscoverResultCacheScope::Private,
                     ttl_ms: 0,
                     supported_versions: vec![
@@ -44,7 +44,7 @@ impl ServerHandlerCore for ExampleServerHandlerCore {
 
             RequestFromClient::ListToolsRequest(_params) => Ok(ListToolsResult {
                 cache_scope: ListToolsResultCacheScope::Private,
-                result_type: "complete".to_string(),
+                result_type: ResultType::COMPLETE.to_string(),
                 ttl_ms: 0,
                 meta: None,
                 next_cursor: None,
@@ -69,7 +69,7 @@ impl ServerHandlerCore for ExampleServerHandlerCore {
 
             RequestFromClient::ListResourcesRequest(_params) => Ok(ListResourcesResult {
                 cache_scope: ListResourcesResultCacheScope::Private,
-                result_type: "complete".to_string(),
+                result_type: ResultType::COMPLETE.to_string(),
                 ttl_ms: 0,
                 meta: None,
                 next_cursor: None,
@@ -80,7 +80,7 @@ impl ServerHandlerCore for ExampleServerHandlerCore {
             RequestFromClient::ListResourceTemplatesRequest(_params) => {
                 Ok(ListResourceTemplatesResult {
                     cache_scope: ListResourceTemplatesResultCacheScope::Private,
-                    result_type: "complete".to_string(),
+                    result_type: ResultType::COMPLETE.to_string(),
                     ttl_ms: 0,
                     meta: None,
                     next_cursor: None,
@@ -107,11 +107,9 @@ impl ServerHandlerCore for ExampleServerHandlerCore {
 
             RequestFromClient::CompleteRequest(params) => {
                 if params.argument.name.eq("pokemon-id") {
-                    Ok(CompleteResult {
-                        completion: PokemonImageResource::completion(&params.argument.value),
-                        result_type: "complete".to_string(),
-                        meta: None,
-                    }
+                    Ok(CompleteResult::new(PokemonImageResource::completion(
+                        &params.argument.value,
+                    ))
                     .into())
                 } else {
                     Err(RpcError::method_not_found().with_message(format!(

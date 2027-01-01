@@ -4,7 +4,7 @@ use rust_mcp_sdk::{
     macros::mcp_prompt,
     schema::{
         Annotations, ContentBlock, GetPromptResult, Icon, Prompt, PromptMessage, ResourceLink,
-        Role, TextContent,
+        ResultType, Role, TextContent,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -103,6 +103,6 @@ pub fn render(store: &NoteStore, args: &SummarizeNotesPrompt, icons: &[Icon]) ->
             },
         ],
         meta: None,
-        result_type: "complete".to_string(),
+        result_type: ResultType::COMPLETE.to_string(),
     }
 }

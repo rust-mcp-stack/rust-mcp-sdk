@@ -44,8 +44,8 @@ use rust_mcp_sdk::{
         ListResourcesResult, ListResourcesResultCacheScope, ListToolsResult,
         ListToolsResultCacheScope, PaginatedRequestParams, ReadResourceRequestParams,
         ReadResourceResult, ReadResourceResultCacheScope, ResourceUpdatedNotificationParams,
-        RpcError, ServerCapabilities, ServerCapabilitiesResources, ServerCapabilitiesTools,
-        ServerResult, TextResourceContents, Tool,
+        ResultType, RpcError, ServerCapabilities, ServerCapabilitiesResources,
+        ServerCapabilitiesTools, ServerResult, TextResourceContents, Tool,
     },
     McpServer, RequestContext, ServerDetails, StdioTransport, ToMcpServerHandler, TransportOptions,
 };
@@ -114,7 +114,7 @@ impl ServerHandler for KbHandler {
             tools: page,
             // Same list for every caller -> a shared cache may serve it:
             cache_scope: ListToolsResultCacheScope::Public,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 300_000, // 5 minutes
             meta: None,
             next_cursor,
@@ -130,7 +130,7 @@ impl ServerHandler for KbHandler {
         Ok(ListResourcesResult {
             resources: vec![StatusResource::resource()],
             cache_scope: ListResourcesResultCacheScope::Public,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 60_000,
             meta: None,
             next_cursor: None,
@@ -157,7 +157,7 @@ impl ServerHandler for KbHandler {
             }
             .into()],
             cache_scope: ReadResourceResultCacheScope::Public,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 30_000,
             meta: None,
         }

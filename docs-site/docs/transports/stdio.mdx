@@ -37,7 +37,7 @@ use rust_mcp_sdk::{
     mcp_server::{server_runtime, McpServerOptions, ServerHandler},
     schema::{
         schema_utils::CallToolError, CallToolRequestParams, CallToolResult, Implementation,
-        ListToolsResult, ListToolsResultCacheScope, PaginatedRequestParams, RpcError,
+        ListToolsResult, ListToolsResultCacheScope, PaginatedRequestParams, ResultType, RpcError,
         ServerCapabilities, ServerCapabilitiesTools, ServerResult,
     },
     McpServer, RequestContext, ServerDetails, StdioTransport, ToMcpServerHandler, TransportOptions,
@@ -61,7 +61,7 @@ impl ServerHandler for HelloHandler {
         Ok(ListToolsResult {
             tools: vec![SayHelloTool::tool()],
             cache_scope: ListToolsResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             meta: None,
             next_cursor: None,

@@ -742,7 +742,7 @@ mod tests {
     use super::*;
     use crate::schema::{
         Implementation, ListToolsResult, ListToolsResultCacheScope, PaginatedRequestParams,
-        ProgressToken, ResourceUpdatedNotificationParams, ServerCapabilities,
+        ProgressToken, ResourceUpdatedNotificationParams, ResultType, ServerCapabilities,
     };
     use crate::RequestContext;
     use http::{Method, Request};
@@ -789,7 +789,7 @@ mod tests {
                 cache_scope: ListToolsResultCacheScope::Private,
                 meta: None,
                 next_cursor: None,
-                result_type: "complete".to_string(),
+                result_type: ResultType::COMPLETE.to_string(),
                 tools: Vec::new(),
                 ttl_ms: 0,
             })
@@ -1043,7 +1043,7 @@ mod tests {
             cache_scope: ListToolsResultCacheScope::Private,
             meta: None,
             next_cursor: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             tools: Vec::new(),
             ttl_ms: 0,
         }

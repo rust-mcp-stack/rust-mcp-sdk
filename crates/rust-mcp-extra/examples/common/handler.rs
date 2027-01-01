@@ -4,7 +4,7 @@ use rust_mcp_sdk::{
     mcp_server::ServerHandler,
     schema::{
         schema_utils::CallToolError, CallToolRequestParams, ListToolsResult,
-        ListToolsResultCacheScope, PaginatedRequestParams, RpcError, ServerResult,
+        ListToolsResultCacheScope, PaginatedRequestParams, ResultType, RpcError, ServerResult,
     },
     McpServer, RequestContext,
 };
@@ -23,7 +23,7 @@ impl ServerHandler for McpServerHandler {
             cache_scope: ListToolsResultCacheScope::Public,
             meta: None,
             next_cursor: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
             tools: vec![ShowAuthInfo::tool()],
         })

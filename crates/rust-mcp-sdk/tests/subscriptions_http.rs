@@ -8,7 +8,8 @@ use rust_mcp_sdk::mcp_server::{ServerHandler, ToMcpServerHandler};
 use rust_mcp_sdk::schema::schema_utils::CallToolError;
 use rust_mcp_sdk::schema::{
     CallToolRequestParams, CallToolResult, ContentBlock, Implementation, ListResourcesResult,
-    ResourceUpdatedNotificationParams, RpcError, ServerCapabilities, ServerResult, TextContent,
+    ResourceUpdatedNotificationParams, ResultType, RpcError, ServerCapabilities, ServerResult,
+    TextContent,
 };
 use rust_mcp_sdk::{McpServer, ServerDetails};
 use serde_json::{json, Value};
@@ -43,7 +44,7 @@ impl ServerHandler for UpdateHandler {
             content: vec![content],
             is_error: None,
             meta: None,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             structured_content: None,
         }))
     }
@@ -59,7 +60,7 @@ impl ServerHandler for UpdateHandler {
             meta: None,
             next_cursor: None,
             cache_scope: rust_mcp_sdk::schema::ListResourcesResultCacheScope::Private,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 0,
         })
     }

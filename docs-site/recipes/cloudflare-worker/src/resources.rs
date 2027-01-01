@@ -1,8 +1,8 @@
 use rust_mcp_sdk::{
     macros::{mcp_resource, mcp_resource_template},
     schema::{
-        CompleteResultCompletion, ReadResourceResult, ReadResourceResultCacheScope, RpcError,
-        TextResourceContents,
+        CompleteResultCompletion, ReadResourceResult, ReadResourceResultCacheScope, ResultType,
+        RpcError, TextResourceContents,
     },
 };
 
@@ -28,7 +28,7 @@ impl GreetingResource {
             }
             .into()],
             cache_scope: ReadResourceResultCacheScope::Public,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 3_600_000,
             meta: None,
         })
@@ -83,7 +83,7 @@ impl LocalizedGreetingResource {
             }
             .into()],
             cache_scope: ReadResourceResultCacheScope::Public,
-            result_type: "complete".to_string(),
+            result_type: ResultType::COMPLETE.to_string(),
             ttl_ms: 3_600_000,
             meta: None,
         })
