@@ -1,43 +1,282 @@
 ---
 id: poem
-title: Poem Backend
-description: Standalone Poem MCP server and BYO mcp_route integration with rust-mcp-poem
+title: MCP Server with Poem
+description: Build a standalone MCP server or nest mcp_route into an existing Poem 3 app with rust-mcp-poem — quickstart, curl tests, BYO mounting, options, and feature flags.
 ---
 
-`rust-mcp-poem` provides a full-parity MCP adapter for Poem 3.x. Poem also has the native `poem-mcpserver`; `rust-mcp-poem` is for applications using `rust-mcp-sdk` and its shared auth, health-check, and operational features.
+`rust-mcp-poem` adds Model Context Protocol (MCP) support to **Poem 3** using the SDK's framework-agnostic `mcp_http` core. Poem also has the native `poem-mcpserver` crate; choose `rust-mcp-poem` when you want `rust-mcp-sdk`'s full handler ecosystem, OAuth provider support, DNS-rebinding protection, health checks, and shared operational features across transports.
 
-```toml
-rust-mcp-poem = "0.2"
+- **Crate:** [`rust-mcp-poem` on crates.io](https://crates.io/crates/rust-mcp-poem) · [docs.rs](https://docs.rs/rust-mcp-poem) · [source](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem)
+- **Try it from this repo:** `cargo run --example poem-mcp-hello-world -p rust-mcp-poem`
+
+## Add dependencies
+
+```toml title="Cargo.toml"
+[dependencies]
+rust-mcp-sdk = "2.4"
+rust-mcp-poem = "0.3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing-subscriber = "0.3"
 ```
 
-Standalone:
+## Quickstart: standalone server
+
+This complete server exposes a single `say_hello` tool over `POST /mcp` and a liveness probe at `GET /health` (matches `crates/rust-mcp-poem/examples/poem-mcp-hello-world.rs`):
+
+```rust title="src/main.rs"
+use async_trait::async_trait;
+use rust_mcp_poem::{McpMountOptions, PoemServerOptions, create_poem_server};
+use rust_mcp_sdk::{
+    McpServer, RequestContext, ServerDetails, macros, mcp_icon,
+    mcp_server::{ServerHandler, ToMcpServerHandler},
+    schema::*,
+};
+
+#[macros::mcp_tool(
+    name = "say_hello",
+    description = "Returns a \"Hello from Rust MCP SDK!\" message"
+)]
+#[derive(Debug, serde::Deserialize, serde::Serialize, macros::JsonSchema)]
+pub struct SayHelloTool {}
+
+#[derive(Default)]
+struct HelloHandler;
+
+#[async_trait]
+impl ServerHandler for HelloHandler {
+    async fn handle_list_tools_request(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: std::sync::Arc<dyn McpServer>,
+    ) -> std::result::Result<ListToolsResult, RpcError> {
+        Ok(ListToolsResult::new(vec![SayHelloTool::tool()]))
+    }
+
+    async fn handle_call_tool_request(
+        &self,
+        params: CallToolRequestParams,
+        _context: &RequestContext,
+        _runtime: std::sync::Arc<dyn McpServer>,
+    ) -> std::result::Result<ServerResult, CallToolError> {
+        if params.name == "say_hello" {
+            Ok(ServerResult::from(CallToolResult::text_content(vec![
+                "Hello from Rust MCP SDK (Poem)!".into(),
+            ])))
+        } else {
+            Err(CallToolError::unknown_tool(params.name))
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    tracing_subscriber::fmt::init();
+
+    let server_details = ServerDetails {
+        server_info: Implementation {
+            name: "Hello World MCP Server (Poem)".into(),
+            version: "0.1.0".into(),
+            title: Some("Hello World MCP (Poem)".into()),
+            description: Some("Minimal Poem MCP server by rust-mcp-sdk".into()),
+            icons: vec![mcp_icon!(
+                src = "https://raw.githubusercontent.com/rust-mcp-stack/rust-mcp-sdk/main/assets/rust-mcp-icon.png",
+                mime_type = "image/png",
+                sizes = ["128x128"],
+                theme = "dark"
+            )],
+            website_url: Some("https://github.com/rust-mcp-stack/rust-mcp-sdk".into()),
+        },
+        capabilities: ServerCapabilities {
+            tools: Some(ServerCapabilitiesTools { list_changed: None }),
+            ..Default::default()
+        },
+        meta: None,
+        instructions: Some(
+            "Minimal hello-world MCP server built with rust-mcp-sdk and Poem.".into(),
+        ),
+    };
+
+    let server = create_poem_server(
+        server_details,
+        HelloHandler.to_mcp_server_handler(),
+        PoemServerOptions {
+            host: "127.0.0.1".into(),
+            mount_options: McpMountOptions {
+                health_endpoint: Some("/health".into()),
+                ..Default::default()
+            },
+            sse_support: false,
+            ..Default::default()
+        },
+    );
+
+    server.run().await
+}
+```
+
+## Test it
+
+Stateless MCP `2026-07-28` requests send `Accept: application/json, text/event-stream`, `MCP-Protocol-Version`, `Mcp-Method` (plus `Mcp-Name` on `tools/call`), and protocol metadata under `params._meta`.
+
+```bash
+# 1. Health check
+curl -sS http://127.0.0.1:8080/health
+
+# 2. Server discovery
+curl -sS -X POST http://127.0.0.1:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: server/discover' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"server/discover",
+       "params":{"_meta":{
+         "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+         "io.modelcontextprotocol/clientCapabilities":{}}}}'
+
+# 3. Call the say_hello tool
+curl -sS -X POST http://127.0.0.1:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: tools/call' \
+  -H 'Mcp-Name: say_hello' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call",
+       "params":{"name":"say_hello","arguments":{},"_meta":{
+         "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+         "io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+Expected responses: `/health` returns `{"status":"ok",...}`, `server/discover` returns your server info and `"supportedVersions":["2026-07-28"]`, and `tools/call` returns `"Hello from Rust MCP SDK (Poem)!"` with `"resultType":"complete"`.
+
+You can also connect visually with [MCP Inspector](/docs/deployment/mcp-inspector) using transport **Streamable HTTP** and URL `http://127.0.0.1:8080/mcp`.
+
+## Mount into an existing Poem app (BYO)
+
+`mcp_route` (and `mcp_route_with_sse` for runtime control over legacy SSE routes) return a `poem::Route` that nests cleanly into your existing `Route` alongside application endpoints.
+
+Add `poem = "3"` to `Cargo.toml` for your host routes:
 
 ```rust
-use rust_mcp_poem::{create_poem_server, PoemServerOptions};
+use std::sync::Arc;
 
-let server = create_poem_server(server_details, handler, PoemServerOptions::default());
-server.run().await?;
+use poem::{Route, handler, listener::TcpListener};
+use rust_mcp_poem::{McpMountOptions, mcp_route_with_sse};
+use rust_mcp_sdk::{
+    ToMcpServerHandler,
+    mcp_http::{
+        DnsRebindingOptions, McpAppState, McpHttpHandler, Middleware, resolve_dns_middleware,
+    },
+};
+
+#[handler]
+fn ping() -> &'static str {
+    "pong"
+}
+
+async fn run(host: &str, port: u16) -> std::io::Result<()> {
+    let state = Arc::new(McpAppState::new(
+        server_details(),
+        HelloHandler.to_mcp_server_handler(),
+    ));
+
+    // Match the DNS-rebinding defaults of create_poem_server.
+    // Wildcard binds (0.0.0.0 / ::) need explicit allowed_hosts.
+    let mut dns_opts = DnsRebindingOptions::default();
+    let mut middlewares: Vec<Arc<dyn Middleware>> = Vec::new();
+    if let Some(dns) = resolve_dns_middleware(&mut dns_opts, host, port) {
+        middlewares.push(Arc::new(dns));
+    }
+
+    let handler = Arc::new(McpHttpHandler::without_auth(middlewares, None));
+    let mount = McpMountOptions {
+        health_endpoint: Some("/health".into()),
+        ..Default::default()
+    };
+
+    let mcp = mcp_route_with_sse(state.clone(), handler, &mount, false);
+    let route = Route::new().nest("/", mcp).at("/api/ping", ping);
+    let listener = TcpListener::bind(format!("{host}:{port}"));
+
+    poem::Server::new(listener)
+        .run_with_graceful_shutdown(
+            route,
+            async move {
+                let _ = tokio::signal::ctrl_c().await;
+                // Close open subscriptions/listen streams before shutting down.
+                state.shutdown_all_listen_streams().await;
+            },
+            None,
+        )
+        .await
+}
 ```
 
-BYO:
+If you want legacy `/sse` and `/messages` enabled, call `mcp_route(state, handler, &mount)` instead. For a complete app, see [`poem-mcp-byo`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem/examples/poem-mcp-byo).
 
-```rust
-let app = poem::Route::new()
-    .nest("/", rust_mcp_poem::mcp_route(state, http_handler, &mount_options));
-```
+## Configuration options
 
-Default features are `sse` and `auth`; enable `ssl` for Poem Rustls TLS. See the [rust-mcp-poem README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem).
+### `PoemServerOptions`
 
-The notes BYO example uses `mcp_route_with_sse(..., false)` to mount only the stateless `/mcp` and health endpoints alongside the host routes.
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `host` | `String` | `"127.0.0.1"` | Bind host. |
+| `port` | `u16` | `8080` | Bind port. |
+| `mount_options` | `McpMountOptions` | `Default` | Endpoint paths, health probe, and max body size (table below). |
+| `dns_rebinding` | `DnsRebindingOptions` | protection on | Auto-derives `allowed_hosts` from `host:port` for non-wildcard binds ([DNS rebinding](/docs/http-backends/dns-rebinding)). |
+| `sse_support` | `bool` | `true` | Enables legacy `/sse` and `/messages` routes ([Legacy SSE](/docs/transports/sse-legacy)). |
+| `auth` | `Option<Arc<dyn AuthProvider>>` | `None` | Bearer-token auth gate and `/.well-known/*` routes ([OAuth](/docs/auth/overview)). Available with `auth` or `server-auth`. |
+| `enable_ssl` | `bool` | `false` | Enable in-process Poem rustls TLS (compiled only with `feature = "ssl"`). |
+| `ssl_cert_path` | `Option<String>` | `None` | PEM certificate path (compiled only with `feature = "ssl"`). |
+| `ssl_key_path` | `Option<String>` | `None` | PEM private key path (compiled only with `feature = "ssl"`). |
 
-## Examples
+### `McpMountOptions`
 
-- `poem-mcp-hello-world` — minimal turnkey `say_hello` server (`cargo run --example poem-mcp-hello-world -p rust-mcp-poem`)
-- `poem-mcp-standalone` — notes server with tools, resources, resource subscriptions, prompts, and completions ([README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem/examples/poem-mcp-standalone))
-- `poem-mcp-byo` — notes server mounted beside `GET /api/notes` in an existing Poem app ([README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem/examples/poem-mcp-byo))
+Shared by `PoemServerOptions` and BYO `mcp_route` / `mcp_route_with_sse`:
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `streamable_http_endpoint` | `String` | `"/mcp"` | Path for `POST` Streamable HTTP requests. |
+| `sse_endpoint` | `String` | `"/sse"` | Legacy SSE stream path. |
+| `sse_messages_endpoint` | `String` | `"/messages"` | Legacy SSE messages path. |
+| `health_endpoint` | `Option<String>` | `None` | `Some("/health")` enables a `GET` liveness probe ([Health Checks](/docs/http-backends/health-checks)). |
+| `max_request_body_size` | `usize` | `4 MiB` | Larger request bodies receive `413 Payload Too Large`. |
+
+## Lifecycle and `PoemServer`
+
+- `server.run().await` binds and runs Poem until terminated.
+- `server.run_with_shutdown(signal).await` awaits your shutdown future, closes open `subscriptions/listen` streams, and shuts Poem down gracefully.
+- `server.state()` returns `Arc<McpAppState>`.
+- Because MCP `2026-07-28` is stateless, server-originated notifications are delivered over an open `subscriptions/listen` stream rather than a session store.
+
+## Feature flags
+
+| Feature | Default | What it enables |
+|---|---|---|
+| `default` | yes | `sse` + `auth` (pulls `reqwest`). |
+| `sse` | yes | Legacy `/sse` and `/messages` support via `rust-mcp-sdk/sse`. |
+| `auth` | yes | OAuth provider & metadata routes via `rust-mcp-sdk/auth`. |
+| `server-sse` | no | Lean server-only legacy SSE without `reqwest`. |
+| `server-auth` | no | Lean server-only auth without `reqwest`. |
+| `server-auth-remote` | no | Enables `server-auth` plus remote JWKS/introspection support. |
+| `ssl` | no | In-process Poem rustls TLS (`poem/rustls`). See [TLS](/docs/http-backends/tls). |
+
+## Examples and recipes
+
+| Resource | What it shows |
+|---|---|
+| `poem-mcp-hello-world` | Minimal turnkey server (`cargo run --example poem-mcp-hello-world -p rust-mcp-poem`) |
+| [`poem-mcp-standalone`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem/examples/poem-mcp-standalone) | Notes server with tools, resources, subscriptions, prompts, and completions |
+| [`poem-mcp-byo`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem/examples/poem-mcp-byo) | Notes server nested beside `GET /api/notes` in an existing Poem app |
+| [`http-poem` recipe](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-poem) | Standalone project starter ready to copy outside this repo |
 
 ## Related pages
 
 - [HTTP Backends Overview](/docs/http-backends/overview)
+- [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http)
 - [BYO Server](/docs/http-backends/byo-server)
-- [Examples Overview](/docs/examples/overview)
+- [TLS](/docs/http-backends/tls)
+- [MCP Inspector](/docs/deployment/mcp-inspector)

@@ -1,15 +1,20 @@
 ---
 id: actix
-title: Actix Backend
-description: The turnkey rust-mcp-actix server — create_actix_server, ActixServerOptions, ActixRuntime, and the ssl feature
+title: MCP Server with Actix Web
+description: Build a standalone MCP server or embed MCP endpoints into an existing Actix Web 4 app with rust-mcp-actix — quickstart, curl tests, BYO mounting, options, and feature flags.
 ---
 
-`rust-mcp-actix` is the turnkey backend built on **actix-web 4**. It mirrors the Axum crate one-to-one: the same `mcp_http` core does all protocol work, so `POST /mcp`, the request gates, DNS-rebinding protection, health checks, and shutdown behavior are identical. Only the host framework differs. Default bind: `127.0.0.1:8080`, protocol 2026-07-28.
+`rust-mcp-actix` adds Model Context Protocol (MCP) support to **Actix Web 4** using the SDK's framework-agnostic `mcp_http` core. Out of the box it binds `127.0.0.1:8080`, serves stateless **`POST /mcp`** for protocol **`2026-07-28`**, and wires DNS-rebinding protection, body-size limits, graceful shutdown, and optional health checks, OAuth, and TLS.
+
+- **Crate:** [`rust-mcp-actix` on crates.io](https://crates.io/crates/rust-mcp-actix) · [docs.rs](https://docs.rs/rust-mcp-actix) · [source](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-actix)
+- **Try it from this repo:** `cargo run --example actix-mcp-hello-world -p rust-mcp-actix`
+
+## Add dependencies
 
 ```toml title="Cargo.toml"
 [dependencies]
-rust-mcp-sdk = "2.0.0"
-rust-mcp-actix = "2.0.0"
+rust-mcp-sdk = "2.4"
+rust-mcp-actix = "2.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
@@ -17,18 +22,18 @@ serde_json = "1"
 tracing-subscriber = "0.3"
 ```
 
-## Minimal server
+## Quickstart: standalone server
 
-Derived from `crates/rust-mcp-actix/examples/actix-mcp-hello-world.rs` (schema types come from the SDK's re-export, `rust_mcp_sdk::schema`):
+This complete server exposes a single `say_hello` tool over `POST /mcp` and a liveness probe at `GET /health` (matches `crates/rust-mcp-actix/examples/actix-mcp-hello-world.rs`):
 
-```rust
+```rust title="src/main.rs"
 use async_trait::async_trait;
+use rust_mcp_actix::{ActixServerOptions, create_actix_server};
 use rust_mcp_sdk::{
     McpServer, RequestContext, ServerDetails, error::SdkResult, macros, mcp_icon,
     mcp_server::{ServerHandler, ToMcpServerHandler},
     schema::*,
 };
-use rust_mcp_actix::{ActixServerOptions, create_actix_server};
 
 #[macros::mcp_tool(
     name = "say_hello",
@@ -66,6 +71,7 @@ impl ServerHandler for HelloHandler {
         }
     }
 }
+
 #[tokio::main]
 async fn main() -> SdkResult<()> {
     tracing_subscriber::fmt::init();
@@ -109,35 +115,193 @@ async fn main() -> SdkResult<()> {
 }
 ```
 
-## ActixServerOptions
+## Test it
 
-`create_actix_server(server_details, handler, options)` takes the same three arguments as its axum twin, and `ActixServerOptions` has **the identical field set** to [`AxumServerOptions`](/docs/http-backends/axum#axumserveroptions) — `host`/`port`, the `custom_*` endpoint paths, `sse_support`, `transport_options`, `enable_json_response`, `ping_interval`, `session_id_generator`, `max_request_body_size`, `max_listen_streams`, `auth`, `dns_rebinding`, `health_endpoint`/`health_handler`, `message_observer`, and the three `enable_ssl`/`ssl_*` fields — with the same defaults. The tables on the Axum page apply verbatim here.
+Stateless MCP `2026-07-28` requests send `Accept: application/json, text/event-stream`, `MCP-Protocol-Version`, `Mcp-Method` (plus `Mcp-Name` on `tools/call`), and protocol metadata under `params._meta`.
 
-Differences worth knowing:
+```bash
+# 1. Health check
+curl -sS http://127.0.0.1:8080/health
 
-| | Axum | Actix |
+# 2. Server discovery
+curl -sS -X POST http://127.0.0.1:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: server/discover' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"server/discover",
+       "params":{"_meta":{
+         "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+         "io.modelcontextprotocol/clientCapabilities":{}}}}'
+
+# 3. Call the say_hello tool
+curl -sS -X POST http://127.0.0.1:8080/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: tools/call' \
+  -H 'Mcp-Name: say_hello' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call",
+       "params":{"name":"say_hello","arguments":{},"_meta":{
+         "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+         "io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+Expected responses: `/health` returns `{"status":"ok",...}`, `server/discover` returns your server info and `"supportedVersions":["2026-07-28"]`, and `tools/call` returns `"Hello from Rust MCP SDK (Actix Web)!"` with `"resultType":"complete"`.
+
+You can also connect visually with [MCP Inspector](/docs/deployment/mcp-inspector) using transport **Streamable HTTP** and URL `http://127.0.0.1:8080/mcp`.
+
+## Mount into an existing Actix Web app (BYO)
+
+Use `mcp_configure` inside `App::configure(...)` so your existing routes, middleware, body limits, and 404 `default_service` stay intact. Because Actix constructs each `App` once per worker thread, `http_handler` is wrapped in an `Arc<McpHttpHandler>` and `&McpMountOptions` is passed as the **last** argument.
+
+Add `actix-web = "4"` to `Cargo.toml` for the host app:
+
+```rust
+use std::sync::Arc;
+
+use actix_web::{App, HttpResponse, HttpServer, web};
+use rust_mcp_actix::{McpMountOptions, mcp_configure};
+use rust_mcp_sdk::{
+    ToMcpServerHandler,
+    mcp_http::{
+        DnsRebindingOptions, McpAppState, McpHttpHandler, Middleware, resolve_dns_middleware,
+    },
+};
+
+struct McpLayer {
+    state: Arc<McpAppState>,
+    http_handler: Arc<McpHttpHandler>,
+    mount_opts: McpMountOptions,
+}
+
+impl McpLayer {
+    fn new(host: &str, port: u16) -> Self {
+        let state = Arc::new(McpAppState::new(
+            server_details(),
+            HelloHandler.to_mcp_server_handler(),
+        ));
+
+        // Match the DNS-rebinding defaults of create_actix_server.
+        // Wildcard binds (0.0.0.0 / ::) need explicit allowed_hosts.
+        let mut dns_opts = DnsRebindingOptions::default();
+        let mut middlewares: Vec<Arc<dyn Middleware>> = Vec::new();
+        if let Some(dns) = resolve_dns_middleware(&mut dns_opts, host, port) {
+            middlewares.push(Arc::new(dns));
+        }
+
+        Self {
+            state,
+            http_handler: Arc::new(McpHttpHandler::without_auth(middlewares, None)),
+            mount_opts: McpMountOptions {
+                health_endpoint: Some("/health".into()),
+                ..Default::default()
+            },
+        }
+    }
+}
+
+async fn run(host: &str, port: u16) -> std::io::Result<()> {
+    let mcp = Arc::new(McpLayer::new(host, port));
+    let state = mcp.state.clone();
+
+    let server = HttpServer::new(move || {
+        let mcp = mcp.clone();
+        App::new()
+            .configure(move |cfg| {
+                mcp_configure(
+                    cfg,
+                    mcp.state.clone(),
+                    mcp.http_handler.clone(),
+                    &mcp.mount_opts,
+                );
+                cfg.route("/api/ping", web::get().to(|| async { "pong" }));
+            })
+            .default_service(web::route().to(|| async { HttpResponse::NotFound().body("not found") }))
+    })
+    .bind((host, port))?
+    .run();
+
+    let handle = server.handle();
+    let shutdown_task = tokio::spawn(async move {
+        let _ = tokio::signal::ctrl_c().await;
+        // Close open subscriptions/listen streams before stopping Actix.
+        state.shutdown_all_listen_streams().await;
+        handle.stop(true).await;
+    });
+
+    let result = server.await;
+    let _ = shutdown_task.await;
+    result
+}
+```
+
+Use `mcp_scope(state, http_handler, &mount_opts)` instead only when you want a self-contained `web::scope("")` with the SDK's default 404 handler. For a full working app, see the [Actix BYO guide](/docs/examples/byo-server/actix) and [`actix-mcp-byo`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-actix/examples/actix-mcp-byo).
+
+## Configuration options (`ActixServerOptions`)
+
+`create_actix_server(server_details, handler, options)` accepts `ActixServerOptions`:
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `host` | `String` | `"127.0.0.1"` | Bind host (`http://` / `https://` prefixes are stripped). |
+| `port` | `u16` | `8080` | Bind port. |
+| `custom_streamable_http_endpoint` | `Option<String>` | `None` → `"/mcp"` | Path for `POST` Streamable HTTP requests. |
+| `sse_support` | `bool` | `true` | Enables legacy `/sse` and `/messages` routes ([Legacy SSE](/docs/transports/sse-legacy)). |
+| `custom_sse_endpoint` | `Option<String>` | `None` → `"/sse"` | Custom legacy SSE stream path. |
+| `custom_messages_endpoint` | `Option<String>` | `None` → `"/messages"` | Custom legacy SSE messages path. |
+| `transport_options` | `Arc<TransportOptions>` | defaults | Request `timeout`, `max_line_length`, and `channel_capacity`. |
+| `enable_json_response` | `Option<bool>` | `None` → `false` | Return single-shot JSON instead of an SSE response stream. |
+| `ping_interval` | `Duration` | `12s` | Keep-alive pacing on open response streams (not a JSON-RPC `ping` request). |
+| `session_id_generator` | `Option<Arc<dyn IdGenerator<SessionId>>>` | `None` → `UuidGenerator` | Names internal per-stream runtimes and legacy SSE handshakes. Stateless MCP has no `Mcp-Session-Id`. |
+| `max_request_body_size` | `Option<usize>` | `None` → `4 MiB` | Larger request bodies receive `413 Payload Too Large`. |
+| `max_listen_streams` | `usize` | `1024` | Max concurrent `subscriptions/listen` streams; excess requests receive `429 Too Many Requests`. |
+| `auth` | `Option<Arc<dyn AuthProvider>>` | `None` | Bearer-token auth gate and `/.well-known/*` routes ([OAuth](/docs/auth/overview)). Available with `auth` or `server-auth`. |
+| `dns_rebinding` | `DnsRebindingOptions` | protection on | Auto-derives `allowed_hosts` from `host:port` for non-wildcard binds ([DNS rebinding](/docs/http-backends/dns-rebinding)). |
+| `health_endpoint` | `Option<String>` | `None` | `Some("/health")` enables a `GET` liveness probe ([Health Checks](/docs/http-backends/health-checks)). |
+| `health_handler` | `Option<Arc<dyn HealthHandler>>` | `None` | Custom response payload for `health_endpoint`. |
+| `message_observer` | `Option<Arc<dyn McpObserver<…>>>` | `None` | Telemetry hook for incoming/outgoing messages. |
+| `enable_ssl` | `bool` | `false` | Enable in-process rustls TLS (requires the `ssl` feature — see warning below). |
+| `ssl_cert_path` | `Option<String>` | `None` | PEM certificate path (required when `enable_ssl` is `true`). |
+| `ssl_key_path` | `Option<String>` | `None` | PEM private key path (required when `enable_ssl` is `true`). |
+
+## Lifecycle and `ActixRuntime`
+
+- `server.start().await` consumes the server and blocks until shutdown.
+- `server.start_runtime().await` returns an `ActixRuntime` with `await_server()`, `graceful_shutdown(timeout)`, and the framework-neutral [`McpHttpServer`](https://docs.rs/rust-mcp-sdk/latest/rust_mcp_sdk/trait.McpHttpServer.html) trait.
+- Graceful shutdown always closes open `subscriptions/listen` streams first and then calls `server_handle.stop(true).await` so Actix drains without hanging on open SSE bodies.
+- Because MCP `2026-07-28` is stateless, `sessions()` always returns an empty `Vec` and `runtime_by_session()` always errors. Server-originated notifications are delivered over an open `subscriptions/listen` stream.
+
+## Feature flags
+
+| Feature | Default | What it enables |
 |---|---|---|
-| BYO mount | `mcp_routes` / `mcp_routes_without_fallback` | `mcp_scope` / `mcp_configure` — handler as `Arc`, **different argument order** |
-| TLS features | `ssl`, `tls-no-provider` | `ssl` only |
-| Runtime handle | `AxumRuntime` | `ActixRuntime` (same `await_server` / `graceful_shutdown` shape) |
+| `default` | yes | `sse` + `auth` (backward-compatible 2.x umbrella; pulls `reqwest`). |
+| `sse` | yes | Legacy `/sse` and `/messages` support via `rust-mcp-sdk/sse`. |
+| `auth` | yes | OAuth provider & metadata routes via `rust-mcp-sdk/auth`. |
+| `server-sse` | no | Lean server-only legacy SSE without `reqwest`. |
+| `server-auth` | no | Lean server-only auth without `reqwest`. |
+| `server-auth-remote` | no | Enables `server-auth` plus remote JWKS/introspection support. |
+| `ssl` | no | In-process rustls TLS via `actix-web/rustls-0_23` (installs `aws_lc_rs`). |
 
-The actix mount takes the handler wrapped in an `Arc` because actix-web builds its `Scope` per worker and needs shared ownership across workers; the axum router instead consumes the handler once at construction. On TLS, actix has only the single `ssl` feature and — unlike axum, which panics when `enable_ssl` is set without the feature — actix silently falls back to plain HTTP, so double-check your build flags. See [TLS](/docs/http-backends/tls) for details.
+:::warning `enable_ssl` silently falls back to HTTP without the `ssl` feature
+Unlike Axum (which panics), `rust-mcp-actix` binds plain HTTP when `enable_ssl: true` is set without compiling with `features = ["ssl"]`. Always verify your `Cargo.toml` feature flags before relying on in-process TLS. See [TLS](/docs/http-backends/tls) for details.
+:::
 
-## Lifecycle and ActixRuntime
+## Examples and recipes
 
-`start()` blocks until shutdown; `start_runtime()` hands back an `ActixRuntime` that also implements `McpHttpServer`. As in v2 generally, `sessions()` is empty and `runtime_by_session()` always fails — no long-lived sessions exist, so the default `notify_*` methods cannot deliver; server-originated events belong on an open `subscriptions/listen` stream. Graceful shutdown stops listen streams first, then the actix server.
-
-## Examples
-
-- `actix-mcp-hello-world` — minimal server above (`cargo run --example actix-mcp-hello-world -p rust-mcp-actix`)
-- `actix-mcp-standalone` — notes server with tools, resources, resource subscriptions, prompts, and completions ([README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-actix/examples/actix-mcp-standalone))
-- `actix-mcp-byo` — notes server mounted into an existing Actix-web app ([BYO guide](/docs/examples/byo-server/actix), [README](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-actix/examples/actix-mcp-byo))
+| Resource | What it shows |
+|---|---|
+| `actix-mcp-hello-world` | Minimal turnkey server (`cargo run --example actix-mcp-hello-world -p rust-mcp-actix`) |
+| [`actix-mcp-standalone`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-actix/examples/actix-mcp-standalone) | Notes server with tools, resources, subscriptions, prompts, and completions |
+| [`actix-mcp-byo`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-actix/examples/actix-mcp-byo) | Notes server mounted into an existing Actix Web app ([BYO guide](/docs/examples/byo-server/actix)) |
+| [`http-actix` recipe](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-actix) | Standalone project starter ready to copy outside this repo |
 
 ## Related pages
 
 - [HTTP Backends Overview](/docs/http-backends/overview)
-- [Axum Backend](/docs/http-backends/axum)
+- [Deploy Your Server over HTTP](/docs/tutorials/deploy-your-server-over-http)
 - [BYO Server](/docs/http-backends/byo-server)
 - [HTTP Mounting and Status Codes](/docs/http-backends/http-mounting)
-- [Examples Overview](/docs/examples/overview)
 - [TLS](/docs/http-backends/tls)
+- [MCP Inspector](/docs/deployment/mcp-inspector)
