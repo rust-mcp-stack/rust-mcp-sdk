@@ -216,6 +216,60 @@ A deployed Worker is reachable on the public internet. The adapter does not prov
 - **Keep credentials in bindings.** Declare non-secret configuration with `bindings.text(...)` and secrets with `bindings.secret()` in `cloudflare.config.ts`; never commit secret values or put secrets in text bindings.
 - **Enforce authorization and limits.** The auth hook only establishes identity and scopes. Check ownership/scopes in tools and resources, and add rate limiting or abuse controls at Cloudflare or in your app. `subscriptions/listen` and the JWKS cache are isolate-local; `tasks-*` (SEP-2663) is not implemented.
 
+### Rate limiting and abuse protection
+
+`rust-mcp-cloudflare` does not include built-in rate limiting. For public Workers (including `*.workers.dev`, where zone-level WAF rules do not apply directly), enforce limits with a **Cloudflare Workers Rate Limiting binding** in `src/worker.js` so abusive traffic is rejected before WASM initializes or runs:
+
+```ts title="cloudflare.config.ts (rate limit binding)"
+MCP_RATE_LIMITER: bindings.rateLimit({
+  namespace: "1001", // unique ID per account
+  simple: {
+    limit: 30,  // requests allowed per window
+    period: 60, // must be 10 or 60 seconds
+  },
+}),
+```
+
+```js title="src/worker.js"
+import { fetch as wasmFetch, initSync } from "../pkg/my_mcp_worker.js";
+import wasmModule from "../pkg/my_mcp_worker_bg.wasm";
+
+let initialized = false;
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (url.pathname === "/mcp" && env.MCP_RATE_LIMITER) {
+      const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+      const { success } = await env.MCP_RATE_LIMITER.limit({ key: ip });
+      if (!success) {
+        return new Response(
+          JSON.stringify({ error: "Rate limit exceeded. Try again later." }),
+          {
+            status: 429,
+            headers: {
+              "Content-Type": "application/json",
+              "Retry-After": "60",
+            },
+          },
+        );
+      }
+    }
+    if (!initialized) {
+      initSync({ module: wasmModule });
+      initialized = true;
+    }
+    return wasmFetch(request, env, ctx);
+  },
+};
+```
+
+Check your installed `cf` version's TypeScript types for `bindings.rateLimit(...)` field names. Keep these trade-offs in mind:
+
+- **Approximate per-PoP limits:** Cloudflare's native binding counts independently per edge location. Use a **Durable Object** (or external store) if you need strict global quotas per user or API key.
+- **Tighten Worker config defaults:** Set `max_request_body_size` below the `2 MiB` default (the starter uses `32 * 1024`) to reject oversized payloads early with `413`, and set `enable_subscriptions: false` when you do not advertise subscriptions so clients cannot hold open isolate-local keep-alive streams.
+- **Custom domain + WAF:** For managed WAF rules, bot filtering, and dashboard rate limits, serve the Worker on a custom domain in a Cloudflare zone (and disable the `*.workers.dev` route so it cannot be bypassed). Set a Worker CPU time limit (`limits.cpu_ms`) as a backstop.
+
 ### CORS and DNS checks
 
 `CorsConfig::allow_origins` accepts an exact origin list or `Any`. For `OPTIONS` preflight, a list policy returns `400` when `Origin` is missing, `403` for a disallowed origin, `405` for a disallowed `Access-Control-Request-Method`, and `400` for a requested header not covered by `allow_headers` (entries ending in `*`, such as `mcp-param-*`, match by prefix; allowed requested headers are echoed in `Access-Control-Allow-Headers`). List responses include `Vary: Origin`. Normal responses echo an allowed `Origin` and omit `Access-Control-Allow-Origin` for disallowed or missing origins; `Any` sends `*` when an `Origin` is present.

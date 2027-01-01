@@ -38,6 +38,10 @@ fn worker(env: &Env) -> &'static McpWorker {
             Arc::new(server_details()),
             McpWorkerConfig {
                 health_path: Some("/health".to_string()),
+                // Tighten body limit for small starter payloads (crate default is 2 MiB).
+                max_request_body_size: 32 * 1024,
+                // Starter advertises no subscriptions or list_changed notifications.
+                enable_subscriptions: false,
                 cors: Some(CorsConfig {
                     allow_origins: CorsOrigins::List(allowed_origins.clone()),
                     ..CorsConfig::default()
