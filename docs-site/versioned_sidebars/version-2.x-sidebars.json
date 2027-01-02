@@ -41,7 +41,9 @@
           "label": "Cloudflare Workers",
           "collapsible": true,
           "collapsed": false,
-          "items": ["tutorials/deploy-mcp-server-on-cloudflare-workers"]
+          "items": [
+            "tutorials/deploy-mcp-server-on-cloudflare-workers"
+          ]
         }
       ]
     },
