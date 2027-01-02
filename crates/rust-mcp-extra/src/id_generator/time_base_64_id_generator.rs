@@ -38,9 +38,7 @@ impl TimeBase64Generator {
     /// Returns current timestamp in milliseconds since UNIX epoch.
     fn current_millis() -> u64 {
         let now = SystemTime::now();
-        let duration = now
-            .duration_since(UNIX_EPOCH)
-            .expect("invalid system time!");
+        let duration = now.duration_since(UNIX_EPOCH).unwrap_or_default();
         duration.as_millis() as u64
     }
 }

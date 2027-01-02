@@ -74,7 +74,7 @@ pub(crate) fn from_actix_request<'a>(
         .uri()
         .to_string()
         .parse()
-        .unwrap_or_else(|_| "/".parse().unwrap());
+        .unwrap_or_else(|_| http::Uri::from_static("/"));
 
     let mut headers = http::HeaderMap::new();
     for (name, value) in req.headers().iter() {

@@ -242,7 +242,9 @@ impl GenericOauthTokenVerifier {
             });
         }
 
-        let json: Value = response.json().await.unwrap();
+        let json: Value = response.json().await.map_err(|err| {
+            AuthenticationError::ParsingError(format!("Failed to parse userinfo response: {err}"))
+        })?;
 
         let extra = match json {
             Value::Object(map) => Some(map),

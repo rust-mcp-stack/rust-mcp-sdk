@@ -121,8 +121,7 @@ impl ScalekitAuthProvider {
             options.mcp_server_url.clone(),
             required_scopes.clone(),
         )
-        .await
-        .unwrap();
+        .await?;
 
         if let Some(resource_name) = options.resource_name.as_ref() {
             builder = builder.resource_name(resource_name)

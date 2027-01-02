@@ -571,19 +571,26 @@ impl AxumServer {
 
 // Shutdown signal handler
 async fn shutdown_signal(handle: Handle<SocketAddr>, state: Arc<McpAppState>) {
-    // Wait for a Ctrl+C or SIGTERM signal
+    // Wait for a Ctrl+C or SIGTERM signal. If registering a handler fails,
+    // log it and keep waiting on the other signal rather than panicking.
     let ctrl_c = async {
-        signal::ctrl_c()
-            .await
-            .expect("Failed to install Ctrl+C handler");
+        if let Err(error) = signal::ctrl_c().await {
+            tracing::error!("Failed to install Ctrl+C handler: {error}");
+            std::future::pending::<()>().await;
+        }
     };
 
     #[cfg(unix)]
     let terminate = async {
-        signal::unix::signal(signal::unix::SignalKind::terminate())
-            .expect("Failed to install signal handler")
-            .recv()
-            .await;
+        match signal::unix::signal(signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(error) => {
+                tracing::error!("Failed to install SIGTERM handler: {error}");
+                std::future::pending::<()>().await;
+            }
+        }
     };
 
     #[cfg(not(unix))]

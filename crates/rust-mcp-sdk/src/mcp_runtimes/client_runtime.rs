@@ -948,15 +948,11 @@ impl ClientRuntime {
         timeout: Option<Duration>,
     ) -> SdkResult<Option<ServerMessages>> {
         use futures::stream::{AbortHandle, Abortable};
-        use rust_mcp_schema::schema_utils::McpMessage;
 
         use crate::IdGenerator;
         let stream_id: StreamId = self.stream_id_gen.generate();
 
-        let has_request = match &messages {
-            ClientMessages::Single(client_message) => client_message.is_request(),
-            ClientMessages::Batch(_) => unreachable!(),
-        };
+        let has_request = messages.includes_request();
 
         let transport: Arc<
             dyn TransportDispatcher<

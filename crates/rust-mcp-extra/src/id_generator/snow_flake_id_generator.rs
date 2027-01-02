@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 static SHORTER_EPOCH: Lazy<u64> = Lazy::new(|| {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .expect("invalid system time!")
+        .unwrap_or_default()
         .as_millis() as u64
 });
 
@@ -57,7 +57,7 @@ impl SnowflakeIdGenerator {
     fn current_timestamp(&self) -> u64 {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .expect("invalid system time!")
+            .unwrap_or_default()
             .as_millis() as u64;
 
         now.saturating_sub(*SHORTER_EPOCH)

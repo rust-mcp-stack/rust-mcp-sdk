@@ -49,10 +49,11 @@ pub async fn handle_streamable_http_post(
     let payload = match std::str::from_utf8(&payload) {
         Ok(payload) => payload,
         Err(_) => {
-            return Ok(axum::response::Response::builder()
-                .status(StatusCode::BAD_REQUEST)
-                .body(axum::body::Body::from("Request body must be valid UTF-8"))
-                .expect("static 400 response is always valid"));
+            let mut response = axum::response::Response::new(axum::body::Body::from(
+                "Request body must be valid UTF-8",
+            ));
+            *response.status_mut() = StatusCode::BAD_REQUEST;
+            return Ok(response);
         }
     };
 

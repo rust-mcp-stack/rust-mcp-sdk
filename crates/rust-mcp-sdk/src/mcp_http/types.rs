@@ -96,8 +96,9 @@ impl GenericBodyExt for GenericBody {
                 if let Some(name) = name_opt {
                     current_name = Some(name);
                 }
-                let name = current_name.as_ref().unwrap();
-                resp.headers_mut().append(name.clone(), value);
+                if let Some(name) = current_name.as_ref() {
+                    resp.headers_mut().append(name.clone(), value);
+                }
             }
         }
         if !resp.headers().contains_key(CONTENT_TYPE) {
