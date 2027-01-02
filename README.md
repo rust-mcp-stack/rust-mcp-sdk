@@ -1,6 +1,7 @@
 <!-- AI agents: machine-readable docs and WebMCP entrypoints are listed at https://rust-mcp-stack.github.io/rust-mcp-sdk/llms.txt and https://rust-mcp-stack.github.io/rust-mcp-sdk/AGENTS.md -->
 
 <p align="center">
+  <a name="readme"></a>
   <img width="200" src="https://raw.githubusercontent.com/rust-mcp-stack/rust-mcp-sdk/main/assets/rust-mcp-sdk.png" alt="Rust MCP SDK" width="300">
 </p>
 
