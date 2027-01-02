@@ -49,7 +49,7 @@ npm run dev
 curl http://localhost:5173/health
 ```
 
-## 2. Inspect the starter
+## 2. Explore the starter
 
 The starter keeps Cloudflare concerns separate from the MCP surface:
 
@@ -64,7 +64,48 @@ The starter keeps Cloudflare concerns separate from the MCP surface:
 
 In local dev the bindings allow only `localhost` and `127.0.0.1`. Production uses empty allowlists by default, which skips DNS Host/Origin validation while keeping CORS closed. Set explicit production values before exposing real traffic.
 
-## 3. Call the tool
+<a id="try-it-in-mcp-inspector"></a>
+
+## 3. Try it in MCP Inspector
+
+The official [MCP Inspector](/docs/deployment/mcp-inspector) is the easiest way to exercise the Worker interactively.
+
+Against your local dev server:
+
+```bash
+npx @modelcontextprotocol/inspector@latest \
+  --transport streamable-http \
+  --server-url http://localhost:5173/mcp \
+  --protocol-era auto
+```
+
+The starter is also deployed as a live demo at the MCP endpoint `https://cloudflare.rustmcpstack.workers.dev/mcp`. To inspect the deployed example instead:
+
+```bash
+npx @modelcontextprotocol/inspector@latest \
+  --transport streamable-http \
+  --server-url https://cloudflare.rustmcpstack.workers.dev/mcp \
+  --protocol-era auto
+```
+
+After you deploy in step 6, use your own Worker URL in place of the demo URL.
+
+Then try:
+
+1. **Tools → `say_hello`** with `{ "name": "Chandler" }`
+2. **Resources → `hello://greeting`** and the `hello://greeting/{language}` template, e.g. `hello://greeting/fr` (typing `f` in the language field suggests `fr`)
+3. **Prompts → `friendly-greeting`** with `{ "name": "Chandler" }`
+
+<video controls autoPlay loop muted playsInline width="100%" style={{ borderRadius: '12px' }}>
+  <source src={useBaseUrl('/img/examples/rust-mcp-cloudflare.mp4')} type="video/mp4" />
+  Your browser does not support embedded video.
+</video>
+
+*Demo: calling the tool, reading the resource, and rendering the prompt in MCP Inspector.*
+
+## 4. Call the tool with curl
+
+To see what MCP Inspector sends on the wire — and to script smoke tests later — the same methods are plain HTTP `POST` requests.
 
 Stateless MCP requests carry the protocol version header, the `Mcp-Method` mirror, and the protocol metadata in the body. `Mcp-Name` must match the tool name for `tools/call`.
 
@@ -96,7 +137,7 @@ curl -sS -X POST http://localhost:5173/mcp \
          "io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
-The result contains `Hello, Chandler!`. Depending on your `Accept` header the response is JSON or an SSE stream. For interactive tool calls and stream notifications, use an MCP client or [MCP Inspector](/docs/deployment/mcp-inspector) against `http://localhost:5173/mcp`.
+The result contains `Hello, Chandler!`. Depending on your `Accept` header the response is JSON or an SSE stream.
 
 The starter also exposes one static resource and one prompt. `Mcp-Name` matches the resource URI or prompt name:
 
@@ -128,44 +169,7 @@ curl -sS -X POST http://localhost:5173/mcp \
 
 When you add more tools, replace the manual one-tool dispatch in `src/handler.rs` with [`tool_box!`](/docs/macros/tool-box) so `tools/list` and argument decoding stay concise.
 
-## Try it in MCP Inspector
-
-The official [MCP Inspector](/docs/deployment/mcp-inspector) is the easiest way to exercise the Worker interactively.
-
-Against your local dev server:
-
-```bash
-npx @modelcontextprotocol/inspector@latest \
-  --transport streamable-http \
-  --server-url http://localhost:5173/mcp \
-  --protocol-era auto
-```
-
-The starter is also deployed as a live demo at the MCP endpoint `https://cloudflare.rustmcpstack.workers.dev/mcp`. To inspect the deployed example instead:
-
-```bash
-npx @modelcontextprotocol/inspector@latest \
-  --transport streamable-http \
-  --server-url https://cloudflare.rustmcpstack.workers.dev/mcp \
-  --protocol-era auto
-```
-
-After you deploy your own Worker, use your own Worker URL in place of the demo URL.
-
-Then try:
-
-1. **Tools → `say_hello`** with `{ "name": "Chandler" }`
-2. **Resources → `hello://greeting`** and the `hello://greeting/{language}` template, e.g. `hello://greeting/fr` (typing `f` in the language field suggests `fr`)
-3. **Prompts → `friendly-greeting`** with `{ "name": "Chandler" }`
-
-<video controls autoPlay loop muted playsInline width="100%" style={{ borderRadius: '12px' }}>
-  <source src={useBaseUrl('/img/examples/rust-mcp-cloudflare.mp4')} type="video/mp4" />
-  Your browser does not support embedded video.
-</video>
-
-*Demo: calling the tool, reading the resource, and rendering the prompt in MCP Inspector.*
-
-## 4. Harden before deploying
+## 5. Harden before deploying
 
 The starter is deliberately unauthenticated and local-only. Before deploying a public Worker:
 
@@ -178,7 +182,7 @@ The starter is deliberately unauthenticated and local-only. Before deploying a p
 
 For the complete security checklist and JWT/JWKS example, see [Cloudflare Workers](/docs/http-backends/cloudflare-workers#production-security).
 
-## 5. Build, deploy, and verify
+## 6. Build, deploy, and verify
 
 ```sh
 npx cf auth login
@@ -191,7 +195,7 @@ npm run deploy
 curl https://<worker>.<your-subdomain>.workers.dev/health
 ```
 
-Repeat the discovery and `say_hello` smoke tests against the live `/mcp` URL. If you configured explicit production allowlists in step 4, also verify that a request with a disallowed `Host` or `Origin` is rejected.
+Repeat the discovery and `say_hello` smoke tests against the live `/mcp` URL. If you configured explicit production allowlists in step 5, also verify that a request with a disallowed `Host` or `Origin` is rejected.
 
 ## Next steps
 
