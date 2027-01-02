@@ -72,7 +72,8 @@ pub struct ActixServerOptions {
     /// `allowed_origins` are configured, `allowed_hosts` is auto-derived from
     /// `host:port` unless the bind address is a wildcard.
     pub dns_rebinding: DnsRebindingOptions,
-    /// Enable TLS/SSL (requires `ssl` feature, default: false)
+    /// Enable TLS/SSL (requires the `ssl` feature; enabling it without that
+    /// feature fails validation).
     pub enable_ssl: bool,
     /// Path to TLS certificate PEM file
     pub ssl_cert_path: Option<String>,
@@ -85,10 +86,15 @@ pub struct ActixServerOptions {
 }
 
 impl ActixServerOptions {
-    /// Validates the server configuration.
+    /// Validates the server configuration, including the `ssl` feature
+    /// requirement when `enable_ssl` is set.
     pub fn validate(&self) -> Result<(), String> {
         if self.host.is_empty() {
             return Err("host must not be empty".into());
+        }
+        #[cfg(not(feature = "ssl"))]
+        if self.enable_ssl {
+            return Err("'enable_ssl' requires the 'ssl' feature; enable it in Cargo.toml".into());
         }
         if self.enable_ssl && (self.ssl_cert_path.is_none() || self.ssl_key_path.is_none()) {
             return Err(

@@ -284,8 +284,8 @@ Use `mcp_scope(state, http_handler, &mount_opts)` instead only when you want a s
 | `server-auth-remote` | no | Enables `server-auth` plus remote JWKS/introspection support. |
 | `ssl` | no | In-process rustls TLS via `actix-web/rustls-0_23` (installs `aws_lc_rs`). |
 
-:::warning[`enable_ssl` silently falls back to HTTP without the `ssl` feature]
-Unlike Axum (which panics), `rust-mcp-actix` binds plain HTTP when `enable_ssl: true` is set without compiling with `features = ["ssl"]`. Always verify your `Cargo.toml` feature flags before relying on in-process TLS. See [TLS](/docs/http-backends/tls) for details.
+:::warning[`enable_ssl` requires the `ssl` feature]
+`rust-mcp-actix` returns a startup error when `enable_ssl: true` is set without compiling with `features = ["ssl"]`; it never silently falls back to plain HTTP. See [TLS](/docs/http-backends/tls) for details.
 :::
 
 ## Examples and recipes

@@ -405,6 +405,27 @@ fn test_axum_server_options_ssl_without_certs_fails() {
     assert!(options.validate().is_err());
 }
 
+#[cfg(not(feature = "ssl"))]
+#[tokio::test]
+async fn test_axum_start_runtime_rejects_ssl_without_feature() {
+    let options = AxumServerOptions {
+        enable_ssl: true,
+        ssl_cert_path: Some("/tmp/cert.pem".into()),
+        ssl_key_path: Some("/tmp/key.pem".into()),
+        ..AxumServerOptions::default()
+    };
+    let server = rust_mcp_axum::create_axum_server(
+        test_server_details(),
+        DummyHandler.to_mcp_server_handler(),
+        options,
+    );
+    let err = match server.start_runtime().await {
+        Ok(_) => panic!("ssl without the ssl feature must not start"),
+        Err(err) => err,
+    };
+    assert!(err.to_string().contains("'ssl' feature"));
+}
+
 #[test]
 fn test_axum_server_options_custom_endpoints_resolve() {
     let options = AxumServerOptions {

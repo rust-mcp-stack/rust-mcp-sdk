@@ -104,7 +104,8 @@ pub struct AxumServerOptions {
     /// than this are rejected with `413 Payload Too Large`.
     /// Defaults to 4 MiB when `None`.
     pub max_request_body_size: Option<usize>,
-    /// Enables SSL/TLS if set to `true`
+    /// Enables SSL/TLS if set to `true` (requires the `ssl` feature; enabling it
+    /// without that feature fails validation).
     pub enable_ssl: bool,
 
     /// Path to the SSL/TLS certificate file (e.g., "cert.pem").
@@ -160,11 +161,19 @@ pub struct AxumServerOptions {
 impl AxumServerOptions {
     /// Validates the server configuration options
     ///
-    /// Ensures that SSL-related paths are provided and valid when SSL is enabled.
+    /// Ensures that the `ssl` feature is enabled and SSL-related paths are
+    /// provided and valid when SSL is enabled.
     ///
     /// # Returns
     /// * `TransportServerResult<()>` - Ok if validation passes, Err with TransportServerError if invalid
     pub fn validate(&self) -> TransportServerResult<()> {
+        #[cfg(not(feature = "ssl"))]
+        if self.enable_ssl {
+            return Err(TransportServerError::InvalidServerOptions(
+                "'enable_ssl' requires the 'ssl' feature; enable it in Cargo.toml".into(),
+            ));
+        }
+
         if self.enable_ssl {
             if self.ssl_cert_path.is_none() || self.ssl_key_path.is_none() {
                 return Err(TransportServerError::InvalidServerOptions(
@@ -540,7 +549,7 @@ impl AxumServer {
     /// Starts the server, choosing SSL or HTTP based on configuration
     ///
     /// Resolves the server address and starts the server in either SSL or HTTP mode.
-    /// Panics if SSL is requested but the "ssl" feature is not enabled.
+    /// Returns an error if SSL is requested but the "ssl" feature is not enabled.
     ///
     /// # Returns
     /// * `SdkResult<()>` - Ok if the server starts successfully, Err otherwise
@@ -715,7 +724,14 @@ mod tests {
             ssl_key_path: Some(ssl_key_path),
             ..Default::default()
         };
+        #[cfg(feature = "ssl")]
         assert!(options.validate().is_ok());
+        #[cfg(not(feature = "ssl"))]
+        assert!(matches!(
+            options.validate(),
+            Err(TransportServerError::InvalidServerOptions(message))
+                if message.contains("'ssl' feature")
+        ));
     }
 
     #[tokio::test]

@@ -267,7 +267,7 @@ Use `mcp_routes(state, &mount, http_handler)` instead if you want the SDK's defa
 | `tls-no-provider` | no | Links `axum-server/tls-rustls-no-provider` without auto-installing a crypto provider. |
 
 :::warning[`tls-no-provider` does not enable `enable_ssl`]
-The `enable_ssl` code path is compiled only when the `ssl` feature is enabled. Setting `enable_ssl: true` without `ssl` panics at startup. See [TLS](/docs/http-backends/tls) for details.
+The `enable_ssl` code path is compiled only when the `ssl` feature is enabled. Setting `enable_ssl: true` without `ssl` returns a startup configuration error. See [TLS](/docs/http-backends/tls) for details.
 :::
 
 ## Examples and recipes

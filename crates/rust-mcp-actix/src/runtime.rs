@@ -167,7 +167,10 @@ fn load_rustls_config(cert_path: &str, key_path: &str) -> std::io::Result<rustls
 
     let key = PrivateKeyDer::from_pem_file(key_path).map_err(map_err)?;
 
-    rustls::ServerConfig::builder()
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| Error::new(ErrorKind::InvalidInput, e))?
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .map_err(|e| Error::new(ErrorKind::InvalidInput, e))

@@ -33,9 +33,7 @@ impl AxumRuntime {
             }
 
             #[cfg(not(feature = "ssl"))]
-            if server.options.enable_ssl {
-                panic!("SSL requested but the 'ssl' feature is not enabled");
-            } else {
+            {
                 server.start_http(addr).await
             }
         });

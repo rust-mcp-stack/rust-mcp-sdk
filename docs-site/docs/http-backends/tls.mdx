@@ -34,7 +34,7 @@ AxumServerOptions {
 |---|---|---|
 | `ssl` feature | `axum-server` rustls binding; auto-installs the `aws_lc_rs` crypto provider | `actix-web/rustls-0_23` + `rustls`; also auto-installs `aws_lc_rs` |
 | `tls-no-provider` | feature exists — links `axum-server` without auto-installing a crypto provider; it does not unlock `enable_ssl`, which still needs `ssl` | not available |
-| `enable_ssl: true` **without** the feature | **panics at startup** — fails loud | silently binds plain HTTP — double-check your features |
+| `enable_ssl: true` **without** the feature | **start fails with a configuration error** — enable `features = ["ssl"]` | **start fails with a configuration error** — enable `features = ["ssl"]` |
 
 TLS is transport-only for the route map and request gates: mounting, status codes, and the middleware chain are the same whether you serve plain HTTP or HTTPS. One thing does change, though — the backends negotiate HTTP/2 through ALPN, and an h2 request carries its authority in the `:authority` pseudo-header instead of `Host`, which the [DNS-rebinding guard](/docs/http-backends/dns-rebinding) reads. Result: every `POST /mcp` is rejected with `403` and `{"code":-32015,"message":"Invalid Host header: [unknown] "}`, while `/health` keeps passing because it bypasses that check. Smoke-test TLS with `curl --http1.1`, or turn the guard off (`dns_rebinding_protection: false`) for a server you front with a proxy. For local experiments a self-signed certificate is enough (e.g. `mkcert mcp.localhost`); real deployments should use ACME or your cloud provider's certificate manager — which is exactly what the proxy option below automates for you.
 

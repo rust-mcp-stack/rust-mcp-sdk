@@ -63,6 +63,60 @@ fn test_actix_server_options_default_valid() {
     assert!(options.validate().is_ok());
 }
 
+#[cfg(not(feature = "ssl"))]
+#[test]
+fn test_actix_server_options_ssl_without_feature_fails() {
+    let options = rust_mcp_actix::ActixServerOptions {
+        enable_ssl: true,
+        ssl_cert_path: Some("/tmp/cert.pem".into()),
+        ssl_key_path: Some("/tmp/key.pem".into()),
+        ..Default::default()
+    };
+    let err = options.validate().unwrap_err();
+    assert!(err.contains("'ssl' feature"));
+    assert!(options.resolve_server_address().is_err());
+}
+
+#[cfg(not(feature = "ssl"))]
+#[tokio::test]
+async fn test_actix_start_runtime_rejects_ssl_without_feature() {
+    use rust_mcp_sdk::mcp_server::ServerHandler;
+    use rust_mcp_sdk::schema::{Implementation, ServerCapabilities};
+    use rust_mcp_sdk::{ServerDetails, ToMcpServerHandler};
+
+    #[derive(Default)]
+    struct DummyHandler;
+    impl ServerHandler for DummyHandler {}
+
+    let details = ServerDetails {
+        server_info: Implementation {
+            name: "test".into(),
+            version: "0.1.0".into(),
+            title: None,
+            description: None,
+            icons: vec![],
+            website_url: None,
+        },
+        capabilities: ServerCapabilities::default(),
+        meta: None,
+        instructions: None,
+    };
+    let options = rust_mcp_actix::ActixServerOptions {
+        port: 0,
+        enable_ssl: true,
+        ssl_cert_path: Some("/tmp/cert.pem".into()),
+        ssl_key_path: Some("/tmp/key.pem".into()),
+        ..Default::default()
+    };
+    let server =
+        rust_mcp_actix::create_actix_server(details, DummyHandler.to_mcp_server_handler(), options);
+    let err = match server.start_runtime().await {
+        Ok(_) => panic!("ssl without the ssl feature must not start"),
+        Err(err) => err,
+    };
+    assert!(err.to_string().contains("'ssl' feature"));
+}
+
 #[test]
 fn test_actix_server_options_resolve_address() {
     let options = rust_mcp_actix::ActixServerOptions::default();
