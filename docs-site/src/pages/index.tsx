@@ -78,8 +78,8 @@ export default function Home() {
       {/* Hero */}
       <header className="hero" style={{ }}>
         <div className="container">
-          <img src="img/rust-mcp-sdk.png" width={148} className="hero__logo" alt="Rust MCP SDK" />
-          <h1 className="hero__title" style={{ fontSize: 'clamp(2rem, 5vw, 3.5rem)' }}>
+          <img src="img/rust-mcp-sdk.png" width={96} className="hero__logo" alt="Rust MCP SDK" />
+          <h1 className="hero__title" style={{ fontSize: 'clamp(1.75rem, 4vw, 2.5rem)' }}>
             Rust MCP SDK
           </h1>
           <p className="hero__subtitle" style={{ fontSize: '1.125rem', maxWidth: '640px' }}>
@@ -94,7 +94,7 @@ export default function Home() {
               Learn More
             </Link>
           </div>
-          <div style={{ marginTop: '2rem', display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
+          <div style={{ marginTop: '1.25rem', display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
             <img alt="crates.io" src="https://img.shields.io/crates/v/rust-mcp-sdk?style=flat-square&logo=rust&color=FE965D" height="20" />
             <img alt="docs.rs" src="https://img.shields.io/badge/docs.rs-rust_mcp_SDK-0ECDAB?style=flat-square&logo=docs.rs" height="20" />
             <img alt="CI" src="https://img.shields.io/github/actions/workflow/status/rust-mcp-stack/rust-mcp-sdk/ci.yml?style=flat-square" height="20" />

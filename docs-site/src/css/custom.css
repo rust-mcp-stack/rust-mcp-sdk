@@ -750,7 +750,7 @@ td {
   position: relative;
   width: 100%;
   margin: 0;
-  padding: 3rem 2rem 3.25rem;
+  padding: 2rem 2rem 2.25rem;
   border: 0;
   border-bottom: 1px solid var(--ifm-table-border-color);
   border-radius: 0;
@@ -797,7 +797,7 @@ td {
 .hero__subtitle {
   font-size: 1.125rem;
   color: var(--content-secondary-color);
-  margin: 16px auto 32px;
+  margin: 12px auto 24px;
   max-width: 640px;
   line-height: 1.55;
 }
@@ -872,17 +872,17 @@ td {
   .hero {
     width: 100%;
     margin: 0;
-    padding: 2.25rem 1.15rem 2.5rem;
+    padding: 1.5rem 1.15rem 1.75rem;
     border-radius: 0;
   }
 
   .hero__logo {
-    width: 120px;
+    width: 80px;
     height: auto;
   }
 
   .hero__title {
-    font-size: 2rem;
+    font-size: 1.75rem;
   }
 
   .hero__subtitle {
