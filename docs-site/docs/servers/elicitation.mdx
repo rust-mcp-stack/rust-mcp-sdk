@@ -52,7 +52,7 @@ it inside `ServerResult::InputRequiredResult` — the full wiring is on the
 ## Reading the response on the retry
 
 The retry arrives at the same handler — implement
-[`handle_call_tool_request_mrtr`](/docs/servers/server-handler) (which returns `Result<ServerResult, RpcError>`,
+[handle_call_tool_request_mrtr](/docs/servers/server-handler) (which returns `Result<ServerResult, RpcError>`,
 the signature the `InputRequiredResult` flow and protocol errors need). Each
 `InputResponse` for an elicit is an `ElicitResult` with `action` (`Accept` / `Decline` / `Cancel`)
 and `content`:
@@ -86,7 +86,7 @@ if let Some(responses) = &params.input_responses {
 Only elicit when the client declared the capability — check `context.client_capabilities.elicitation`
 (or gate declaratively via `required_capabilities_for_tool_call` to get an automatic `-32021`). The
 conformance server's `handle_capabilities` fixture
-([`crates/conformance-server/src/mrtr_tools.rs`](https://github.com/rust-mcp-stack/rust-mcp-sdk))
+([crates/conformance-server/src/mrtr_tools.rs](https://github.com/rust-mcp-stack/rust-mcp-sdk))
 shows building the request list from advertised capabilities.
 
 On the client side of the same exchange, see

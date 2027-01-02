@@ -6,7 +6,7 @@ description: Build a standalone MCP server or embed MCP endpoints into an existi
 
 `rust-mcp-axum` adds Model Context Protocol (MCP) support to **Axum 0.8** using the SDK's framework-agnostic `mcp_http` core. Out of the box it binds `127.0.0.1:8080`, serves stateless **`POST /mcp`** for protocol **`2026-07-28`**, and wires DNS-rebinding protection, body-size limits, graceful shutdown, and optional health checks, OAuth, and TLS.
 
-- **Crate:** [`rust-mcp-axum` on crates.io](https://crates.io/crates/rust-mcp-axum) · [docs.rs](https://docs.rs/rust-mcp-axum) · [source](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum)
+- **Crate:** [rust-mcp-axum on crates.io](https://crates.io/crates/rust-mcp-axum) · [docs.rs](https://docs.rs/rust-mcp-axum) · [source](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum)
 - **Try it from this repo:** `cargo run --example axum-mcp-hello-world -p rust-mcp-axum`
 
 ## Add dependencies
@@ -217,7 +217,7 @@ async fn serve(addr: SocketAddr, router: Router, state: Arc<McpAppState>) -> std
 }
 ```
 
-Use `mcp_routes(state, &mount, http_handler)` instead if you want the SDK's default JSON 404 fallback included. For a full working app, see the [Axum BYO guide](/docs/examples/byo-server/axum) and [`axum-mcp-byo`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum/examples/axum-mcp-byo).
+Use `mcp_routes(state, &mount, http_handler)` instead if you want the SDK's default JSON 404 fallback included. For a full working app, see the [Axum BYO guide](/docs/examples/byo-server/axum) and [axum-mcp-byo](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum/examples/axum-mcp-byo).
 
 ## Configuration options (`AxumServerOptions`)
 
@@ -249,7 +249,7 @@ Use `mcp_routes(state, &mount, http_handler)` instead if you want the SDK's defa
 ## Lifecycle and `AxumRuntime`
 
 - `server.start().await` consumes the `AxumServer`, listens for Ctrl+C / SIGTERM, closes open `subscriptions/listen` streams, and drains in-flight requests with a 5-second grace period.
-- `server.start_runtime().await` returns an `AxumRuntime` with `await_server()`, `graceful_shutdown(Some(Duration))`, and the framework-neutral [`McpHttpServer`](https://docs.rs/rust-mcp-sdk/latest/rust_mcp_sdk/trait.McpHttpServer.html) trait.
+- `server.start_runtime().await` returns an `AxumRuntime` with `await_server()`, `graceful_shutdown(Some(Duration))`, and the framework-neutral [McpHttpServer](https://docs.rs/rust-mcp-sdk/latest/rust_mcp_sdk/trait.McpHttpServer.html) trait.
 - `server.with_route(path, method_router)` attaches extra Axum routes to the turnkey server.
 - Because MCP `2026-07-28` is stateless, `sessions()` always returns an empty `Vec` and `runtime_by_session()` always errors. Server-originated notifications are delivered over an open `subscriptions/listen` stream.
 
@@ -274,11 +274,11 @@ The `enable_ssl` code path is compiled only when the `ssl` feature is enabled. S
 
 | Resource | What it shows |
 |---|---|
-| `axum-mcp-hello-world` | Minimal turnkey server (`cargo run --example axum-mcp-hello-world -p rust-mcp-axum`) |
-| [`axum-mcp-standalone`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum/examples/axum-mcp-standalone) | Notes server with tools, resources, subscriptions, prompts, and completions |
-| [`axum-mcp-byo`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum/examples/axum-mcp-byo) | Notes server mounted into an existing Axum app ([BYO guide](/docs/examples/byo-server/axum)) |
-| [`http-axum` recipe](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-axum) | Standalone project starter ready to copy outside this repo |
-| [`byo-axum` recipe](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/byo-axum) | BYO project starter ready to copy outside this repo |
+| [axum-mcp-hello-world](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-axum/examples/axum-mcp-hello-world.rs) | Minimal turnkey server (`cargo run --example axum-mcp-hello-world -p rust-mcp-axum`) |
+| [axum-mcp-standalone](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum/examples/axum-mcp-standalone) | Notes server with tools, resources, subscriptions, prompts, and completions |
+| [axum-mcp-byo](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-axum/examples/axum-mcp-byo) | Notes server mounted into an existing Axum app ([BYO guide](/docs/examples/byo-server/axum)) |
+| [http-axum recipe](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-axum) | Standalone project starter ready to copy outside this repo |
+| [byo-axum recipe](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/byo-axum) | BYO project starter ready to copy outside this repo |
 
 ## Related pages
 

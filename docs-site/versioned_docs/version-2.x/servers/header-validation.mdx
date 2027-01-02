@@ -40,7 +40,7 @@ Clients then mirror the value into `Mcp-Param-Name: ...`. On the server,
 (`annotations_for_tool`), enforces the spec's rules (primitive parameters only, unique names
 case-insensitively, visible ASCII header values; the base64 `=?...?=` wrapper is accepted for
 non-ASCII), and wires the default `tool_header_annotations` hook into
-[`ServerHandler`](/docs/servers/server-handler). The HTTP layer rejects `Mcp-Param-*` headers that
+[ServerHandler](/docs/servers/server-handler). The HTTP layer rejects `Mcp-Param-*` headers that
 don't match the body with `-32020` as well, and never trusts a header-only value — the body remains
 the source of truth for your handler.
 

@@ -114,7 +114,7 @@ For each incoming message the runtime:
 
 1. Parses the JSON-RPC envelope (a `ServerRequest`/`ClientNotification` — never a client-to-server
    *response*; servers do not send requests back in the same turn).
-2. Builds a [`RequestContext`](/docs/servers/request-context) from the required `_meta` fields
+2. Builds a [RequestContext](/docs/servers/request-context) from the required `_meta` fields
    (`protocolVersion`, `clientCapabilities`, `clientInfo`, and optional `progressToken`/`logLevel`).
    An unsupported protocol version is rejected with `-32022`.
 3. Checks the capabilities your handler declares as required (`-32021` if missing).

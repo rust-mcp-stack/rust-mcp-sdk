@@ -6,7 +6,7 @@ description: Build a standalone MCP server or compose mcp_filter into an existin
 
 `rust-mcp-warp` adds Model Context Protocol (MCP) support to **Warp 0.4** using the SDK's framework-agnostic `mcp_http` core. It gives you both a standalone server (`create_warp_server`) and a composable `mcp_filter` that rejects non-MCP paths before reading the request body, so it drops cleanly in front of existing Warp routes.
 
-- **Crate:** [`rust-mcp-warp` on crates.io](https://crates.io/crates/rust-mcp-warp) · [docs.rs](https://docs.rs/rust-mcp-warp) · [source](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp)
+- **Crate:** [rust-mcp-warp on crates.io](https://crates.io/crates/rust-mcp-warp) · [docs.rs](https://docs.rs/rust-mcp-warp) · [source](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp)
 - **Try it from this repo:** `cargo run --example warp-mcp-hello-world -p rust-mcp-warp`
 
 ## Add dependencies
@@ -211,7 +211,7 @@ async fn run(host: &str, port: u16) -> std::io::Result<()> {
 }
 ```
 
-If you want legacy `/sse` and `/messages` enabled, call `mcp_filter(state, http_handler, &mount)` instead. For a complete app with custom 404 rejection recovery, see [`warp-mcp-byo`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp/examples/warp-mcp-byo).
+If you want legacy `/sse` and `/messages` enabled, call `mcp_filter(state, http_handler, &mount)` instead. For a complete app with custom 404 rejection recovery, see [warp-mcp-byo](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp/examples/warp-mcp-byo).
 
 ## Configuration options
 
@@ -265,10 +265,10 @@ Shared by `WarpServerOptions` and BYO `mcp_filter` / `mcp_filter_with_sse`:
 
 | Resource | What it shows |
 |---|---|
-| `warp-mcp-hello-world` | Minimal turnkey server (`cargo run --example warp-mcp-hello-world -p rust-mcp-warp`) |
-| [`warp-mcp-standalone`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp/examples/warp-mcp-standalone) | Notes server with tools, resources, subscriptions, prompts, and completions |
-| [`warp-mcp-byo`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp/examples/warp-mcp-byo) | Notes server mounted beside `GET /api/notes` with JSON 404 recovery |
-| [`http-warp` recipe](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-warp) | Standalone project starter ready to copy outside this repo |
+| [warp-mcp-hello-world](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-warp/examples/warp-mcp-hello-world.rs) | Minimal turnkey server (`cargo run --example warp-mcp-hello-world -p rust-mcp-warp`) |
+| [warp-mcp-standalone](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp/examples/warp-mcp-standalone) | Notes server with tools, resources, subscriptions, prompts, and completions |
+| [warp-mcp-byo](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-warp/examples/warp-mcp-byo) | Notes server mounted beside `GET /api/notes` with JSON 404 recovery |
+| [http-warp recipe](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-warp) | Standalone project starter ready to copy outside this repo |
 
 ## Related pages
 

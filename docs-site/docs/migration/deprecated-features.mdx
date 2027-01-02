@@ -26,7 +26,7 @@ v2.0.0 removes some features outright (see [Removed Features](/docs/migration/re
 
 **v1:** `logging/setLevel` negotiated a session-wide level; the server streamed `notifications/message`.
 
-**v2:** `handle_set_level_request` and `SetLevelRequestParams` are removed. The desired level travels **per request** in `_meta` and is exposed as the deprecated-but-populated `RequestContext.log_level`; `RequestContext.progress_token` and `client_info` follow the same per-request pattern. `notify_log_message(...)` still works, delivered on the [`subscriptions/listen`](/docs/servers/subscriptions) stream, and `handle_logging_message_notification` on `ClientHandler` keeps firing. Prefer returning log-ish content from tools or using an [`McpObserver`](/docs/servers/message-observer) for diagnostics.
+**v2:** `handle_set_level_request` and `SetLevelRequestParams` are removed. The desired level travels **per request** in `_meta` and is exposed as the deprecated-but-populated `RequestContext.log_level`; `RequestContext.progress_token` and `client_info` follow the same per-request pattern. `notify_log_message(...)` still works, delivered on the [subscriptions/listen](/docs/servers/subscriptions) stream, and `handle_logging_message_notification` on `ClientHandler` keeps firing. Prefer returning log-ish content from tools or using an [McpObserver](/docs/servers/message-observer) for diagnostics.
 
 ## Legacy SSE transport
 

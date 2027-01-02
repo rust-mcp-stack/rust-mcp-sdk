@@ -7,7 +7,7 @@ description: The per-request RequestContext built from _meta in v2 — protocol 
 With the `initialize` handshake gone, every v2 request must carry its own context. Clients put it
 in the required `_meta` object of each request's params; the server runtime parses it into a
 `RequestContext` **before** your handler sees the request, and passes it as `&RequestContext` to
-every [`ServerHandler`](/docs/servers/server-handler) method.
+every [ServerHandler](/docs/servers/server-handler) method.
 
 ## The struct
 

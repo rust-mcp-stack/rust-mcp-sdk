@@ -74,7 +74,7 @@ Set the provider in your backend options and the SDK installs `AuthMiddleware` o
 - Serves the **RFC 9728** metadata endpoints:
   - `/.well-known/oauth-authorization-server`
   - the protected-resource metadata URL derived from your resource identifier
-- Delegates token verification to the configured [`OauthTokenVerifier`](/docs/auth/server-auth/token-verification)
+- Delegates token verification to the configured [OauthTokenVerifier](/docs/auth/server-auth/token-verification)
 - Enforces the required scopes on verified tokens. A verified token whose
   `scope` claim is missing or empty is treated as granting **no** scopes, so it
   is rejected with `403 Forbidden` whenever required scopes are configured.

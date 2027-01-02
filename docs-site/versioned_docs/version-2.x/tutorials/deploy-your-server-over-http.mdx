@@ -19,11 +19,11 @@ The detailed tabs below use Axum and Actix. The handler, security, and deploymen
 
 | Backend | Crate | Turnkey entry point | Reference | Recipe |
 |---|---|---|---|---|
-| Axum | `rust-mcp-axum` | `create_axum_server` | [Axum](/docs/http-backends/axum) | [`http-axum`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-axum) |
-| Actix | `rust-mcp-actix` | `create_actix_server` | [Actix](/docs/http-backends/actix) | [`http-actix`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-actix) |
-| Warp | `rust-mcp-warp` | `create_warp_server` | [Warp](/docs/http-backends/warp) | [`http-warp`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-warp) |
-| Rocket | `rust-mcp-rocket` | `create_rocket_server` | [Rocket](/docs/http-backends/rocket) | [`http-rocket`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-rocket) |
-| Poem | `rust-mcp-poem` | `create_poem_server` | [Poem](/docs/http-backends/poem) | [`http-poem`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-poem) |
+| Axum | `rust-mcp-axum` | `create_axum_server` | [Axum](/docs/http-backends/axum) | [http-axum](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-axum) |
+| Actix | `rust-mcp-actix` | `create_actix_server` | [Actix](/docs/http-backends/actix) | [http-actix](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-actix) |
+| Warp | `rust-mcp-warp` | `create_warp_server` | [Warp](/docs/http-backends/warp) | [http-warp](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-warp) |
+| Rocket | `rust-mcp-rocket` | `create_rocket_server` | [Rocket](/docs/http-backends/rocket) | [http-rocket](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-rocket) |
+| Poem | `rust-mcp-poem` | `create_poem_server` | [Poem](/docs/http-backends/poem) | [http-poem](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-poem) |
 | BYO | `rust-mcp-axum` / `rust-mcp-actix` | `mcp_routes` / `mcp_scope` | [BYO server](/docs/http-backends/byo-server) | - |
 
 <Tabs groupId="backend">
@@ -254,7 +254,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X GET http://127.0.0.1:8080/mcp       
 Error codes map to statuses per SEP-2575: method-not-found `-32601` → 404; `-32602`/`-32020`/`-32021`/`-32022` → 400; everything else rides back as a 200 JSON-RPC error so the client can parse it.
 
 :::tip[Deploying to Cloudflare Workers instead?]
-See the [Cloudflare Workers backend](/docs/http-backends/cloudflare-workers) and the [`cloudflare-worker` starter](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/cloudflare-worker).
+See the [Cloudflare Workers backend](/docs/http-backends/cloudflare-workers) and the [cloudflare-worker starter](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/cloudflare-worker).
 :::
 
 ## Related pages

@@ -6,7 +6,7 @@ description: Build a standalone MCP server or mount mcp_routes into an existing 
 
 `rust-mcp-rocket` adds Model Context Protocol (MCP) support to **Rocket 0.5** using the SDK's framework-agnostic `mcp_http` core. It gives you both a standalone server (`create_rocket_server`) and composable `mcp_routes` that do **not** install a global catcher, so your host app keeps its own 404 handling.
 
-- **Crate:** [`rust-mcp-rocket` on crates.io](https://crates.io/crates/rust-mcp-rocket) · [docs.rs](https://docs.rs/rust-mcp-rocket) · [source](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-rocket)
+- **Crate:** [rust-mcp-rocket on crates.io](https://crates.io/crates/rust-mcp-rocket) · [docs.rs](https://docs.rs/rust-mcp-rocket) · [source](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-rocket)
 - **Try it from this repo:** `cargo run --example rocket-mcp-hello-world -p rust-mcp-rocket`
 
 ## Add dependencies
@@ -223,7 +223,7 @@ async fn run(addr: SocketAddr) -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-If you want legacy `/sse` and `/messages` enabled, call `mcp_routes(state, http_handler, &mount)` instead. For a complete app with custom catchers, see [`rocket-mcp-byo`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-rocket/examples/rocket-mcp-byo).
+If you want legacy `/sse` and `/messages` enabled, call `mcp_routes(state, http_handler, &mount)` instead. For a complete app with custom catchers, see [rocket-mcp-byo](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-rocket/examples/rocket-mcp-byo).
 
 ## Configuration options
 
@@ -276,10 +276,10 @@ Shared by `RocketServerOptions` and BYO `mcp_routes` / `mcp_routes_with_sse`:
 
 | Resource | What it shows |
 |---|---|
-| `rocket-mcp-hello-world` | Minimal turnkey server (`cargo run --example rocket-mcp-hello-world -p rust-mcp-rocket`) |
-| [`rocket-mcp-standalone`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-rocket/examples/rocket-mcp-standalone) | Notes server with tools, resources, subscriptions, prompts, and completions |
-| [`rocket-mcp-byo`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-rocket/examples/rocket-mcp-byo) | Notes server mounted beside `GET /api/notes` with custom Rocket catchers |
-| [`http-rocket` recipe](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-rocket) | Standalone project starter ready to copy outside this repo |
+| [rocket-mcp-hello-world](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-rocket/examples/rocket-mcp-hello-world.rs) | Minimal turnkey server (`cargo run --example rocket-mcp-hello-world -p rust-mcp-rocket`) |
+| [rocket-mcp-standalone](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-rocket/examples/rocket-mcp-standalone) | Notes server with tools, resources, subscriptions, prompts, and completions |
+| [rocket-mcp-byo](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-rocket/examples/rocket-mcp-byo) | Notes server mounted beside `GET /api/notes` with custom Rocket catchers |
+| [http-rocket recipe](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-rocket) | Standalone project starter ready to copy outside this repo |
 
 ## Related pages
 

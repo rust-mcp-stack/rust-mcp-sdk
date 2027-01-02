@@ -59,7 +59,7 @@ The result has five fields:
 ## Handler methods
 
 Implement the three read-side handlers on
-[`ServerHandler`](/docs/servers/server-handler). All return `Result<ServerResult, RpcError>` for
+[ServerHandler](/docs/servers/server-handler). All return `Result<ServerResult, RpcError>` for
 read (so MRTR is possible), and the concrete list result types otherwise:
 
 ```rust

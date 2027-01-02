@@ -59,7 +59,7 @@ watch -n 5 curl -fsS http://localhost:8080/health
 
 ## tracing
 
-The SDK emits structured events through [`tracing`](https://crates.io/crates/tracing); it installs
+The SDK emits structured events through [tracing](https://crates.io/crates/tracing); it installs
 no subscriber itself. The repo examples initialize one like this, driven by `RUST_LOG`:
 
 ```rust

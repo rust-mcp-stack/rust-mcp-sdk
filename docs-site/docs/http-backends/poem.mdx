@@ -6,7 +6,7 @@ description: Build a standalone MCP server or nest mcp_route into an existing Po
 
 `rust-mcp-poem` adds Model Context Protocol (MCP) support to **Poem 3** using the SDK's framework-agnostic `mcp_http` core. Poem also has the native `poem-mcpserver` crate; choose `rust-mcp-poem` when you want `rust-mcp-sdk`'s full handler ecosystem, OAuth provider support, DNS-rebinding protection, health checks, and shared operational features across transports.
 
-- **Crate:** [`rust-mcp-poem` on crates.io](https://crates.io/crates/rust-mcp-poem) · [docs.rs](https://docs.rs/rust-mcp-poem) · [source](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem)
+- **Crate:** [rust-mcp-poem on crates.io](https://crates.io/crates/rust-mcp-poem) · [docs.rs](https://docs.rs/rust-mcp-poem) · [source](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem)
 - **Try it from this repo:** `cargo run --example poem-mcp-hello-world -p rust-mcp-poem`
 
 ## Add dependencies
@@ -215,7 +215,7 @@ async fn run(host: &str, port: u16) -> std::io::Result<()> {
 }
 ```
 
-If you want legacy `/sse` and `/messages` enabled, call `mcp_route(state, handler, &mount)` instead. For a complete app, see [`poem-mcp-byo`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem/examples/poem-mcp-byo).
+If you want legacy `/sse` and `/messages` enabled, call `mcp_route(state, handler, &mount)` instead. For a complete app, see [poem-mcp-byo](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem/examples/poem-mcp-byo).
 
 ## Configuration options
 
@@ -268,10 +268,10 @@ Shared by `PoemServerOptions` and BYO `mcp_route` / `mcp_route_with_sse`:
 
 | Resource | What it shows |
 |---|---|
-| `poem-mcp-hello-world` | Minimal turnkey server (`cargo run --example poem-mcp-hello-world -p rust-mcp-poem`) |
-| [`poem-mcp-standalone`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem/examples/poem-mcp-standalone) | Notes server with tools, resources, subscriptions, prompts, and completions |
-| [`poem-mcp-byo`](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem/examples/poem-mcp-byo) | Notes server nested beside `GET /api/notes` in an existing Poem app |
-| [`http-poem` recipe](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-poem) | Standalone project starter ready to copy outside this repo |
+| [poem-mcp-hello-world](https://github.com/rust-mcp-stack/rust-mcp-sdk/blob/main/crates/rust-mcp-poem/examples/poem-mcp-hello-world.rs) | Minimal turnkey server (`cargo run --example poem-mcp-hello-world -p rust-mcp-poem`) |
+| [poem-mcp-standalone](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem/examples/poem-mcp-standalone) | Notes server with tools, resources, subscriptions, prompts, and completions |
+| [poem-mcp-byo](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-poem/examples/poem-mcp-byo) | Notes server nested beside `GET /api/notes` in an existing Poem app |
+| [http-poem recipe](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/http-poem) | Standalone project starter ready to copy outside this repo |
 
 ## Related pages
 

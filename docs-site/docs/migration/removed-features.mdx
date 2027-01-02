@@ -28,7 +28,7 @@ These 1.x (MCP 2025-11-25) capabilities were removed in v2.0.0 with **no direct 
 
 **v1:** Streamable HTTP servers issued an `Mcp-Session-Id`, exposed `GET`/`DELETE /mcp` streams, and could replay missed messages through `InMemoryEventStore` / `InMemorySessionStore` and `Last-Event-ID` on SSE reconnects. `McpAppState` carried the stores; `terminate_session()` ended a session.
 
-**v2:** the transport is stateless and **POST-only** (`GET`/`DELETE /mcp` return `405`). The header, the stores, `make_resumable`/`store_event`, `parse_session_id_header()` and the session-related `McpHttpError` variants are removed. Continuity belongs in the request itself — carry state via MRTR `requestState` (sign it with `RequestStateCodec`) and paginate lists with cursors (`next_cursor`). For push updates use [`subscriptions/listen`](/docs/servers/subscriptions) instead of a permanent server-side session stream.
+**v2:** the transport is stateless and **POST-only** (`GET`/`DELETE /mcp` return `405`). The header, the stores, `make_resumable`/`store_event`, `parse_session_id_header()` and the session-related `McpHttpError` variants are removed. Continuity belongs in the request itself — carry state via MRTR `requestState` (sign it with `RequestStateCodec`) and paginate lists with cursors (`next_cursor`). For push updates use [subscriptions/listen](/docs/servers/subscriptions) instead of a permanent server-side session stream.
 
 ## Tasks system
 
