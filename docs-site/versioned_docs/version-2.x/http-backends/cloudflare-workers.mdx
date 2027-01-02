@@ -14,7 +14,7 @@ Try the live demo MCP endpoint: `https://cloudflare.rustmcpstack.workers.dev/mcp
 
 ## Scaffold a starter
 
-Download the [cloudflare-worker starter](https://rust-mcp-stack.github.io/rust-mcp-sdk/downloads/recipes/cloudflare-worker.tar.gz) or use the docs `scaffold_project` tool with `recipe_id: "cloudflare-worker"`. It includes a typed `say_hello` tool, a static `hello://greeting` resource, a `hello://greeting/{language}` resource template with language completions, a `friendly-greeting` prompt, separated handler/tools/resources/prompts modules, the wasm-bindgen entrypoint, `cloudflare.config.ts`, and Vite configuration. The minimal setup below keeps the handler in one file for readability; the starter splits it so Cloudflare concerns stay in `src/lib.rs`.
+Download the [cloudflare-worker starter](https://rust-mcp-stack.github.io/rust-mcp-sdk/downloads/recipes/cloudflare-worker.tar.gz) tarball. It contains the same MCP surface split into handler, tools, resources, and prompts modules, with Cloudflare wiring kept in `src/lib.rs`. The minimal setup below keeps the handler in one file for readability.
 
 ```sh
 # one-time prerequisites
