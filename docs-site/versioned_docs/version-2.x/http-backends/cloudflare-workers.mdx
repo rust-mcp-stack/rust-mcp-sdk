@@ -6,47 +6,46 @@ description: Run a runtime-free stateless MCP 2026-07-28 server on Cloudflare Wo
 
 `rust-mcp-cloudflare` runs `rust-mcp-sdk` on `wasm32-unknown-unknown` without a Tokio runtime, native HTTP stack, or long-lived server process. Workers use the same `ServerHandler` API as native servers, with `?Send` futures and isolate-local state.
 
+- **Crate:** [rust-mcp-cloudflare on crates.io](https://crates.io/crates/rust-mcp-cloudflare) · [docs.rs](https://docs.rs/rust-mcp-cloudflare) · [source](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-cloudflare)
+
 :::tip[New to Cloudflare Workers?]
 Start with [Deploy an MCP Server on Cloudflare Workers](/docs/tutorials/deploy-mcp-server-on-cloudflare-workers) for the step-by-step `cf` + Vite walkthrough, then use this page as the full configuration and security reference.
 
 Try the live demo MCP endpoint: `https://cloudflare.rustmcpstack.workers.dev/mcp`.
 :::
 
-## Scaffold a starter
+## Prerequisites
 
-Download the [cloudflare-worker starter](https://rust-mcp-stack.github.io/rust-mcp-sdk/downloads/recipes/cloudflare-worker.tar.gz) tarball. It contains the same MCP surface split into handler, tools, resources, and prompts modules, with Cloudflare wiring kept in `src/lib.rs`. The minimal setup below keeps the handler in one file for readability.
+- Rust 1.89+ with the `wasm32-unknown-unknown` target.
+- wasm-bindgen CLI matching the starter pin.
+- Node.js LTS or current.
+- A Cloudflare account for deployment.
 
 ```sh
-# one-time prerequisites
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.131 --locked
-
-cd my-mcp-worker
-npm install
-npm run dev
 ```
 
-`cf dev` prints the local URL (Vite defaults to `http://localhost:5173/`). Check `GET /health`, then point an MCP client at `POST /mcp`.
+## Add dependencies
 
-```sh
-curl http://localhost:5173/health
+```toml title="Cargo.toml"
+[package]
+name = "my-mcp-worker"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+worker = { version = "=0.8.6", features = ["http"] }
+wasm-bindgen = "=0.2.131"
+rust-mcp-cloudflare = "0.2.0"
+rust-mcp-sdk = { version = "2.4.0", default-features = false, features = ["macros", "server-stateless"] }
 ```
-
-The starter has no authentication. Local dev uses localhost host/origin bindings; production defaults to empty allowlists so it works after deploy. Set explicit production host/origin values before exposing real traffic, and review [Production security](#production-security).
-
-## Build and deploy
-
-```sh
-npm run build       # build wasm + validate the production Worker bundle
-npx cf auth login   # first deploy only
-npm run deploy      # build wasm + cf deploy
-```
-
-The template installs `cf`, `vite`, and `@cloudflare/vite-plugin` locally, so a global `cf` install is optional. The Cloudflare Vite plugin imports `.wasm` files as `WebAssembly.Module`, matching the wasm-bindgen wrapper in `src/worker.js`; no Wrangler config or `CompiledWasm` rule is needed.
-
-## Minimal setup
-
-The starter's `package.json` wires the wasm build and `cf` commands; `src/worker.js` initializes the wasm-bindgen module before calling the Rust `fetch` handler.
 
 ```json title="package.json"
 {
@@ -68,16 +67,9 @@ The starter's `package.json` wires the wasm build and `cf` commands; `src/worker
 }
 ```
 
-```toml title="Cargo.toml"
-[dependencies]
-async-trait = "0.1"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-worker = { version = "=0.8.6", features = ["http"] }
-wasm-bindgen = "=0.2.131"
-rust-mcp-cloudflare = "0.2.0"
-rust-mcp-sdk = { version = "2.4.0", default-features = false, features = ["macros", "server-stateless"] }
-```
+## Quickstart
+
+This minimal Worker exposes a `say_hello` tool over `POST /mcp` and a liveness probe at `GET /health`. To start from the full example instead, download the [cloudflare-worker starter](https://rust-mcp-stack.github.io/rust-mcp-sdk/downloads/recipes/cloudflare-worker.tar.gz) tarball.
 
 ```rust title="src/lib.rs"
 use async_trait::async_trait;
@@ -86,18 +78,50 @@ use rust_mcp_cloudflare::{
     WorkerStreamingResponse,
 };
 use rust_mcp_sdk::{
+    McpServer, RequestContext, ServerDetails, macros,
     mcp_server::ServerHandler,
-    schema::{Implementation, ServerCapabilities},
-    ServerDetails,
+    schema::*,
 };
 use std::sync::{Arc, OnceLock};
 use worker::{event, Context, Env, HttpRequest};
 
+#[macros::mcp_tool(
+    name = "say_hello",
+    description = "Returns a \"Hello from Rust MCP SDK!\" message"
+)]
+#[derive(Debug, serde::Deserialize, serde::Serialize, macros::JsonSchema)]
+pub struct SayHelloTool {}
+
+#[derive(Default)]
 struct HelloHandler;
 
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
-impl ServerHandler for HelloHandler {}
+impl ServerHandler for HelloHandler {
+    async fn handle_list_tools_request(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ListToolsResult, RpcError> {
+        Ok(ListToolsResult::new(vec![SayHelloTool::tool()]))
+    }
+
+    async fn handle_call_tool_request(
+        &self,
+        params: CallToolRequestParams,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> Result<ServerResult, CallToolError> {
+        if params.name == "say_hello" {
+            Ok(ServerResult::from(CallToolResult::text_content(vec![
+                "Hello from Rust MCP SDK (Cloudflare Workers)!".into(),
+            ])))
+        } else {
+            Err(CallToolError::unknown_tool(params.name))
+        }
+    }
+}
 
 fn server_details() -> ServerDetails {
     ServerDetails {
@@ -106,7 +130,10 @@ fn server_details() -> ServerDetails {
             version: "0.1.0".to_string(),
             ..Implementation::default()
         },
-        capabilities: ServerCapabilities::default(),
+        capabilities: ServerCapabilities {
+            tools: Some(ServerCapabilitiesTools { list_changed: None }),
+            ..Default::default()
+        },
         instructions: None,
         meta: None,
     }
@@ -136,6 +163,8 @@ fn worker(env: &Env) -> &'static McpWorker {
             Arc::new(server_details()),
             McpWorkerConfig {
                 health_path: Some("/health".to_string()),
+                max_request_body_size: 32 * 1024,
+                enable_subscriptions: false,
                 cors: Some(CorsConfig {
                     allow_origins: CorsOrigins::List(allowed_origins.clone()),
                     ..CorsConfig::default()
@@ -205,6 +234,89 @@ export default {
   },
 };
 ```
+
+This minimal Worker is unauthenticated and has no rate limiting; review [Production security](#production-security) before exposing it publicly.
+
+## Run locally
+
+```sh
+npm install
+npm run dev
+```
+
+`npm run dev` builds the wasm module and starts `cf dev`; Vite serves `http://localhost:5173/` by default. Check `GET /health`, then point an MCP client at `POST /mcp` or run the smoke tests below.
+
+## Test it
+
+Stateless MCP `2026-07-28` requests send `Accept: application/json, text/event-stream`, `MCP-Protocol-Version`, `Mcp-Method` (plus `Mcp-Name` on `tools/call`), and protocol metadata under `params._meta`.
+
+```bash
+# 1. Health check
+curl -sS http://localhost:5173/health
+
+# 2. Server discovery
+curl -sS -X POST http://localhost:5173/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: server/discover' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"server/discover",
+       "params":{"_meta":{
+         "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+         "io.modelcontextprotocol/clientCapabilities":{}}}}'
+
+# 3. Call the say_hello tool
+curl -sS -X POST http://localhost:5173/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: tools/call' -H 'Mcp-Name: say_hello' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call",
+       "params":{"name":"say_hello","arguments":{"name":"Chandler"},"_meta":{
+         "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+         "io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+Expected responses: `/health` returns `{"status":"ok"}`, `server/discover` returns your server info and `"supportedVersions":["2026-07-28"]`, and `tools/call` returns `"Hello from Rust MCP SDK (Cloudflare Workers)!"` with `"resultType":"complete"`.
+
+You can also connect visually with [MCP Inspector](/docs/deployment/mcp-inspector) using transport **Streamable HTTP** and URL `http://localhost:5173/mcp`. The [tutorial](/docs/tutorials/deploy-mcp-server-on-cloudflare-workers) walks through the full starter and deployment flow.
+
+## Build and deploy
+
+```sh
+npm run build       # build wasm + validate the production Worker bundle
+npx cf auth login   # first deploy only
+npm run deploy      # build wasm + cf deploy
+```
+
+The template installs `cf`, `vite`, and `@cloudflare/vite-plugin` locally, so a global `cf` install is optional. The Cloudflare Vite plugin imports `.wasm` files as `WebAssembly.Module`, matching `src/worker.js`; no Wrangler config is needed.
+
+## Configuration options (`McpWorkerConfig`)
+
+`McpWorker::with_config(server_details, config)` accepts `McpWorkerConfig`:
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `mount_path` | `String` | `"/mcp"` | Path for `POST` Streamable HTTP requests. |
+| `health_path` | `Option<String>` | `None` | Optional `GET` health-check path. When configured, `Host`/`Origin` validation runs before it. |
+| `max_request_body_size` | `usize` | `2 MiB` | Larger request bodies receive `413 Payload Too Large`. |
+| `allow_json_only_accept` | `bool` | `false` | Accept `Accept: application/json` without `text/event-stream`. |
+| `cors` | `Option<CorsConfig>` | `None` | Optional CORS and `OPTIONS` preflight handling. `CorsConfig::default()` fails closed with an empty origin list. |
+| `dns_rebinding` | `Option<DnsRebindingConfig>` | `None` | Optional `Host`/`Origin` validation. Disabled by default. |
+| `enable_subscriptions` | `bool` | `true` | Enable isolate-local `subscriptions/listen` streams. Disable when `ServerDetails::capabilities` does not advertise subscriptions. |
+
+## Lifecycle and isolate behavior
+
+- `McpWorker::with_config(...)` builds a reusable Worker service; initialize it once per isolate in a `OnceLock` rather than per request.
+- `handle_streaming` returns a streaming `WorkerStreamingResponse`. Non-streaming `handle*` variants and auth variants (`handle_with_auth`, `handle_with_auth_hook`, `handle_streaming_with_auth`, `handle_streaming_with_auth_hook`) are also available.
+- `McpWorker` is stateless and has no shutdown hook. `subscriptions/listen` streams and the optional JWT JWKS cache are isolate-local; cross-isolate delivery needs Durable Objects or an external broker.
+
+## Feature flags
+
+| Feature | Default | What it enables |
+|---|---|---|
+| `default` | yes | Empty default feature set. |
+| `jwt` | no | Web Crypto JWT/JWKS verification (`rust_mcp_cloudflare::jwt::JwtVerifier`) using `base64`, `sha2`, `web-time`, `futures`, and `web-sys` crypto bindings on `wasm32`. |
 
 ## Production security
 
@@ -449,6 +561,15 @@ For opaque tokens or a non-JWKS provider, use `handle_streaming_with_auth_hook` 
 - Subscriptions and the JWKS cache use isolate-local state. Cross-isolate notification delivery needs Durable Objects or an external broker.
 - Worker memory is isolate-local and can disappear; use KV, D1, R2, Durable Objects, or an external service for durable state.
 - Optional `tasks-*` (SEP-2663) extension methods are not implemented.
+
+## Examples and recipes
+
+| Resource | What it shows |
+|---|---|
+| [cloudflare-worker starter](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/docs-site/recipes/cloudflare-worker) | Full starter used by the tutorial: `say_hello`, resources, prompt, split handler modules, and rate limiting |
+| [cloudflare-worker tarball](https://rust-mcp-stack.github.io/rust-mcp-sdk/downloads/recipes/cloudflare-worker.tar.gz) | Downloadable starter project |
+| [Cloudflare Workers conformance fixture](https://github.com/rust-mcp-stack/rust-mcp-sdk/tree/main/crates/rust-mcp-cloudflare/examples/conformance) | Worker fixture used by the official MCP conformance suite |
+| [Deploy an MCP Server on Cloudflare Workers](/docs/tutorials/deploy-mcp-server-on-cloudflare-workers) | Step-by-step local dev and deployment walkthrough |
 
 ## Related pages
 

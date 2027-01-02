@@ -36,10 +36,17 @@ cargo install wasm-bindgen-cli --version 0.2.131 --locked
 
 Download and extract the [cloudflare-worker starter](https://rust-mcp-stack.github.io/rust-mcp-sdk/downloads/recipes/cloudflare-worker.tar.gz).
 
-From the extracted project directory:
+From the extracted project directory, install dependencies:
 
 ```sh
 npm install
+```
+
+## 2. Run and test locally
+
+Start the dev server:
+
+```sh
 npm run dev
 ```
 
@@ -48,21 +55,6 @@ npm run dev
 ```sh
 curl http://localhost:5173/health
 ```
-
-## 2. Explore the starter
-
-The starter keeps Cloudflare concerns separate from the MCP surface:
-
-- `src/lib.rs`: the Worker entrypoint, environment bindings, CORS/DNS configuration, and `McpWorker::handle_streaming` wiring. No tool or prompt logic lives here.
-- `src/handler.rs`: `HelloHandler`, advertised capabilities, method dispatch, and `language` argument completions for the resource template.
-- `src/tools.rs`: the typed `say_hello` tool, including title, read-only/idempotent hints, an icon, and metadata.
-- `src/resources.rs`: the static `hello://greeting` resource and `hello://greeting/{language}` resource template with an explicit cache policy and language completions.
-- `src/prompts.rs`: the `friendly-greeting` prompt with a defaulted `name` argument.
-- `src/worker.js`: initializes the wasm-bindgen module once and forwards `fetch(request, env, ctx)` to the Rust entrypoint.
-- `cloudflare.config.ts`: declares Worker settings and mode-aware `ALLOWED_HOSTS` / `ALLOWED_ORIGINS` bindings. Local dev uses localhost values; production defaults to empty allowlists so the starter works immediately after deploy.
-- `vite.config.ts` and `package.json`: connect Vite to the Cloudflare plugin and define `dev`, `build`, and `deploy` scripts.
-
-In local dev the bindings allow only `localhost` and `127.0.0.1`. Production uses empty allowlists by default, which skips DNS Host/Origin validation while keeping CORS closed. Set explicit production values before exposing real traffic.
 
 <a id="try-it-in-mcp-inspector"></a>
 
@@ -88,7 +80,7 @@ npx @modelcontextprotocol/inspector@latest \
   --protocol-era auto
 ```
 
-After you deploy in step 6, use your own Worker URL in place of the demo URL.
+After you deploy in step 7, use your own Worker URL in place of the demo URL.
 
 Then try:
 
@@ -169,7 +161,22 @@ curl -sS -X POST http://localhost:5173/mcp \
 
 When you add more tools, replace the manual one-tool dispatch in `src/handler.rs` with [tool_box!](/docs/macros/tool-box) so `tools/list` and argument decoding stay concise.
 
-## 5. Harden before deploying
+## 5. Explore the starter
+
+The starter keeps Cloudflare concerns separate from the MCP surface:
+
+- `src/lib.rs`: the Worker entrypoint, environment bindings, CORS/DNS configuration, and `McpWorker::handle_streaming` wiring. No tool or prompt logic lives here.
+- `src/handler.rs`: `HelloHandler`, advertised capabilities, method dispatch, and `language` argument completions for the resource template.
+- `src/tools.rs`: the typed `say_hello` tool, including title, read-only/idempotent hints, an icon, and metadata.
+- `src/resources.rs`: the static `hello://greeting` resource and `hello://greeting/{language}` resource template with an explicit cache policy and language completions.
+- `src/prompts.rs`: the `friendly-greeting` prompt with a defaulted `name` argument.
+- `src/worker.js`: initializes the wasm-bindgen module once and forwards `fetch(request, env, ctx)` to the Rust entrypoint.
+- `cloudflare.config.ts`: declares Worker settings and mode-aware `ALLOWED_HOSTS` / `ALLOWED_ORIGINS` bindings. Local dev uses localhost values; production defaults to empty allowlists so the starter works immediately after deploy.
+- `vite.config.ts` and `package.json`: connect Vite to the Cloudflare plugin and define `dev`, `build`, and `deploy` scripts.
+
+In local dev the bindings allow only `localhost` and `127.0.0.1`. Production uses empty allowlists by default, which skips DNS Host/Origin validation while keeping CORS closed. Set explicit production values before exposing real traffic.
+
+## 6. Harden before deploying
 
 The starter is deliberately unauthenticated and local-only. Before deploying a public Worker:
 
@@ -182,11 +189,12 @@ The starter is deliberately unauthenticated and local-only. Before deploying a p
 
 For the complete security checklist and JWT/JWKS example, see [Cloudflare Workers](/docs/http-backends/cloudflare-workers#production-security).
 
-## 6. Build, deploy, and verify
+## 7. Build, deploy, and verify
 
 ```sh
-npx cf auth login
-npm run deploy
+npm run build       # build wasm + validate the production Worker bundle
+npx cf auth login   # first deploy only
+npm run deploy      # build wasm + cf deploy
 ```
 
 `npm run deploy` rebuilds the wasm module and runs `cf deploy`. Then check the live health endpoint:
@@ -195,7 +203,7 @@ npm run deploy
 curl https://<worker>.<your-subdomain>.workers.dev/health
 ```
 
-Repeat the discovery and `say_hello` smoke tests against the live `/mcp` URL. If you configured explicit production allowlists in step 5, also verify that a request with a disallowed `Host` or `Origin` is rejected.
+Repeat the discovery and `say_hello` smoke tests against the live `/mcp` URL. If you configured explicit production allowlists in step 6, also verify that a request with a disallowed `Host` or `Origin` is rejected.
 
 ## Next steps
 
