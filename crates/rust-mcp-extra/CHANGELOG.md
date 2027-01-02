@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.5.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-extra-v2.4.0...rust-mcp-extra-v2.5.0) (2027-01-02)
+
+
+### 🚀 Features
+
+* Bump rust-mcp-schema to 2.3.0 and adopt result builders ([#352](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/352)) ([888de94](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/888de94a57535167459addf2107bd0890c409462))
+
+
+### 🐛 Bug Fixes
+
+* **runtime:** Improve error handling with graceful errors ([f03501f](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/f03501f521e743cc98c9986ef81189e05c8c107c))
+
 ## [2.4.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-extra-v2.3.0...rust-mcp-extra-v2.4.0) (2026-12-30)
 
 

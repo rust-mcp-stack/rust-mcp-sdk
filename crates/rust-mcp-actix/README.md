@@ -250,7 +250,7 @@ server.start().await?;
 <!-- x-release-please-start-version -->
 ```toml
 # With TLS/SSL
-rust-mcp-actix = { version = "2.3.0", features = ["ssl"] }
+rust-mcp-actix = { version = "2.4.0", features = ["ssl"] }
 ```
 <!-- x-release-please-end -->
 

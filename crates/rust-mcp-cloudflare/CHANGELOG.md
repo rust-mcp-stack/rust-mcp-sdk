@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-cloudflare-v0.2.0...rust-mcp-cloudflare-v0.2.1) (2027-01-02)
+
+
+### 📚 Documentation
+
+* Update Cloudflare Workers documentation and README ([5f53b04](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/5f53b04c0352e1dbc86042a19f3baaf6ba384e2d))
+
 ## [0.2.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-cloudflare-v0.1.1...rust-mcp-cloudflare-v0.2.0) (2026-12-30)
 
 
