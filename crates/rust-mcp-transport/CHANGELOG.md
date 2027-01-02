@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.1](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-transport-v2.2.0...rust-mcp-transport-v2.2.1) (2027-01-02)
+
+
+### 🐛 Bug Fixes
+
+* **runtime:** Improve error handling with graceful errors ([f03501f](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/f03501f521e743cc98c9986ef81189e05c8c107c))
+
 ## [2.2.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-transport-v2.1.0...rust-mcp-transport-v2.2.0) (2026-12-30)
 
 

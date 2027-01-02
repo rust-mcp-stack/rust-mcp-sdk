@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.4.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-actix-v2.3.0...rust-mcp-actix-v2.4.0) (2027-01-02)
+
+
+### 🚀 Features
+
+* Bump rust-mcp-schema to 2.3.0 and adopt result builders ([#352](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/352)) ([888de94](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/888de94a57535167459addf2107bd0890c409462))
+
+
+### 🐛 Bug Fixes
+
+* **axum,actix:** Return error when ssl feature is disabled ([6e47256](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/6e472568adfbec1e6b81cd6891b9f67cc37c7bdd))
+* **runtime:** Improve error handling with graceful errors ([f03501f](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/f03501f521e743cc98c9986ef81189e05c8c107c))
+
 ## [2.3.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-actix-v2.2.0...rust-mcp-actix-v2.3.0) (2026-12-30)
 
 

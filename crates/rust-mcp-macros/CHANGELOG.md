@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.0](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-macros-v2.0.2...rust-mcp-macros-v2.1.0) (2027-01-02)
+
+
+### 🚀 Features
+
+* Bump rust-mcp-schema to 2.3.0 and adopt result builders ([#352](https://github.com/rust-mcp-stack/rust-mcp-sdk/issues/352)) ([888de94](https://github.com/rust-mcp-stack/rust-mcp-sdk/commit/888de94a57535167459addf2107bd0890c409462))
+
 ## [2.0.2](https://github.com/rust-mcp-stack/rust-mcp-sdk/compare/rust-mcp-macros-v2.0.1...rust-mcp-macros-v2.0.2) (2026-12-25)
 
 
